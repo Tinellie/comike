@@ -17,6 +17,7 @@ import { FavoritesService } from './favorites/service.js'
 import { MysqlFavoritesStore } from './favorites/repository.js'
 import { favoritesUrl } from './favorites/parser.js'
 import { MysqlColourStore } from './colours/repository.js'
+import { MysqlMapRouteStore } from './mapRoutes/repository.js'
 import { MysqlPixivStore } from './social/pixiv/repository.js'
 import { PixivAppSource, pixivAppOptions } from './social/pixiv/appSource.js'
 import { PixivStorage } from './social/pixiv/storage.js'
@@ -67,6 +68,7 @@ const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
 const app = createApp({
   pixiv, twitter,
   colourStore: new MysqlColourStore(),
+  mapRouteStore: new MysqlMapRouteStore(),
   favorites,
   authStore: new MysqlAuthStore(),
   secureCookie: process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true',

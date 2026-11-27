@@ -18,14 +18,12 @@ const noFavorites: MapFavorite[] = []
 
 export default function Map() {
   const { user } = useAuth()
-  const isAdmin = user?.isAdmin === true
   const [data, setData] = useState<OsmMapData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [halls, setHalls] = useState<MapHall[]>([])
   const [transforms, setTransforms] = useState<HallTransforms | null>(null)
   const [saving, setSaving] = useState(false)
-  const [routesVisible, setRoutesVisible] = useState(true)
   const [options, setOptions] = useState<BoothDays | null>(null)
   const [weekday, setWeekday] = useState('')
   const [circles, setCircles] = useState<Detail[]>([])
@@ -214,10 +212,6 @@ export default function Map() {
       height: { xs: 'calc(100dvh - 56px)', sm: 'calc(100dvh - 64px)' },
     }}>
       <Stack direction="row" spacing={1} sx={{ position: 'absolute', top: 16, right: 16, zIndex: 1 }}>
-        {isAdmin && data && transforms && halls.some(hall => hall.pathGraph?.edges.length) && (
-          <Button size="small" variant="contained" color={routesVisible ? 'primary' : 'inherit'}
-            aria-pressed={routesVisible} onClick={() => setRoutesVisible(visible => !visible)}>路径图</Button>
-        )}
         {user?.isAdmin && <Button size="small" variant="contained" onClick={() => { void recalculateTransforms() }}
           disabled={saving || (!data && !error)} color={error ? 'error' : 'primary'}
           aria-busy={saving}
@@ -228,11 +222,12 @@ export default function Map() {
       </Stack>
       {data && transforms && (
         <ComiketMap data={data} halls={halls} transforms={transforms} onError={setError}
-          routesVisible={isAdmin && routesVisible}
           boothData={boothData}
           favoriteHighlights={highlights}
           favorites={personal?.items ?? noFavorites}
           favoriteScope={favoriteScope}
+          eventId={eventId}
+          favoritesReady={Boolean(personal && !personal.error)}
           onRecolourFavorite={recolourFavorite}
           userId={userId}
           loadBooth={locationLookup.preview}

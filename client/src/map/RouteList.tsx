@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Alert, Box, LinearProgress, Paper, Typography } from '@mui/material'
+import { Alert, Box, IconButton, LinearProgress, Paper, Typography } from '@mui/material'
 import { locationLabel } from '../booths/api'
 import type { BoothDetail, MapBoothLocation } from '../booths/api'
-import type { MapBoothHit, RouteListStop } from './ComiketMapLayer'
+import type { MapBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
 
 interface Props {
   stops: RouteListStop[]
   load: (hit: MapBoothHit) => Promise<MapBoothLocation>
   onInspect: (stop: RouteListStop | null) => void
-  onContextMenu: (event: MouseEvent, stop: RouteListStop) => void
+  onContextMenu: (event: MouseEvent, stop: RouteListBooth) => void
   onReorder: (from: number, to: number) => void
+  onRemoveWaypoint: (index: number) => void
   error: string | null
   hoveredStopId?: string
+  selectedStopId?: string
 }
 
-function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListStop }) {
+function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBooth }) {
   const [detail, setDetail] = useState<{ circle?: BoothDetail; failed?: boolean } | null>(null)
   useEffect(() => {
     let active = true
@@ -50,7 +52,7 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListStop
   </>
 }
 
-export default function RouteList({ stops, load, onInspect, onContextMenu, onReorder, error, hoveredStopId }: Props) {
+export default function RouteList({ stops, load, onInspect, onContextMenu, onReorder, onRemoveWaypoint, error, hoveredStopId, selectedStopId }: Props) {
   const [dragging, setDragging] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const panel = useRef<HTMLElement>(null)
@@ -79,7 +81,7 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
     setOver(null)
   }
   return <Paper component="section" ref={panel} aria-label="路径列表" elevation={4} sx={{
-    flex: '0 1 240px', minWidth: 0, maxHeight: '100%', ml: 1, overflow: 'auto', pointerEvents: 'auto',
+    flex: '0 1 240px', minWidth: 0, maxHeight: '100%', mr: 1, overflow: 'auto', pointerEvents: 'auto',
     '@media (max-width: 700px)': { maxHeight: '30%' },
   }}>
     {error && <Alert severity="warning" sx={{ py: 0 }}>{error}</Alert>}
@@ -88,14 +90,16 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
         data-map-hovered={hoveredStopId === stop.id ? '' : undefined}
         onMouseEnter={() => {
           window.clearTimeout(inspectTimer.current)
-          if (dragging === null) inspectTimer.current = window.setTimeout(() => onInspect(stop), 350)
+          if (dragging !== null) return
+          if (stop.kind === 'waypoint') onInspect(stop)
+          else inspectTimer.current = window.setTimeout(() => onInspect(stop), 350)
         }}
         onMouseLeave={cancelInspect}
         onFocus={event => { if (event.currentTarget.matches(':focus-visible')) onInspect(stop) }}
         onBlur={cancelInspect}
         onContextMenu={event => {
           cancelInspect()
-          onContextMenu(event, stop)
+          if (stop.kind === 'booth') onContextMenu(event, stop)
         }}
         onDragStart={event => {
           event.dataTransfer.setData('text/plain', stop.id)
@@ -124,15 +128,18 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
         }}
         sx={{
           position: 'relative', display: 'flex', alignItems: 'center', gap: 0.75, cursor: 'grab',
-          pl: 0.75, pr: 0.5, py: 0.5, borderLeft: '4px solid', borderLeftColor: stop.colour, borderRadius: 0.5,
+          pl: 0.75, pr: 0.5, py: stop.kind === 'waypoint' ? 0 : 0.5, borderLeft: '4px solid',
+          borderLeftColor: stop.kind === 'booth' ? stop.colour : 'primary.main', borderRadius: 0.5,
           opacity: dragging === index ? 0.45 : 1, '&:hover, &:focus-visible': { bgcolor: 'action.hover' },
-          ...(hoveredStopId === stop.id && { bgcolor: 'action.selected' }),
+          ...((hoveredStopId === stop.id || selectedStopId === stop.id) && { bgcolor: 'action.selected' }),
           ...(over === index && dragging !== null && dragging !== index && {
             '&::after': { content: '""', position: 'absolute', insetInline: 0, height: 2, bgcolor: 'primary.main',
               ...(dragging < index ? { bottom: 0 } : { top: 0 }) },
           }),
         }}>
-        <StopDetails stop={stop} load={load} />
+        {stop.kind === 'booth' ? <StopDetails stop={stop} load={load} />
+          : <IconButton size="small" aria-label="删除途经点" sx={{ ml: 'auto' }}
+            onClick={() => { cancelInspect(); onRemoveWaypoint(index) }}>×</IconButton>}
       </Box>)}
     </Box>
   </Paper>

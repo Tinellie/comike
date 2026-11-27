@@ -127,6 +127,13 @@
       "when": 1795312885548,
       "tag": "0017_colour-coefficient",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1795790200009,
+      "tag": "0018_grey_pride",
+      "breakpoints": true
     }
   ]
 }

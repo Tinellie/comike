@@ -15,6 +15,8 @@ import type { FavoritesService } from './favorites/service.js'
 import { favoritesRouter } from './favorites/routes.js'
 import type { ColourStore } from './colours/repository.js'
 import { coloursRouter } from './colours/routes.js'
+import type { MapRouteStore } from './mapRoutes/repository.js'
+import { mapRouteRouter } from './mapRoutes/routes.js'
 import { pixivRouter } from './social/pixiv/routes.js'
 import type { PixivService } from './social/pixiv/service.js'
 import type { TwitterService } from './social/twitter/service.js'
@@ -40,6 +42,7 @@ export interface AppOptions {
   mediaRoot?: string
   favorites?: FavoritesService
   colourStore?: ColourStore
+  mapRouteStore?: MapRouteStore
   pixiv?: PixivService
   twitter?: TwitterService
 }
@@ -48,11 +51,12 @@ export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, colourStore, pixiv, twitter,
+  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
   app.set('trust proxy', trustProxy ? 1 : false)
+  app.use('/api/planner-route', express.json({ limit: '1mb' }))
   app.use(express.json())
   const auth = createAuth(authStore, secureCookie)
   const originCheck = sameOrigin(hallEditorOrigin)
@@ -64,6 +68,8 @@ export function createApp({
   if (favorites) app.use('/api/import', favoritesRouter(favorites, auth.userFor))
   app.use('/api/colours', auth.requireUser, originCheck)
   if (colourStore) app.use('/api/colours', coloursRouter(colourStore, auth.userFor))
+  app.use('/api/planner-route', auth.requireUser, originCheck)
+  if (mapRouteStore) app.use('/api/planner-route', mapRouteRouter(mapRouteStore, auth.userFor))
   app.use('/api/social/pixiv', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(?:booths|images)\//i.test(req.path)) next()
     else auth.requireUser(req, res, next)

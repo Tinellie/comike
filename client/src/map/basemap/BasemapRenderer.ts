@@ -56,6 +56,8 @@ export interface MapPointer {
   screen: Point
   client: Point
   dragging: boolean
+  altKey: boolean
+  ctrlKey: boolean
 }
 
 export function localPath(paths: readonly Point[][], origin: Point, closed: boolean): Path2D {

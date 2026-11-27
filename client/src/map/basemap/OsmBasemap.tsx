@@ -202,6 +202,8 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
         screen: { x: event.clientX - bounds.left, y: event.clientY - bounds.top },
         client: { x: event.clientX, y: event.clientY },
         dragging: Boolean(drag),
+        altKey: event.altKey,
+        ctrlKey: event.ctrlKey,
       }
     }
     const down = (event: PointerEvent) => {
@@ -219,7 +221,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
       canvas.focus({ preventScroll: true })
       canvas.setPointerCapture(event.pointerId)
       drag = { id: event.pointerId, type: event.pointerType, x: event.clientX, y: event.clientY, startX: event.clientX,
-        startY: event.clientY, moved: event.altKey }
+        startY: event.clientY, moved: false }
       canvas.style.cursor = event.altKey ? 'crosshair' : 'grabbing'
       layer?.pointer?.(pointer(event))
     }

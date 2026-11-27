@@ -9,7 +9,7 @@ import { hallMatrix, hallWorldBounds } from './halls'
 import { HallVisibility, intersectsBounds } from './hallVisibility'
 import type { HallPlacement, HallTransforms, MapHall } from './halls'
 import { outsideHallKey, projectHallPerimeter } from './hallPerimeter'
-import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute } from './navigation'
+import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, orderedBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute, snapPathPoint } from './navigation'
 import type { PlannerSide, RoutePoint, RouteStep } from './navigation'
 import type { Bounds } from './viewport'
 import type { HallRegistrationReport } from './hallRegistration'
@@ -19,6 +19,8 @@ import type { PreviewBooth } from '../preview/data'
 import type { FavoriteHighlights } from './favoriteHighlights'
 import { localPath } from './basemap/BasemapRenderer'
 import type { BasemapFrame, BasemapPass, BasemapRenderer, StyledFeature } from './basemap/BasemapRenderer'
+import { savedStopKey } from './savedRoute'
+import type { SavedStop } from './savedRoute'
 
 export interface MapBoothHit {
   hallGroup: string
@@ -27,14 +29,26 @@ export interface MapBoothHit {
   suffix: 'a' | 'b'
 }
 
-export interface RouteListStop {
+export interface RouteListBooth {
+  kind: 'booth'
   id: string
   hit: MapBoothHit
   suffix: 'a' | 'b' | 'ab'
   colour: string
 }
 
-type PlannedStop = RoutePoint & RouteListStop & { hallIndex: number; bbox: PreviewBooth['bbox']; coefficient: number }
+export interface RouteListWaypoint {
+  kind: 'waypoint'
+  id: string
+  point: Point
+  anchor: Point
+  level: number
+  insideHall: boolean
+}
+
+export type RouteListStop = RouteListBooth | RouteListWaypoint
+type PlannedBooth = RoutePoint & RouteListBooth & { hallIndex: number; bbox: PreviewBooth['bbox']; coefficient: number }
+type PlannedStop = PlannedBooth | (RoutePoint & RouteListWaypoint)
 type PlannedRoute = { queue: NonNullable<ReturnType<typeof queueStart>>; visited: PlannedStop[]; legs: RouteStep[][] }
 
 function approachPoints({ origin, front, point }: RoutePoint): Point[] {
@@ -154,9 +168,45 @@ export class ComiketMapLayer {
     return null
   }
 
+  insertPlannedWaypoint(screen: Point, after: number): string | null {
+    const route = this.plannedRoute
+    const navigation = this.navigation
+    if (!route || !navigation || !route.visited[after] || !this.view) return '路线已失效，请重新计算。'
+    const origin = screenToWorld(screen, this.view, this.size)
+    if (Math.abs(origin.x) > 20037509 || Math.abs(origin.y) > 20037509) return '途经点超出地图范围。'
+    const area = areaRoutePoint(navigation, this.data.features, origin, this.selectedLevels)
+    if (area && !area.target) return area.error
+    const snapped = area?.target ? { target: area.target, level: area.level }
+      : snapPathPoint(navigation, origin, this.selectedLevels)
+    if (!snapped) return '附近没有可接入的导航路径。'
+    if (Math.abs(snapped.target.point.x) > 20037509 || Math.abs(snapped.target.point.y) > 20037509) {
+      return '吸附的路径点超出地图范围。'
+    }
+    const id = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('')
+    const waypoint: PlannedStop = {
+      kind: 'waypoint', id, edge: snapped.target.edge, point: snapped.target.point, anchor: origin,
+      insideHall: Boolean(snapped.target.insideHall), level: snapped.level,
+    }
+    const visited = [...route.visited]
+    visited.splice(after + 1, 0, waypoint)
+    const updated = orderedBoothRoute(navigation, route.queue.start, visited)
+    if (!updated) return '途经点无法连通当前路线，已保留原路线。'
+    this.drawPlannedRoute({ queue: route.queue, ...updated })
+    return null
+  }
+
+  removePlannedWaypoint(index: number): string | null {
+    const route = this.plannedRoute
+    if (!route || !this.navigation || route.visited[index]?.kind !== 'waypoint') return '路线已失效，请重新计算。'
+    const updated = orderedBoothRoute(this.navigation, route.queue.start, route.visited.filter((_, i) => i !== index))
+    if (!updated) return '删除途经点后路线无法连通，已保留原路线。'
+    this.drawPlannedRoute({ queue: route.queue, ...updated })
+    return null
+  }
+
   inspectPlannedStop(stop: RouteListStop | null) {
     this.inspectedStop = this.plannedRoute?.visited.find(candidate => candidate === stop) ?? null
-    const point = this.inspectedStop?.origin
+    const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
     if (point && this.view) {
       const { x, y } = worldToScreen(point, this.view, this.size)
       const { width, height } = this.size
@@ -168,20 +218,19 @@ export class ComiketMapLayer {
   }
 
   plannedStopAnchor(): Point | null {
-    const point = this.inspectedStop?.origin
+    const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
     if (!point || !this.view) return null
     const { left, top } = this.map.canvas.getBoundingClientRect()
     const { x, y } = worldToScreen(point, this.view, this.size)
     return { x: left + x, y: top + y }
   }
 
-  planFavoriteRoute(side: PlannerSide, coefficients: ReadonlyMap<string, number>): string | null {
-    this.clearPlannedRoute()
+  planFavoriteRoute(side: PlannerSide, coefficients: ReadonlyMap<string, number>, savedStops?: readonly SavedStop[]): string | null {
     const favorites = this.favoriteHighlights
     if (!favorites || (!favorites.stops.length && !favorites.unmatched)) return '当天没有收藏摊位。'
     const eligible = favorites.stops.flatMap(stop => {
       const coefficient = Math.max(...stop.colours.map(colour => coefficients.get(colour) ?? 1))
-      return coefficient === 0 ? [] : [{ ...stop, coefficient }]
+      return coefficient === 0 && !savedStops ? [] : [{ ...stop, coefficient }]
     })
     let unmatched = 0
     for (const [colour, count] of favorites.unmatchedByColour) {
@@ -191,19 +240,37 @@ export class ComiketMapLayer {
     const navigation = this.navigation ??= buildNavigation(this.data, this.halls, this.transforms, hall => hallMetadata(hall).level)
     const queue = queueStart(this.data, navigation, side)
     if (!queue) return `无法接入${side}待機列。`
-    const targets = eligible.flatMap(({ hallIndex, booth, bbox, coefficient, colours }): PlannedStop[] => {
+    const targets = eligible.flatMap(({ hallIndex, booth, bbox, coefficient, colours }): PlannedBooth[] => {
       const { target } = boothRoutePoint(navigation, hallIndex, booth, bbox)
       const hall = navigation.byHall.get(hallIndex)?.hall
       const island = booth.islandId && hall?.islandCodes.get(booth.islandId)
       if (!target || !hall?.name || !island || !booth.number) return []
       const half = hall.page.halfBooths?.find(half => half.bbox === bbox)?.suffix
       const suffix = half === 'a' || half === 'b' ? half : 'ab'
-      return [{ ...target, coefficient, hallIndex, bbox, suffix, id: JSON.stringify([hallIndex, booth.id, suffix]),
+      return [{ ...target, kind: 'booth', coefficient, hallIndex, bbox, suffix, id: JSON.stringify([hallIndex, booth.id, suffix]),
         colour: this.boothColours.get(bbox) ?? colours[0],
         hit: { hallGroup: hall.name, island, number: booth.number, suffix: suffix === 'b' ? 'b' : 'a' } }]
     })
+    if (savedStops) {
+      const byKey = new Map(targets.map(stop => [savedStopKey({ ...stop.hit, suffix: stop.suffix }), stop]))
+      const ordered = savedStops.map((stop): PlannedStop | undefined => {
+        if (!('type' in stop)) return byKey.get(savedStopKey(stop))
+        const snapped = snapPathPoint(navigation, { x: stop.anchorX, y: stop.anchorY }, new Set([stop.level]), stop.insideHall)
+        return snapped ? { ...snapped.target, kind: 'waypoint', id: stop.id,
+          anchor: { x: stop.anchorX, y: stop.anchorY }, level: stop.level, insideHall: stop.insideHall } : undefined
+      })
+      if (ordered.some(stop => !stop) || new Set(ordered).size !== ordered.length) {
+        return '保存的路线包含已失效或未收藏的摊位，请检查收藏后重新规划。'
+      }
+      const route = orderedBoothRoute(navigation, queue.start, ordered.filter((stop): stop is PlannedStop => Boolean(stop)))
+      if (!route) return '保存的路线无法在当前地图中连通，请重新规划。'
+      this.inspectedStop = null
+      this.drawPlannedRoute({ queue, ...route })
+      return null
+    }
     const { legs, visited } = greedyBoothRoute(navigation, queue.start, targets)
     if (!visited.length) return `无法从${side}待機列到达收藏摊位。`
+    this.inspectedStop = null
     this.drawPlannedRoute({ queue, visited, legs })
     const skipped = eligible.length + unmatched - visited.length
     return skipped ? `${skipped} 个收藏摊位未能纳入路线。` : null
@@ -223,14 +290,16 @@ export class ComiketMapLayer {
     const legLength = (steps: typeof entry) => steps.reduce((sum, { start, end }) =>
       sum + Math.hypot(end.x - start.x, end.y - start.y), 0)
     let distance = legLength(entry)
-    this.plannedBoothFlashes = visited.map(({ hallIndex, bbox, colour }, index) => {
+    this.plannedBoothFlashes = visited.flatMap((stop, index) => {
       distance += legLength(legs[index])
+      if (stop.kind === 'waypoint') return []
+      const { hallIndex, bbox, colour } = stop
       const { toWorld } = this.navigation!.byHall.get(hallIndex)!
       const { x, y, width, height } = bbox
       const corners = [
         { x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height },
       ].map(toWorld)
-      return { corners, distance, colour }
+      return [{ corners, distance, colour }]
     })
     this.routeStart = { ...queue.start, origin: queue.points[0] }
     this.routeEnd = visited[visited.length - 1]
@@ -335,6 +404,7 @@ export class ComiketMapLayer {
     }
     if (this.plannedRoute) {
       const visited = this.plannedRoute.visited.map(stop => {
+        if (stop.kind === 'waypoint') return stop
         const colour = this.boothColours.get(stop.bbox)
         return colour && colour !== stop.colour ? { ...stop, colour } : stop
       })
@@ -543,9 +613,10 @@ export class ComiketMapLayer {
     const levelSelected = (item: StyledFeature) => matchesLevels(this.levelsByFeature.get(item) ?? [], this.selectedLevels)
     const afterLevel = (level: number) => {
       for (const { hall, placement, filtered } of hallItems.filter(item => item.level === level)) {
+        const inspected = this.inspectedStop?.kind === 'booth' ? this.inspectedStop : null
         this.hallLayer.draw(ctx, hall, placement, this.origin, this.hallDisplay,
           hall.index === this.selectedHall, view.rotation ?? 0, filtered, true, this.occupancy,
-          (this.inspectedStop ?? this.hover)?.hallIndex === hall.index ? (this.inspectedStop ?? this.hover)!.bbox : null,
+          (inspected ?? this.hover)?.hallIndex === hall.index ? (inspected ?? this.hover)!.bbox : null,
           this.pdfImages.get(hall), this.genreDisplay)
         if (this.routesVisible && !filtered) {
           const projected = this.projectedPerimeter(hall, placement)
@@ -688,13 +759,24 @@ export class ComiketMapLayer {
       }
       for (const [marker, color] of [
         [this.routeStart, this.plannedSegments.length ? plannerProgressColor(0) : '#067348'],
-        [this.routeEnd, this.plannedApproaches.at(-1)?.color ?? '#df4913'],
+        [this.plannedRoute?.visited.at(-1)?.kind === 'waypoint' ? null : this.routeEnd,
+          this.plannedApproaches.at(-1)?.color ?? '#df4913'],
       ] as const) {
         if (!marker) continue
         ctx.beginPath()
         const point = marker.origin ?? marker.point
         ctx.arc(point.x - this.origin.x, point.y - this.origin.y, 6 / scale, 0, 2 * Math.PI)
         ctx.fillStyle = color
+        ctx.fill()
+        ctx.strokeStyle = '#fff'
+        ctx.lineWidth = 2 / scale
+        ctx.stroke()
+      }
+      const stop = this.inspectedStop
+      if (stop?.kind === 'waypoint') {
+        ctx.beginPath()
+        ctx.arc(stop.point.x - this.origin.x, stop.point.y - this.origin.y, 5 / scale, 0, 2 * Math.PI)
+        ctx.fillStyle = '#1565c0'
         ctx.fill()
         ctx.strokeStyle = '#fff'
         ctx.lineWidth = 2 / scale

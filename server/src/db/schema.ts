@@ -29,6 +29,19 @@ export const userColourPriorities = mysqlTable('user_colour_priorities', {
   coefficient: double('coefficient').notNull().default(1),
 }, table => [primaryKey({ columns: [table.user_id, table.colour] })])
 
+export interface SavedRoute {
+  side: '東' | '西南'
+  stops: ({ hallGroup: string; island: string; number: string; suffix: 'a' | 'b' | 'ab' }
+    | { type: 'waypoint'; id: string; x: number; y: number; anchorX: number; anchorY: number; level: number; insideHall: boolean })[]
+}
+
+export const userMapRoutes = mysqlTable('user_map_routes', {
+  user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  event_id: varchar('event_id', { length: 32 }).notNull(),
+  weekday: char('weekday', { length: 1 }).notNull(),
+  route: json('route').$type<SavedRoute>().notNull(),
+}, table => [primaryKey({ columns: [table.user_id, table.event_id, table.weekday] })])
+
 export interface MapRectangle { x: number; y: number; width: number; height: number }
 
 export const booths = mysqlTable('booths', {

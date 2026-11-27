@@ -287,6 +287,20 @@ export function reorderBoothRoute<T extends RoutePoint>(
   return { visited, legs }
 }
 
+export function orderedBoothRoute<T extends RoutePoint>(
+  { nodes, edges }: Pick<ReturnType<typeof buildNavigation>, 'nodes' | 'edges'>, start: RoutePoint, visited: T[],
+) {
+  const legs: RouteStep[][] = []
+  let current = start
+  for (const stop of visited) {
+    const leg = nearestRoute(nodes, edges, current, [stop], false)
+    if (!leg) return null
+    legs.push(leg.steps)
+    current = stop
+  }
+  return { visited, legs }
+}
+
 export function plannerRouteProgress(legs: readonly (readonly RouteStep[])[]) {
   const lengths = legs.map(leg => leg.map(step => step.connector ? 0 : distance(step.start, step.end)))
   const total = lengths.reduce((sum, leg) => leg.reduce((value, length) => value + length, sum), 0)
@@ -302,10 +316,28 @@ function defaultLevel(levels?: readonly number[]) {
   return levels?.length ? levels : [0]
 }
 
+export function snapPathPoint(
+  { nodes, edges }: Pick<ReturnType<typeof buildNavigation>, 'nodes' | 'edges'>,
+  origin: Point, levels: ReadonlySet<number>, insideHall = false,
+): { target: RoutePoint; level: number } | null {
+  let result: { target: RoutePoint; level: number } | null = null
+  let nearest = Infinity
+  for (const edge of edges) {
+    if ((insideHall && edge.venueOnly) || !edge.levels?.length) continue
+    const available = edge.levels.filter(level => !levels.size || levels.has(level))
+    if (!available.length) continue
+    const projected = projectOntoSegment(origin, nodes[edge.from], nodes[edge.to])
+    if (projected.distance >= nearest) continue
+    result = { target: { edge, point: projected.point, insideHall }, level: Math.max(...available) }
+    nearest = projected.distance
+  }
+  return result
+}
+
 export function areaRoutePoint(
   { nodes, edges }: ReturnType<typeof buildNavigation>, features: readonly OsmFeature[],
   origin: Point, selectedLevels: ReadonlySet<number>,
-): { target: RoutePoint; error?: never } | { error: string; target?: never } | null {
+): { target: RoutePoint; level: number; error?: never } | { error: string; target?: never } | null {
   const hallLevels = new Set<number>()
   const venueLevels = new Set<number>()
   const entryLevels = new Set<number>()
@@ -330,15 +362,8 @@ export function areaRoutePoint(
   const floor = Math.max(...(insideHall && !visible.length ? candidates : visible))
   if (!venueLevels.has(floor)) return null
   if (entryLevels.has(floor)) return { error: '该入口区域不能选点。' }
-  let target: RoutePoint | undefined, nearest = Infinity
-  for (const edge of edges) {
-    if ((insideHall && edge.venueOnly) || !edge.levels?.includes(floor)) continue
-    const { point, distance } = projectOntoSegment(origin, nodes[edge.from], nodes[edge.to])
-    if (distance >= nearest) continue
-    target = { edge, point, origin, insideHall }
-    nearest = distance
-  }
-  return target ? { target } : { error: '该楼层没有可接入的导航路径。' }
+  const snapped = snapPathPoint({ nodes, edges }, origin, new Set([floor]), insideHall)
+  return snapped ? { target: { ...snapped.target, origin }, level: floor } : { error: '该楼层没有可接入的导航路径。' }
 }
 
 function crossesBooth(start: Point, end: Point, box: PreviewBooth['bbox']) {

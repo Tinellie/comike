@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, FormControlLabel,
@@ -6,11 +6,11 @@ import {
 } from '@mui/material'
 import type { OsmMapData } from './osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
-import type { MapBoothHit, RouteListStop } from './ComiketMapLayer'
+import type { MapBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
 import type { HallTransforms, MapHall } from './halls'
 import { defaultHallDisplay, hallRouteColor } from './HallMapLayer'
 import OsmBasemap from './basemap/OsmBasemap'
-import type { BasemapRenderer, BasemapLayer } from './basemap/BasemapRenderer'
+import type { BasemapRenderer, BasemapLayer, MapPointer } from './basemap/BasemapRenderer'
 import { mapStyle, onewayTriangles } from './style'
 import type { MapBoothData, MapBoothLocation, MapFavorite } from '../booths/api'
 import { requestColours, saveColourCoefficient } from '../booths/colourApi'
@@ -21,6 +21,8 @@ import { mapBoothKey } from './boothLookup'
 import type { FavoriteHighlights } from './favoriteHighlights'
 import type { PlannerSide } from './navigation'
 import RouteList from './RouteList'
+import { readSavedRoute, routeFromStops, saveRoute } from './savedRoute'
+import type { SavedRoute } from './savedRoute'
 
 const comiketStyle = {
   feature: mapStyle,
@@ -32,7 +34,6 @@ interface ComiketMapProps {
   data: OsmMapData
   halls: MapHall[]
   transforms: HallTransforms
-  routesVisible: boolean
   onError: (message: string) => void
   onBoothClick: (hit: MapBoothHit) => void
   days: { weekday: string; label: string }[]
@@ -42,13 +43,15 @@ interface ComiketMapProps {
   favoriteHighlights: FavoriteHighlights
   favorites: MapFavorite[]
   favoriteScope: string
+  eventId?: string
+  favoritesReady: boolean
   onRecolourFavorite: (boothId: string, colour: string) => Promise<void>
   userId?: string
   loadBooth: (hit: MapBoothHit) => Promise<MapBoothLocation>
   loadBoothDetails: (hit: MapBoothHit) => Promise<MapBoothLocation>
 }
 
-export default function ComiketMap({ data, halls, transforms, routesVisible, onError, onBoothClick, days, weekday, onDayChange, boothData, favoriteHighlights, favorites, favoriteScope, onRecolourFavorite, userId, loadBooth, loadBoothDetails }: ComiketMapProps) {
+export default function ComiketMap({ data, halls, transforms, onError, onBoothClick, days, weekday, onDayChange, boothData, favoriteHighlights, favorites, favoriteScope, eventId, favoritesReady, onRecolourFavorite, userId, loadBooth, loadBoothDetails }: ComiketMapProps) {
   const routeCanvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<ComiketMapLayer | null>(null)
   const hallState = useRef({ halls, transforms })
@@ -61,12 +64,28 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
   const genreState = useRef({ enabled: genreEnabled, selected: selectedGenres })
   const tooltipRef = useRef<BoothHoverHandle | null>(null)
   const [pdfVisible, setPdfVisible] = useState(false)
+  const [routesVisible, setRoutesVisible] = useState(false)
   const routesState = useRef(routesVisible)
   const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
   const selectedRoutesState = useRef(selectedRoutes)
   const [plannerOpen, setPlannerOpen] = useState(true)
   const [plannerSide, setPlannerSide] = useState<PlannerSide>('東')
   const [routeStops, setRouteStops] = useState<RouteListStop[]>([])
+  const routeStopsRef = useRef<RouteListStop[]>([])
+  const [routeEnabled, setRouteEnabled] = useState(false)
+  const [routeLoad, setRouteLoad] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [routeLoadError, setRouteLoadError] = useState<string | null>(null)
+  const [routeAttempt, setRouteAttempt] = useState(0)
+  const [hasRoute, setHasRoute] = useState(false)
+  const [routeSaveErrors, setRouteSaveErrors] = useState<ReadonlyMap<string, {
+    scope: string; userId: string; eventId: string; weekday: string; route: SavedRoute; message: string
+  }>>(() => new Map())
+  const routeSaves = useRef(new Map<string, Promise<void>>())
+  const routeHistory = useRef<{ entries: SavedRoute[]; index: number }>({ entries: [], index: -1 })
+  const [selectedRouteStop, setSelectedRouteStop] = useState<string | null>(null)
+  const routeUser = useRef(userId)
+  const altClickHandler = useRef<(hit: MapBoothHit | null, point: MapPointer) => void>(() => {})
+  const routeKeyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const [inspectedStop, setInspectedStop] = useState<RouteListStop | null>(null)
   const [colourMenu, setColourMenu] = useState<{
     scope: string; boothId: string; left: number; top: number; saving?: boolean; error?: string
@@ -75,10 +94,10 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
   const menuFavorite = favorites.find(favorite => favorite.boothId === currentMenu?.boothId)
   const dayIndex = days.findIndex(day => day.weekday === weekday)
   const hoverHit = mapHover?.hit
-  const hoveredRouteStop = hoverHit && (routeStops.find(stop => stop.suffix === hoverHit.suffix
+  const hoveredRouteStop = hoverHit && (routeStops.find(stop => stop.kind === 'booth' && stop.suffix === hoverHit.suffix
     && mapBoothKey(stop.hit) === mapBoothKey(hoverHit))
-    ?? routeStops.find(({ hit, suffix }) => suffix === 'ab'
-      && mapBoothKey({ ...hit, suffix: hoverHit.suffix }) === mapBoothKey(hoverHit)))
+    ?? routeStops.find(stop => stop.kind === 'booth' && stop.suffix === 'ab'
+      && mapBoothKey({ ...stop.hit, suffix: hoverHit.suffix }) === mapBoothKey(hoverHit)))
   const [reorderError, setReorderError] = useState<string | null>(null)
   const [coefficientsOpen, setCoefficientsOpen] = useState(false)
   const [colourAttempt, setColourAttempt] = useState(0)
@@ -107,8 +126,147 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
   const favoriteState = useRef(favoriteHighlights)
   const previousFavoriteScope = useRef(favoriteScope)
   useEffect(() => { clickHandler.current = onBoothClick }, [onBoothClick])
+  useEffect(() => {
+    routeUser.current = userId
+    return () => { routeUser.current = undefined }
+  }, [userId])
 
-  function openColourMenu(event: MouseEvent, hit: MapBoothHit, suffix?: RouteListStop['suffix']) {
+  function persistRoute(route: SavedRoute, owner = userId, event = eventId, day = weekday, scope = favoriteScope,
+    onSuccess?: () => void) {
+    if (!owner || !event || !day) {
+      setRouteLoadError('路线保存需要登录并选择活动日期')
+      return
+    }
+    setRouteSaveErrors(previous => {
+      const error = previous.get(scope)
+      if (!error) return previous
+      return new Map(previous).set(scope, { ...error, route })
+    })
+    const previous = routeSaves.current.get(scope)
+    const write = async () => {
+      if (routeUser.current !== owner) throw new Error('用户已切换，未保存的路线不能写入其他账号')
+      await saveRoute(owner, event, day, route)
+    }
+    const pending = previous ? previous.then(write, write) : write()
+    routeSaves.current.set(scope, pending)
+    void pending.then(() => {
+      if (routeSaves.current.get(scope) !== pending) return
+      routeSaves.current.delete(scope)
+      setRouteSaveErrors(previous => {
+        if (!previous.has(scope)) return previous
+        const next = new Map(previous)
+        next.delete(scope)
+        return next
+      })
+      onSuccess?.()
+    }, (reason: unknown) => {
+      console.error('Map route saving failed:', reason)
+      if (routeSaves.current.get(scope) !== pending) return
+      routeSaves.current.delete(scope)
+      setRouteSaveErrors(previous => new Map(previous).set(scope, { scope, userId: owner, eventId: event, weekday: day, route,
+        message: reason instanceof Error ? reason.message : '路线保存失败' }))
+    })
+  }
+
+  function recordRoute(side: PlannerSide, reset = false) {
+    const route = routeFromStops(side, routeStopsRef.current)
+    if (!route.stops.length) return
+    const history = routeHistory.current
+    const entries = reset ? [] : history.entries.slice(0, history.index + 1)
+    if (JSON.stringify(entries.at(-1)) !== JSON.stringify(route)) entries.push(route)
+    routeHistory.current = { entries, index: entries.length - 1 }
+    setHasRoute(true)
+    persistRoute(route)
+  }
+
+  function calculateRoute() {
+    const renderer = rendererRef.current
+    if (!renderer) { setRouteLoadError('地图尚未就绪'); return false }
+    const before = routeStopsRef.current
+    const coefficients = new Map(colourConfig?.colours.map(({ colour, coefficient }) => [colour, Number(drafts?.get(colour) ?? coefficient)]))
+    const message = renderer.planFavoriteRoute(plannerSide, coefficients)
+    setPlannerIssue(message ? { message, favorites: favoriteHighlights, transforms } : null)
+    if (routeStopsRef.current === before) return false
+    recordRoute(plannerSide)
+    setSelectedRouteStop(null)
+    return true
+  }
+
+  function editRoute(from: number, to: number) {
+    if (routeLoad !== 'ready' || from === to) return
+    const message = rendererRef.current ? rendererRef.current.reorderPlannedRoute(from, to) : '地图尚未就绪。'
+    setReorderError(message)
+    if (!message) {
+      const current = routeHistory.current.entries[routeHistory.current.index]
+      if (current) recordRoute(current.side)
+    }
+  }
+
+  function removeWaypoint(index: number) {
+    if (routeLoad !== 'ready') return
+    const message = rendererRef.current ? rendererRef.current.removePlannedWaypoint(index) : '地图尚未就绪。'
+    setReorderError(message)
+    if (!message) {
+      const current = routeHistory.current.entries[routeHistory.current.index]
+      if (current) recordRoute(current.side)
+    }
+  }
+
+  function travelHistory(delta: number) {
+    if (!routeEnabled || routeLoad !== 'ready') return false
+    const history = routeHistory.current
+    const index = history.index + delta
+    const route = history.entries[index]
+    if (!route) return false
+    const message = rendererRef.current ? rendererRef.current.planFavoriteRoute(route.side, new Map(), route.stops) : '地图尚未就绪。'
+    if (message) { setReorderError(message); return true }
+    routeHistory.current = { ...history, index }
+    setPlannerSide(route.side)
+    setSelectedRouteStop(null)
+    persistRoute(route)
+    return true
+  }
+
+  useEffect(() => {
+    altClickHandler.current = (hit, point) => {
+      if (!routeEnabled || routeLoad !== 'ready') return
+      if (point.ctrlKey) {
+        if (hit || !selectedRouteStop) return
+        const index = routeStopsRef.current.findIndex(stop => stop.id === selectedRouteStop)
+        const message = rendererRef.current ? rendererRef.current.insertPlannedWaypoint(point.screen, index) : '地图尚未就绪。'
+        setReorderError(message)
+        if (!message) {
+          const current = routeHistory.current.entries[routeHistory.current.index]
+          if (current) recordRoute(current.side)
+          setSelectedRouteStop(null)
+          inspectStop(null)
+        }
+        return
+      }
+      if (!hit) { setSelectedRouteStop(null); inspectStop(null); return }
+      const stop = routeStopsRef.current.find(item => item.kind === 'booth' && item.hit.hallGroup === hit.hallGroup
+        && item.hit.island.normalize('NFKC') === hit.island.normalize('NFKC')
+        && item.hit.number.padStart(2, '0') === hit.number.padStart(2, '0')
+        && (item.suffix === 'ab' || item.suffix === hit.suffix))
+      if (!stop) { setReorderError('该摊位不在当前路线中'); return }
+      if (!selectedRouteStop) { setSelectedRouteStop(stop.id); inspectStop(stop); return }
+      const from = routeStopsRef.current.findIndex(item => item.id === stop.id)
+      const first = routeStopsRef.current.findIndex(item => item.id === selectedRouteStop)
+      setSelectedRouteStop(null)
+      inspectStop(null)
+      if (first < 0 || from === first) return
+      editRoute(from, first + (from < first ? 0 : 1))
+    }
+    routeKeyHandler.current = event => {
+      if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'z'
+        || event.repeat || event.isComposing
+        || (event.target instanceof HTMLElement
+          && (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"], [role="combobox"]')))) return false
+      return travelHistory(event.shiftKey ? 1 : -1)
+    }
+  })
+
+  function openColourMenu(event: MouseEvent, hit: MapBoothHit, suffix?: RouteListBooth['suffix']) {
     if (!userId) return
     const matches = favorites.filter(favorite => favorite.hallGroup === hit.hallGroup
       && favorite.island.normalize('NFKC') === hit.island.normalize('NFKC')
@@ -265,14 +423,75 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
 
   useEffect(() => {
     const previous = favoriteState.current
-    const preserveRoute = previousFavoriteScope.current === favoriteScope
+    const sameScope = previousFavoriteScope.current === favoriteScope
+    const hadRoute = routeStopsRef.current.length > 0
+    const preserveRoute = sameScope
       && previous.stops.length === favoriteHighlights.stops.length
       && previous.stops.every((stop, index) => stop.bbox === favoriteHighlights.stops[index].bbox
         && stop.hallIndex === favoriteHighlights.stops[index].hallIndex)
     favoriteState.current = favoriteHighlights
     previousFavoriteScope.current = favoriteScope
     rendererRef.current?.setFavoriteHighlights(favoriteHighlights, preserveRoute)
+    if (!preserveRoute && sameScope && hadRoute) {
+      setRouteLoadError('收藏摊位已改变，请重新加载或规划路线。')
+      setRouteLoad('error')
+    }
   }, [favoriteHighlights, favoriteScope])
+
+  const applyLoadedRoute = useEffectEvent((route: SavedRoute | null) => {
+    const renderer = rendererRef.current
+    if (!renderer) throw new Error('地图尚未就绪')
+    if (route) {
+      setHasRoute(true)
+      const message = renderer.planFavoriteRoute(route.side, new Map(), route.stops)
+      if (message) throw new Error(message)
+      routeHistory.current = { entries: [route], index: 0 }
+      setPlannerSide(route.side)
+    } else {
+      calculateRoute()
+    }
+    setRouteLoad('ready')
+  })
+  const hasUnsavedRoute = useEffectEvent(() => routeSaveErrors.has(favoriteScope))
+  const isCurrentRouteScope = useEffectEvent((scope: string, owner: string) =>
+    routeEnabled && favoriteScope === scope && userId === owner)
+
+  useEffect(() => {
+    routeHistory.current = { entries: [], index: -1 }
+    setHasRoute(false)
+    setSelectedRouteStop(null)
+    setRouteLoadError(null)
+    rendererRef.current?.clearPlannedRoute()
+    if (!routeEnabled) { setRouteLoad('idle'); return }
+    if (!userId || !eventId || !weekday || !favoritesReady || !colourConfig) {
+      setRouteLoad('loading')
+      return
+    }
+    if (colourConfig.error) {
+      setRouteLoad('error')
+      setRouteLoadError('颜色配置加载失败，无法规划路线')
+      return
+    }
+    if (hasUnsavedRoute()) {
+      setRouteLoad('error')
+      setRouteLoadError('当前路线尚未保存，请先重试保存。')
+      return
+    }
+    const controller = new AbortController()
+    setRouteLoad('loading')
+    void (async () => {
+      const pending = routeSaves.current.get(favoriteScope)
+      if (pending) await pending
+      const route = await readSavedRoute(userId, eventId, weekday, controller.signal)
+      if (!controller.signal.aborted && isCurrentRouteScope(favoriteScope, userId)) applyLoadedRoute(route)
+    })().catch((reason: unknown) => {
+      if (controller.signal.aborted || !isCurrentRouteScope(favoriteScope, userId)) return
+      console.error('Map route loading failed:', reason)
+      setRouteLoad('error')
+      setRouteLoadError(reason instanceof Error ? reason.message : '路线读取失败')
+    })
+    return () => controller.abort()
+  }, [routeEnabled, userId, eventId, weekday, favoriteScope, favoritesReady, colourConfig, routeAttempt, halls, transforms])
 
   useEffect(() => {
     levelsState.current = levels
@@ -299,6 +518,7 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
         return { hit, colour }
       })
     }, stops => {
+      routeStopsRef.current = stops
       setRouteStops(stops)
       setReorderError(null)
       if (!stops.length) setInspectedStop(null)
@@ -329,9 +549,11 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
       },
       click: point => {
         const hit = renderer.pickBooth(point.screen)
+        if (point.altKey) { altClickHandler.current(hit, point); return }
         if (hit) clickHandler.current(hit)
       },
       keyDown: event => {
+        if (routeKeyHandler.current(event)) { event.preventDefault(); return }
         if (event.defaultPrevented || event.repeat || event.isComposing
           || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
           || (event.target instanceof HTMLElement
@@ -347,6 +569,7 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
       dispose: () => {
         renderer.dispose()
         rendererRef.current = null
+        routeStopsRef.current = []
         setRouteStops([])
         setInspectedStop(null)
         setMapHover(null)
@@ -362,8 +585,9 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
           if (hit) openColourMenu(event, hit)
         }}>
         {controls => <>
-        <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.hit ?? (boothData ? hoverHit ?? null : null)}
-          colour={inspectedStop?.colour ?? mapHover?.colour} load={loadBooth} />
+        <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.kind === 'booth' ? inspectedStop.hit
+          : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
+          colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         {currentMenu && menuFavorite && <Popover open anchorReference="anchorPosition" anchorPosition={currentMenu}
@@ -423,6 +647,10 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
           {pdfVisible && pdfError && <Alert severity="warning" action={<Button onClick={() => {
             setPdfError(null); setPdfAttempt(value => value + 1)
           }}>重试</Button>}>{pdfError}</Alert>}
+          <FormControlLabel label="路径图" sx={{ m: 0, '& .MuiFormControlLabel-label': { fontSize: 13 } }}
+            control={<Switch size="small" checked={routesVisible}
+              disabled={!halls.some(hall => hall.pathGraph?.edges.length)}
+              onChange={(_, checked) => setRoutesVisible(checked)} />} />
           {controls}
           <Accordion disableGutters elevation={0}>
             <AccordionSummary aria-controls="map-level-options" id="map-level-label"
@@ -523,6 +751,10 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
           display: 'flex', alignItems: 'flex-start', pointerEvents: 'none',
           '@media (max-width: 700px)': { right: 16, alignItems: 'flex-end' },
         }}>
+          {!!routeStops.length && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
+            hoveredStopId={hoveredRouteStop?.id} selectedStopId={selectedRouteStop ?? undefined}
+            onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
+            onInspect={inspectStop} onReorder={editRoute} onRemoveWaypoint={removeWaypoint} />}
           <Paper id="map-planner-panel" elevation={4} sx={{
             display: plannerOpen ? 'block' : 'none', width: 180, flexShrink: 0, maxHeight: '100%',
             overflow: 'auto', p: 2, pointerEvents: 'auto',
@@ -532,13 +764,25 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
           }}>
           <Box role="group" aria-labelledby="map-planner-label">
             <Typography id="map-planner-label" variant="body2" sx={{ px: 0.5 }}>planner</Typography>
+            <FormControlLabel label="route" sx={{ m: 0, '& .MuiFormControlLabel-label': { fontSize: 13 } }}
+              control={<Switch size="small" checked={routeEnabled} disabled={!userId || !eventId || !weekday}
+                onChange={(_, checked) => setRouteEnabled(checked)} />} />
+            {routeEnabled && routeLoad === 'loading' && <LinearProgress aria-label="加载路线" />}
+            {routeEnabled && routeLoadError && <Alert severity="warning" action={<Button size="small"
+              onClick={() => setRouteAttempt(value => value + 1)}>重试</Button>}>{routeLoadError}</Alert>}
+            {[...routeSaveErrors.values()].filter(error => error.userId === userId).map(error => <Alert key={error.scope}
+              severity="warning" action={<Button size="small"
+              onClick={() => {
+                persistRoute(error.route, error.userId, error.eventId, error.weekday, error.scope, () => {
+                    if (error.scope === favoriteScope && routeLoad === 'error') setRouteAttempt(value => value + 1)
+                  })
+              }}>重试</Button>}>{error.message}（{error.weekday}）</Alert>)}
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
               <Typography variant="body2" sx={{ fontWeight: plannerSide === '東' ? 700 : 400 }}>東</Typography>
               <Switch size="small" checked={plannerSide === '西南'}
                 onChange={(_, checked) => {
                   setPlannerSide(checked ? '西南' : '東')
                   setPlannerIssue(null)
-                  rendererRef.current?.clearPlannedRoute()
                 }}
                 slotProps={{ input: { role: 'switch', 'aria-label': 'planner：東 / 西南' } }}
                 sx={{
@@ -590,12 +834,13 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
                 </AccordionDetails>
               </Accordion>
             )}
-            <Button size="small" fullWidth disabled={Boolean(userId && (!colourConfig || colourConfig.error))
+            <Button size="small" fullWidth disabled={!userId || !eventId || !weekday || !favoritesReady
+              || (routeEnabled && (routeLoad === 'loading' || (routeLoad === 'error' && !hasRoute)))
+              || !colourConfig || Boolean(colourConfig.error)
               || colourConfig?.colours.some(({ colour, coefficient }) => invalidCoefficient(drafts?.get(colour) ?? String(coefficient)))} onClick={() => {
-              const coefficients = new Map(colourConfig?.colours.map(({ colour, coefficient }) => [colour, Number(drafts?.get(colour) ?? coefficient)]))
-              const message = rendererRef.current ? rendererRef.current.planFavoriteRoute(plannerSide, coefficients) : '地图尚未就绪。'
-              setPlannerIssue(message ? { message, favorites: favoriteHighlights, transforms } : null)
-            }}>cal route</Button>
+              if (!routeEnabled) { setRouteEnabled(true); return }
+              if (calculateRoute()) { setRouteLoad('ready'); setRouteLoadError(null) }
+            }}>{hasRoute ? 're-cal route' : 'cal route'}</Button>
             {plannerIssue?.favorites === favoriteHighlights && plannerIssue.transforms === transforms && (
               <Typography variant="caption" component="div" role="status" color="warning.dark" sx={{ px: 0.5 }}>
                 {plannerIssue.message}
@@ -613,12 +858,6 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
             <Box sx={{ width: 8, height: 8, borderTop: '1.5px solid', borderRight: '1.5px solid',
               transform: plannerOpen ? 'rotate(-135deg)' : 'rotate(45deg)' }} />
           </Button>
-          {!!routeStops.length && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
-            hoveredStopId={hoveredRouteStop?.id}
-            onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
-            onInspect={inspectStop} onReorder={(from, to) => {
-              setReorderError(rendererRef.current?.reorderPlannedRoute(from, to) ?? null)
-            }} />}
         </Box>
         </>}
       </OsmBasemap>
