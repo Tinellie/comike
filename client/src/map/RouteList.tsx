@@ -32,7 +32,8 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListStop
   const { hallGroup, island, number } = stop.hit
   const label = circle ? locationLabel(circle) : `${hallGroup} ${island}${number}${stop.suffix}`
   return <>
-    <Box sx={{ width: 52, height: 54, flexShrink: 0, borderRadius: 0.5, bgcolor: 'action.hover' }}>
+    <Box sx={{ width: 52, height: 54, flexShrink: 0, borderRadius: 0.5, bgcolor: 'action.hover',
+      '@media (max-width: 430px)': { width: 40, height: 42 } }}>
       {circle?.imageUrls[0] && <Box component="img" src={circle.imageUrls[0]} alt="" loading="lazy"
         decoding="async" draggable={false} onError={event => { event.currentTarget.hidden = true }}
         sx={{ width: '100%', height: '100%', objectFit: 'contain' }} />}
@@ -78,9 +79,8 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
     setOver(null)
   }
   return <Paper component="section" ref={panel} aria-label="路径列表" elevation={4} sx={{
-    position: 'absolute', top: 58, right: 236, maxHeight: 'calc(100% - 94px)',
-    width: 'min(240px, calc(100% - 244px))', overflow: 'auto',
-    '@media (max-width: 430px)': { right: 16, top: 'auto', bottom: 36, width: 'calc(100% - 32px)', maxHeight: '30%' },
+    flex: '0 1 240px', minWidth: 0, maxHeight: '100%', ml: 1, overflow: 'auto', pointerEvents: 'auto',
+    '@media (max-width: 700px)': { maxHeight: '30%' },
   }}>
     {error && <Alert severity="warning" sx={{ py: 0 }}>{error}</Alert>}
     <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0.5 }}>

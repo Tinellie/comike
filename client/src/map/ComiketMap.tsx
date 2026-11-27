@@ -64,6 +64,7 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
   const routesState = useRef(routesVisible)
   const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
   const selectedRoutesState = useRef(selectedRoutes)
+  const [plannerOpen, setPlannerOpen] = useState(true)
   const [plannerSide, setPlannerSide] = useState<PlannerSide>('東')
   const [routeStops, setRouteStops] = useState<RouteListStop[]>([])
   const [inspectedStop, setInspectedStop] = useState<RouteListStop | null>(null)
@@ -365,12 +366,6 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
           colour={inspectedStop?.colour ?? mapHover?.colour} load={loadBooth} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
-        {!!routeStops.length && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
-          hoveredStopId={hoveredRouteStop?.id}
-          onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
-          onInspect={inspectStop} onReorder={(from, to) => {
-            setReorderError(rendererRef.current?.reorderPlannedRoute(from, to) ?? null)
-          }} />}
         {currentMenu && menuFavorite && <Popover open anchorReference="anchorPosition" anchorPosition={currentMenu}
           onClose={() => { if (!currentMenu.saving) setColourMenu(null) }}>
           <Box role="dialog" aria-label="收藏颜色" aria-busy={currentMenu.saving} sx={{ p: 1 }}>
@@ -517,6 +512,24 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
               </AccordionDetails>
             </Accordion>
           )}
+          <Typography variant="caption" component="div" sx={{
+            color: 'text.secondary', overflowWrap: 'anywhere', minHeight: '1.5em',
+          }}>
+            {hoverLabel || '—'}
+          </Typography>
+        </Paper>
+        <Box sx={{
+          position: 'absolute', left: 16, right: 236, top: 58, bottom: 36, zIndex: 1,
+          display: 'flex', alignItems: 'flex-start', pointerEvents: 'none',
+          '@media (max-width: 700px)': { right: 16, alignItems: 'flex-end' },
+        }}>
+          <Paper id="map-planner-panel" elevation={4} sx={{
+            display: plannerOpen ? 'block' : 'none', width: 180, flexShrink: 0, maxHeight: '100%',
+            overflow: 'auto', p: 2, pointerEvents: 'auto',
+            '& .MuiAccordionSummary-root': { minHeight: 30, px: 0.5 },
+            '& .MuiAccordionSummary-content': { my: 0.5 },
+            '@media (max-width: 700px)': { width: 'clamp(144px, 42vw, 180px)', maxHeight: '40%' },
+          }}>
           <Box role="group" aria-labelledby="map-planner-label">
             <Typography id="map-planner-label" variant="body2" sx={{ px: 0.5 }}>planner</Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
@@ -589,12 +602,24 @@ export default function ComiketMap({ data, halls, transforms, routesVisible, onE
               </Typography>
             )}
           </Box>
-          <Typography variant="caption" component="div" sx={{
-            color: 'text.secondary', overflowWrap: 'anywhere', minHeight: '1.5em',
-          }}>
-            {hoverLabel || '—'}
-          </Typography>
-        </Paper>
+          </Paper>
+          <Button size="small" aria-label={plannerOpen ? '收起 planner' : '展开 planner'}
+            aria-expanded={plannerOpen} aria-controls="map-planner-panel"
+            onClick={() => setPlannerOpen(open => !open)}
+            sx={{ minWidth: 24, width: 24, height: 48, mt: 1, p: 0, flexShrink: 0,
+              borderRadius: '0 4px 4px 0', bgcolor: 'background.paper', color: 'text.primary',
+              boxShadow: 4, pointerEvents: 'auto', '&:hover': { bgcolor: 'action.hover' },
+              '@media (max-width: 700px)': { mt: 0, mb: 1 } }}>
+            <Box sx={{ width: 8, height: 8, borderTop: '1.5px solid', borderRight: '1.5px solid',
+              transform: plannerOpen ? 'rotate(-135deg)' : 'rotate(45deg)' }} />
+          </Button>
+          {!!routeStops.length && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
+            hoveredStopId={hoveredRouteStop?.id}
+            onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
+            onInspect={inspectStop} onReorder={(from, to) => {
+              setReorderError(rendererRef.current?.reorderPlannedRoute(from, to) ?? null)
+            }} />}
+        </Box>
         </>}
       </OsmBasemap>
   )
