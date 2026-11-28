@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, Dialog, DialogActions,
-  DialogContent, DialogTitle, FormControlLabel, Chip, FormGroup, IconButton, LinearProgress, Paper, Popover,
+  DialogContent, DialogTitle, Divider, FormControlLabel, Chip, FormGroup, IconButton, LinearProgress, Paper, Popover,
   Slider, Switch, TextField, Typography,
 } from '@mui/material'
 import type { OsmMapData } from './osm'
@@ -29,6 +29,16 @@ const comiketStyle = {
   feature: mapStyle,
   arrows: (feature: OsmMapData['features'][number], metersPerUnit: number) =>
     onewayTriangles(feature.paths, feature.tags, metersPerUnit),
+}
+
+const controlSectionSx = {
+  display: 'flex', flexDirection: 'column', gap: 0.75,
+}
+const controlDividerSx = { my: 1 }
+const accordionSx = {
+  '& .MuiAccordion-root::before': { display: 'none' },
+  '& .MuiAccordionSummary-root': { minHeight: 30, px: 0.5 },
+  '& .MuiAccordionSummary-content': { my: 0.5 },
 }
 
 interface ComiketMapProps {
@@ -101,7 +111,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     ?? routeStops.find(stop => stop.kind === 'booth' && stop.suffix === 'ab'
       && mapBoothKey({ ...stop.hit, suffix: hoverHit.suffix }) === mapBoothKey(hoverHit)))
   const [reorderError, setReorderError] = useState<string | null>(null)
-  const [coefficientsOpen, setCoefficientsOpen] = useState(false)
+  const [coefficientsOpen, setCoefficientsOpen] = useState(true)
   const [colourAttempt, setColourAttempt] = useState(0)
   const [plannerColours, setPlannerColours] = useState<{ userId: string; colours: ColourPriority[]; error?: string } | null>(null)
   const [coefficientDraft, setCoefficientDraft] = useState<{ userId: string; values: ReadonlyMap<string, string> } | null>(null)
@@ -620,13 +630,17 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
         <Paper elevation={4} sx={{
           position: 'absolute', right: 16, top: 58, width: 180, pt: 2.5, px: 2, pb: 2,
           maxHeight: 'calc(100% - 94px)', overflow: 'auto',
-          display: 'flex', flexDirection: 'column', gap: 0.75,
+          display: 'flex', flexDirection: 'column',
           '& > *': { flexShrink: 0 },
-          '& .MuiAccordionSummary-root': { minHeight: 30, px: 0.5 },
-          '& .MuiAccordionSummary-content': { my: 0.5 },
+          ...accordionSx,
         }}>
-          <Box>
-            <Typography variant="body2">日期</Typography>
+          <Box sx={controlSectionSx}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 0.5 }}>
+              <Typography variant="body2">日期</Typography>
+              {dayIndex >= 0 && <Typography variant="body2" sx={{ textAlign: 'right' }}>
+                {days[dayIndex].label}（{days[dayIndex].weekday}）
+              </Typography>}
+            </Box>
             <Box sx={{ px: 1.5 }}>
               <Slider size="small" aria-label="日期" value={Math.max(dayIndex, 0)}
                 min={0} max={Math.max(days.length - 1, 1)} step={null}
@@ -644,8 +658,9 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
                   if (typeof value === 'number' && days[value] && value !== dayIndex) onDayChange(days[value].weekday)
                 }} />
             </Box>
-            {dayIndex >= 0 && <Typography variant="body2">{days[dayIndex].label}（{days[dayIndex].weekday}）</Typography>}
           </Box>
+          <Divider sx={controlDividerSx} />
+          <Box sx={controlSectionSx}>
           <FormControlLabel label="PDF 原图" sx={{ m: 0, '& .MuiFormControlLabel-label': { fontSize: 13 } }}
             control={<Switch size="small" checked={pdfVisible}
             onChange={(_, checked) => { setPdfVisible(checked); setPdfError(null) }} />} />
@@ -658,25 +673,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
             control={<Switch size="small" checked={routesVisible}
               disabled={!halls.some(hall => hall.pathGraph?.edges.length)}
               onChange={(_, checked) => setRoutesVisible(checked)} />} />
-          {controls}
-          <Accordion disableGutters elevation={0}>
-            <AccordionSummary aria-controls="map-level-options" id="map-level-label"
-              expandIcon={<Box sx={{ width: 7, height: 7, borderRight: '1px solid', borderBottom: '1px solid',
-                transform: 'rotate(45deg)' }} />}>
-              <Typography variant="body2">level</Typography>
-            </AccordionSummary>
-            <AccordionDetails id="map-level-options" sx={{ p: 0 }}>
-              <FormGroup row aria-labelledby="map-level-label" sx={{ '& .MuiFormControlLabel-root': { m: 0, minHeight: 28 },
-                '& .MuiCheckbox-root': { p: 0.5 }, '& .MuiFormControlLabel-label': { fontSize: 13 } }}>
-                {[1, 2, 3, 4].map(level => (
-                  <FormControlLabel key={level} label={String(level)}
-                    control={<Checkbox size="small" checked={levels.includes(level)} onChange={(_, checked) => {
-                      setLevels(previous => checked ? [...previous, level] : previous.filter(value => value !== level))
-                    }} />} />
-                ))}
-              </FormGroup>
-            </AccordionDetails>
-          </Accordion>
+          </Box>
+          <Divider sx={controlDividerSx} />
+          <Box sx={controlSectionSx}>{controls}</Box>
+          <Divider sx={controlDividerSx} />
+          <Box sx={controlSectionSx}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Typography component={genreEnabled ? 'button' : 'span'} variant="body2"
               type={genreEnabled ? 'button' : undefined}
@@ -722,6 +723,24 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
               </Box>
             </>}
           </Popover>
+          <Accordion disableGutters elevation={0}>
+            <AccordionSummary aria-controls="map-level-options" id="map-level-label"
+              expandIcon={<Box sx={{ width: 7, height: 7, borderRight: '1px solid', borderBottom: '1px solid',
+                transform: 'rotate(45deg)' }} />}>
+              <Typography variant="body2">level</Typography>
+            </AccordionSummary>
+            <AccordionDetails sx={{ p: 0 }}>
+              <FormGroup row aria-labelledby="map-level-label" sx={{ '& .MuiFormControlLabel-root': { m: 0, minHeight: 28 },
+                '& .MuiCheckbox-root': { p: 0.5 }, '& .MuiFormControlLabel-label': { fontSize: 13 } }}>
+                {[1, 2, 3, 4].map(level => (
+                  <FormControlLabel key={level} label={String(level)}
+                    control={<Checkbox size="small" checked={levels.includes(level)} onChange={(_, checked) => {
+                      setLevels(previous => checked ? [...previous, level] : previous.filter(value => value !== level))
+                    }} />} />
+                ))}
+              </FormGroup>
+            </AccordionDetails>
+          </Accordion>
           {!!data.namedRoutes?.length && (
             <Accordion disableGutters elevation={0}>
               <AccordionSummary aria-controls="map-route-options" id="map-routes-label"
@@ -752,6 +771,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           }}>
             {hoverLabel || '—'}
           </Typography>
+          </Box>
         </Paper>
         <Box sx={{
           position: 'absolute', left: 16, right: 236, top: 58, bottom: 36, zIndex: 1,
@@ -766,8 +786,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           <Paper id="map-planner-panel" elevation={4} sx={{
             display: plannerOpen ? 'block' : 'none', width: 180, flexShrink: 0, maxHeight: '100%',
             overflow: 'auto', p: 2, pointerEvents: 'auto',
-            '& .MuiAccordionSummary-root': { minHeight: 30, px: 0.5 },
-            '& .MuiAccordionSummary-content': { my: 0.5 },
+            ...accordionSx,
             '@media (max-width: 700px)': { width: 'clamp(144px, 42vw, 180px)', maxHeight: '40%' },
           }}>
           <Box role="group" aria-labelledby="map-planner-label">
@@ -785,22 +804,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
                     if (error.scope === favoriteScope && routeLoad === 'error') setRouteAttempt(value => value + 1)
                   })
               }}>重试</Button>}>{error.message}（{error.weekday}）</Alert>)}
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
-              <Typography variant="body2" sx={{ fontWeight: plannerSide === '東' ? 700 : 400 }}>東</Typography>
-              <Switch size="small" checked={plannerSide === '西南'}
-                onChange={(_, checked) => {
-                  setPlannerSide(checked ? '西南' : '東')
-                  setPlannerIssue(null)
-                }}
-                slotProps={{ input: { role: 'switch', 'aria-label': 'planner：東 / 西南' } }}
-                sx={{
-                  '& .MuiSwitch-thumb': { background: plannerColor },
-                  '& .MuiSwitch-track, & .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
-                    background: plannerColor, opacity: 0.35,
-                  },
-                }} />
-              <Typography variant="body2" sx={{ fontWeight: plannerSide === '西南' ? 700 : 400 }}>西南</Typography>
-            </Box>
+            <Divider sx={controlDividerSx} />
+            <Box sx={controlSectionSx}>
             {userId && (
               <Accordion disableGutters elevation={0} expanded={coefficientsOpen}
                 onChange={(_, expanded) => setCoefficientsOpen(expanded)}>
@@ -842,6 +847,22 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
                 </AccordionDetails>
               </Accordion>
             )}
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
+              <Typography variant="body2" sx={{ fontWeight: plannerSide === '東' ? 700 : 400 }}>東</Typography>
+              <Switch size="small" checked={plannerSide === '西南'}
+                onChange={(_, checked) => {
+                  setPlannerSide(checked ? '西南' : '東')
+                  setPlannerIssue(null)
+                }}
+                slotProps={{ input: { role: 'switch', 'aria-label': 'planner：東 / 西南' } }}
+                sx={{
+                  '& .MuiSwitch-thumb': { background: plannerColor },
+                  '& .MuiSwitch-track, & .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
+                    background: plannerColor, opacity: 0.35,
+                  },
+                }} />
+              <Typography variant="body2" sx={{ fontWeight: plannerSide === '西南' ? 700 : 400 }}>西南</Typography>
+            </Box>
             <Button size="small" fullWidth disabled={calculationDisabled} onClick={() => {
               if (!routeEnabled) { setRouteEnabled(true); return }
               if (hasRoute) { setRecalculateScope(favoriteScope); return }
@@ -852,6 +873,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
                 {plannerIssue.message}
               </Typography>
             )}
+            </Box>
           </Box>
           </Paper>
           <Button size="small" aria-label={plannerOpen ? '收起 planner' : '展开 planner'}
