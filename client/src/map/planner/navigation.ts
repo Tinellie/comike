@@ -1,12 +1,12 @@
-import { inferBoothFacingsFromPaths } from '../preview/boothFacing'
-import type { PreviewBooth } from '../preview/data'
-import { projectOntoSegment, outsideHallKey, projectHallPerimeter } from './hallPerimeter'
-import { hallMatrix } from './halls'
-import type { HallTransforms, MapHall } from './halls'
-import { featureLevels, hallCodes, tagValues } from './osm'
-import type { OsmFeature, OsmMapData, OsmRouteSegment } from './osm'
-import { pointInRing } from './viewport'
-import type { Point } from './viewport'
+import { inferBoothFacingsFromPaths } from '../../preview/boothFacing'
+import type { PreviewBooth } from '../../preview/data'
+import { projectOntoSegment, outsideHallKey, projectHallPerimeter } from '../hall/hallPerimeter'
+import { hallMatrix } from '../hall/halls'
+import type { HallTransforms, MapHall } from '../hall/halls'
+import { featureLevels, hallCodes, tagValues } from '../basemap/osm'
+import type { OsmFeature, OsmMapData, OsmRouteSegment } from '../basemap/osm'
+import { pointInRing } from '../basemap/viewport'
+import type { Point } from '../basemap/viewport'
 
 type Edge = { from: number; to: number; multiplier: number; oneway?: boolean; levels?: readonly number[]; venueOnly?: boolean; connector?: boolean; ratioable?: boolean }
 export type RoutePoint = { edge: Edge; point: Point; origin?: Point; front?: Point; insideHall?: boolean }

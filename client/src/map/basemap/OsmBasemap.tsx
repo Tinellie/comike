@@ -1,12 +1,13 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
-import { Alert, Box, Button, Checkbox, FormControlLabel, LinearProgress, Slider, Switch, Typography } from '@mui/material'
-import { dragRotation, projectCoordinate } from '../viewport'
-import type { Point } from '../viewport'
-import { worldImageryService } from '../satelliteImagery'
+import { Alert, Box, Button, Checkbox, LinearProgress, Slider, Typography } from '@mui/material'
+import { dragRotation, projectCoordinate } from './viewport'
+import type { Point } from './viewport'
+import { worldImageryService } from './satelliteImagery'
 import { BasemapRenderer } from './BasemapRenderer'
 import type { BasemapData, BasemapLayer, BasemapStyle, MapPointer } from './BasemapRenderer'
 import { mapRotationFromOrientation, smoothMapRotation } from './deviceHeading'
+import MapSwitch from '../ui/MapSwitch'
 
 interface Props {
   data: BasemapData
@@ -334,15 +335,13 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
   }, [data, mapStyle, attachLayer])
 
   const controls = <>
-    <FormControlLabel label="卫星底图" sx={{ m: 0, '& .MuiFormControlLabel-label': { fontSize: 13 } }}
-      control={<Switch size="small" checked={satelliteVisible}
-        onChange={(_, checked) => { setSatelliteVisible(checked); setSatelliteError(false) }} />} />
+    <MapSwitch label="卫星底图" checked={satelliteVisible}
+      onChange={checked => { setSatelliteVisible(checked); setSatelliteError(false) }} />
     {satelliteVisible && satelliteError && <Alert severity="warning">部分卫星瓦片加载失败
       <Button size="small" onClick={() => mapRef.current?.retrySatellite()}>重试</Button>
     </Alert>}
-    <FormControlLabel label="定位" sx={{ m: 0, '& .MuiFormControlLabel-label': { fontSize: 13 } }}
-      control={<Switch size="small" checked={locationEnabled}
-        onChange={(_, checked) => { setLocationPoint(null); setLocationError(null); setLocationEnabled(checked) }} />} />
+    <MapSwitch label="定位" checked={locationEnabled}
+      onChange={checked => { setLocationPoint(null); setLocationError(null); setLocationEnabled(checked) }} />
     {locationEnabled && !locationPoint && !locationWarning && <LinearProgress aria-label="正在定位" />}
     {locationEnabled && locationWarning && <Alert severity="warning">
       {locationWarning}

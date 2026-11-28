@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildOsmMap, featureLevels, hallCodes, mergeTags, stitchRings, tagValues } from '../../client/src/map/osm.ts'
-import type { OsmFeature, OsmNode, OsmWay, Tags } from '../../client/src/map/osm.ts'
-import { outsideHallKey, projectHallPerimeter } from '../../client/src/map/hallPerimeter.ts'
-import { imageryTiles } from '../../client/src/map/satelliteImagery.ts'
+import { buildOsmMap, featureLevels, hallCodes, mergeTags, stitchRings, tagValues } from '../../client/src/map/basemap/osm.ts'
+import type { OsmFeature, OsmNode, OsmWay, Tags } from '../../client/src/map/basemap/osm.ts'
+import { outsideHallKey, projectHallPerimeter } from '../../client/src/map/hall/hallPerimeter.ts'
+import { imageryTiles } from '../../client/src/map/basemap/satelliteImagery.ts'
 import {
   compareMapStyles, filteredLevelStyle, filteredOutline, hallLabel, mapBackground, mapStyle, matchesLevels, onewayTriangles, opaqueOnWhite,
 } from '../../client/src/map/style.ts'
 import {
   dragRotation, fitViewport, panViewport, projectCoordinate, screenToWorld, viewportBounds, worldToScreen, zoomViewport,
-} from '../../client/src/map/viewport.ts'
+} from '../../client/src/map/basemap/viewport.ts'
 
 test('World Imagery selects the Esri row and column containing the OSM venue', () => {
   const center = projectCoordinate(35.63, 139.8)

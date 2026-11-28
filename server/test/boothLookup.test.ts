@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MapBoothLookup } from '../../client/src/map/boothLookup.ts'
+import { MapBoothLookup } from '../../client/src/map/booth/boothLookup.ts'
 
 const hit = { hallGroup: '東123', island: 'ア', number: '73', suffix: 'a' as const }
 const result = { circles: [], vacancy: null }

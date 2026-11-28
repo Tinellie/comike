@@ -1,8 +1,8 @@
-import { tagValues } from '../osm'
-import type { OsmFeature } from '../osm'
-import { SatelliteImagery } from '../satelliteImagery'
-import { fitViewport, mercatorWorldWidth, panViewport, viewportBounds, worldToScreen, zoomViewport } from '../viewport'
-import type { Bounds, Point, Size, Viewport } from '../viewport'
+import { tagValues } from './osm'
+import type { OsmFeature } from './osm'
+import { SatelliteImagery } from './satelliteImagery'
+import { fitViewport, mercatorWorldWidth, panViewport, viewportBounds, worldToScreen, zoomViewport } from './viewport'
+import type { Bounds, Point, Size, Viewport } from './viewport'
 
 export interface BasemapData {
   readonly bounds: Bounds

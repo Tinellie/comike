@@ -1,6 +1,6 @@
 import { parseHallTransforms } from './halls'
 import type { HallTransforms, MapHall } from './halls'
-import type { OsmMapData } from './osm'
+import type { OsmMapData } from '../basemap/osm'
 import { registerHall } from './hallRegistration'
 import type { HallRegistrationReport } from './hallRegistration'
 

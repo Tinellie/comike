@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseHalls } from '../../client/src/map/halls.ts'
-import { HallVisibility, intersectsBounds } from '../../client/src/map/hallVisibility.ts'
+import { parseHalls } from '../../client/src/map/hall/halls.ts'
+import { HallVisibility, intersectsBounds } from '../../client/src/map/hall/hallVisibility.ts'
 
 function fixture() {
   return parseHalls({ halls: [{

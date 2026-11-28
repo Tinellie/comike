@@ -1,7 +1,7 @@
-import type { MapBoothData, MapRectangle } from '../booths/api'
-import type { HallVisibility } from './hallVisibility'
-import type { PreviewBooth } from '../preview/data'
-import type { MapHall } from './halls'
+import type { MapBoothData, MapRectangle } from '../../booths/api'
+import type { HallVisibility } from '../hall/hallVisibility'
+import type { PreviewBooth } from '../../preview/data'
+import type { MapHall } from '../hall/halls'
 
 export class BoothOccupancy {
   private readonly merged: Map<string, Set<string>>

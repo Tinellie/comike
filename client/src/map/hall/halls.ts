@@ -1,9 +1,9 @@
-import { blockGeometry } from '../preview/blockGeometry'
-import type { PreviewBooth, PreviewBlock, PreviewPage, PreviewIslandMarker } from '../preview/data'
-import type { PreviewHalfBooth } from '../preview/halfBooths'
-import type { Bounds, Point } from './viewport'
-import { projectCoordinate } from './viewport'
-import { inverseTransform, parsePdfPreview, transformPoint } from '../preview/pdfPreview'
+import { blockGeometry } from '../../preview/blockGeometry'
+import type { PreviewBooth, PreviewBlock, PreviewPage, PreviewIslandMarker } from '../../preview/data'
+import type { PreviewHalfBooth } from '../../preview/halfBooths'
+import type { Bounds, Point } from '../basemap/viewport'
+import { projectCoordinate } from '../basemap/viewport'
+import { inverseTransform, parsePdfPreview, transformPoint } from '../../preview/pdfPreview'
 
 export interface HallPlacement {
   hallIndex: number

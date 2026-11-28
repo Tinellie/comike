@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BoothOccupancy, boothHover } from '../../client/src/map/boothOccupancy.ts'
-import { HallVisibility } from '../../client/src/map/hallVisibility.ts'
-import { parseHalls } from '../../client/src/map/halls.ts'
+import { BoothOccupancy, boothHover } from '../../client/src/map/booth/boothOccupancy.ts'
+import { HallVisibility } from '../../client/src/map/hall/hallVisibility.ts'
+import { parseHalls } from '../../client/src/map/hall/halls.ts'
 import { mergeVacancyRegions } from '../src/booths/regions.js'
 import type { MapBoothData } from '../../client/src/booths/api.ts'
 

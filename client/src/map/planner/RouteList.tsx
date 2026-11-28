@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Alert, Box, IconButton, LinearProgress, Paper, Typography } from '@mui/material'
-import { locationLabel } from '../booths/api'
-import type { BoothDetail, MapBoothLocation } from '../booths/api'
-import type { MapBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
+import { locationLabel } from '../../booths/api'
+import type { BoothDetail, MapBoothLocation } from '../../booths/api'
+import type { MapBoothHit, RouteListBooth, RouteListStop } from '../ComiketMapLayer'
 
 interface Props {
   stops: RouteListStop[]

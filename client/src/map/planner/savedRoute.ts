@@ -1,5 +1,5 @@
 import type { PlannerSide } from './navigation'
-import type { RouteListStop } from './ComiketMapLayer'
+import type { RouteListStop } from '../ComiketMapLayer'
 
 export interface SavedBooth {
   hallGroup: string

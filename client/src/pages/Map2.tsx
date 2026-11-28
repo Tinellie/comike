@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Box, Button, LinearProgress } from '@mui/material'
 import OsmBasemap from '../map/basemap/OsmBasemap'
 import type { BasemapData } from '../map/basemap/BasemapRenderer'
-import { parseOsm } from '../map/osm'
+import { parseOsm } from '../map/basemap/osm'
 
 export default function Map2() {
   const [data, setData] = useState<BasemapData | null>(null)

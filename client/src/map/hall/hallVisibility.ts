@@ -1,6 +1,6 @@
-import type { PreviewBlock, PreviewBooth, PreviewPage } from '../preview/data'
-import type { PreviewHalfBooth } from '../preview/halfBooths'
-import type { Bounds, Point } from './viewport'
+import type { PreviewBlock, PreviewBooth, PreviewPage } from '../../preview/data'
+import type { PreviewHalfBooth } from '../../preview/halfBooths'
+import type { Bounds, Point } from '../basemap/viewport'
 
 export function intersectsBounds(left: Bounds, right: Bounds): boolean {
   return left.minX <= right.maxX && left.maxX >= right.minX

@@ -1,6 +1,6 @@
-import type { MapFavorite, MapRectangle } from '../booths/api'
-import type { PreviewBooth } from '../preview/data'
-import type { MapHall } from './halls'
+import type { MapFavorite, MapRectangle } from '../../booths/api'
+import type { PreviewBooth } from '../../preview/data'
+import type { MapHall } from '../hall/halls'
 
 export interface FavoriteHighlight {
   colour: string

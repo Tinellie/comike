@@ -1,6 +1,6 @@
-import { featureLevels, hallCodes, onewayDirection, tagValues } from './osm'
-import type { OsmFeature, Tags } from './osm'
-import type { Point } from './viewport'
+import { featureLevels, hallCodes, onewayDirection, tagValues } from './basemap/osm'
+import type { OsmFeature, Tags } from './basemap/osm'
+import type { Point } from './basemap/viewport'
 
 export const mapBackground = '#f6f4ef'
 export const gridColor = 'rgba(80, 87, 90, 0.12)'

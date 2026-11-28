@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseHalls } from '../../client/src/map/halls.ts'
-import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, orderedBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute, snapPathPoint } from '../../client/src/map/navigation.ts'
-import { buildOsmMap } from '../../client/src/map/osm.ts'
-import type { OsmFeature } from '../../client/src/map/osm.ts'
-import { projectCoordinate } from '../../client/src/map/viewport.ts'
+import { parseHalls } from '../../client/src/map/hall/halls.ts'
+import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, orderedBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute, snapPathPoint } from '../../client/src/map/planner/navigation.ts'
+import { buildOsmMap } from '../../client/src/map/basemap/osm.ts'
+import type { OsmFeature } from '../../client/src/map/basemap/osm.ts'
+import { projectCoordinate } from '../../client/src/map/basemap/viewport.ts'
 
 test('planner follows the selected queue by topology and direction, excluding area boundaries', () => {
   const nodes = [0, 1, 2, 3, 4].map(id => ({ id: String(id), lat: id % 2 / 1000, lon: id / 1000, tags: {} }))

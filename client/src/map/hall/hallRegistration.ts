@@ -1,8 +1,8 @@
-import { hallCodes } from './osm'
-import type { OsmFeature, OsmMapData } from './osm'
+import { hallCodes } from '../basemap/osm'
+import type { OsmFeature, OsmMapData } from '../basemap/osm'
 import type { HallPlacement, MapHall } from './halls'
-import { pointInRing as inside, projectCoordinate } from './viewport'
-import type { Point } from './viewport'
+import { pointInRing as inside, projectCoordinate } from '../basemap/viewport'
+import type { Point } from '../basemap/viewport'
 
 interface Segment { start: Point; end: Point }
 interface Similarity { angle: number; scale: number; translation: Point }

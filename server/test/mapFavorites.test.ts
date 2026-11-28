@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { favoriteHighlights } from '../../client/src/map/favoriteHighlights.ts'
-import { parseHalls } from '../../client/src/map/halls.ts'
+import { favoriteHighlights } from '../../client/src/map/booth/favoriteHighlights.ts'
+import { parseHalls } from '../../client/src/map/hall/halls.ts'
 import type { MapFavorite } from '../../client/src/booths/api.ts'
 
 function fixture() {

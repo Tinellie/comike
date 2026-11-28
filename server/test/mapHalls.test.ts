@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseHalls, parseHallTransforms, hallMatrix, hallWorldBounds, hallTextRotation } from '../../client/src/map/halls.ts'
-import { hallBoothAspectRatio, correctHallAspectRatios } from '../../client/src/map/hallPreparation.ts'
-import { projectCoordinate, worldToScreen, fitViewport } from '../../client/src/map/viewport.ts'
+import { parseHalls, parseHallTransforms, hallMatrix, hallWorldBounds, hallTextRotation } from '../../client/src/map/hall/halls.ts'
+import { hallBoothAspectRatio, correctHallAspectRatios } from '../../client/src/map/hall/hallPreparation.ts'
+import { projectCoordinate, worldToScreen, fitViewport } from '../../client/src/map/basemap/viewport.ts'
 import { validHallTransforms } from '../src/hallTransforms.ts'
 import { inverseTransform, transformPoint } from '../../client/src/preview/pdfPreview.ts'
 

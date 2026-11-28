@@ -1,5 +1,5 @@
-import type { OsmRouteSegment } from './osm'
-import type { Point } from './viewport'
+import type { OsmRouteSegment } from '../basemap/osm'
+import type { Point } from '../basemap/viewport'
 
 export function outsideHallKey(codes: readonly (string | null)[]): string | null {
   const parts = [...new Set(codes.filter((code): code is string => code !== null))]
