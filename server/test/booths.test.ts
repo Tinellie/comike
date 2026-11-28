@@ -151,7 +151,8 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
       mapScopes.push(userId)
       assert.equal(weekday, '土')
       if (eventId === '999') throw new Error('test favorite lookup unavailable')
-      return [{ boothId: '24001', hallGroup: '東123', island: 'ア', number: '01', suffix: 'a', colour: userId === 'first' ? '#FF0000' : '#0000FF' }]
+      return [{ boothId: '24001', hallGroup: '東123', island: 'ア', number: '01', suffix: 'a',
+        colour: userId === 'first' ? '#FF0000' : '#0000FF', genre: 'test', genreCode: '01' }]
     },
   }
   const server = createApp({ checkDatabase: async () => {}, boothStore: store, mediaRoot: directory, authStore: auth }).listen(0, '127.0.0.1')
@@ -214,7 +215,8 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
       assert.equal(response.headers.get('cache-control'), 'private, no-store')
       assert.match(response.headers.get('vary') ?? '', /Cookie/)
       assert.deepEqual(await response.json(), { favorites: [
-        { boothId: '24001', hallGroup: '東123', island: 'ア', number: '01', suffix: 'a', colour: expected === 'first' ? '#FF0000' : '#0000FF' },
+        { boothId: '24001', hallGroup: '東123', island: 'ア', number: '01', suffix: 'a',
+          colour: expected === 'first' ? '#FF0000' : '#0000FF', genre: 'test', genreCode: '01' },
       ] })
       assert.equal(mapScopes.at(-1), expected)
     }
@@ -428,14 +430,14 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
         const optionStore = new MysqlBoothRepository(async () => groups, transaction)
         const located = await store.mapFavorites(eventId, '土', firstId)
         assert.deepEqual(located, [
-          { boothId: rows[1]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'a', colour: '#FFF700' },
-          { boothId: rows[3]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'b', colour: '#FF0000' },
-          { boothId: rows[4]!.id, hallGroup: '東7', island: 'A', number: '01', suffix: 'a', colour: '#00B54A' },
-          { boothId: rows[9]!.id, hallGroup: '東123', island: 'ア', number: '10', suffix: 'a', colour: '#FF0000' },
+          { boothId: rows[1]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'a', colour: '#FFF700', genre: 'Zeta', genreCode: null },
+          { boothId: rows[3]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'b', colour: '#FF0000', genre: 'Zeta', genreCode: null },
+          { boothId: rows[4]!.id, hallGroup: '東7', island: 'A', number: '01', suffix: 'a', colour: '#00B54A', genre: null, genreCode: null },
+          { boothId: rows[9]!.id, hallGroup: '東123', island: 'ア', number: '10', suffix: 'a', colour: '#FF0000', genre: 'test', genreCode: null },
         ])
         assert.deepEqual(await store.mapFavorites(eventId, '土', secondId), [
-          { boothId: rows[1]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'a', colour: '#0000FF' },
-          { boothId: rows[2]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'ab', colour: '#FF00FF' },
+          { boothId: rows[1]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'a', colour: '#0000FF', genre: 'Zeta', genreCode: null },
+          { boothId: rows[2]!.id, hallGroup: '東123', island: 'ア', number: '02', suffix: 'ab', colour: '#FF00FF', genre: 'Alpha,Two', genreCode: null },
         ])
         assert.deepEqual(await store.mapFavorites(eventId, '日', firstId), [])
         assert.deepEqual(await store.mapFavorites(`${eventId}0`, '土', firstId), [])

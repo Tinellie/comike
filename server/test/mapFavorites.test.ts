@@ -30,7 +30,8 @@ function fixture() {
 }
 
 function favorite(patch: Partial<MapFavorite> = {}): MapFavorite {
-  return { boothId: '24001', hallGroup: '東123', island: 'A', number: '01', suffix: 'a', colour: '#FF0000', ...patch }
+  return { boothId: '24001', hallGroup: '東123', island: 'A', number: '01', suffix: 'a', colour: '#FF0000',
+    genre: null, genreCode: null, ...patch }
 }
 
 test('favorites map to exact reversed, vertical and full ab geometry without modifying map cells', () => {

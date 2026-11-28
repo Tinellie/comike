@@ -295,6 +295,7 @@ export class MysqlBoothRepository {
       this.database.select({
         boothId: booths.id, hall: booths.hall, island: booths.island_code,
         number: booths.booth_number, suffix: booths.booth_suffix, colour: userFavorites.colour,
+        genre: booths.genre, genreCode: booths.genre_code,
       }).from(userFavorites)
         .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
         .innerJoin(booths, eq(booths.id, userFavorites.booth_id))

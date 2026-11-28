@@ -73,7 +73,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const [plannerSide, setPlannerSide] = useState<PlannerSide>('東')
   const [routeStops, setRouteStops] = useState<RouteListStop[]>([])
   const routeStopsRef = useRef<RouteListStop[]>([])
-  const [routeEnabled, setRouteEnabled] = useState(false)
+  const [routeEnabled, setRouteEnabled] = useState(true)
   const [routeLoad, setRouteLoad] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeLoadError, setRouteLoadError] = useState<string | null>(null)
   const [routeAttempt, setRouteAttempt] = useState(0)
@@ -358,7 +358,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     setRouteLoadError(null)
     rendererRef.current?.clearPlannedRoute()
     if (!routeEnabled) { setRouteLoad('idle'); return }
-    if (!userId || !eventId || !weekday || !favoritesReady || !colourConfig) {
+    if (!userId || !eventId || !weekday) {
+      setRouteLoad('idle')
+      return
+    }
+    if (!favoritesReady || !colourConfig) {
       setRouteLoad('loading')
       return
     }
@@ -513,6 +517,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
               if (error.scope === favoriteScope && routeLoad === 'error') setRouteAttempt(value => value + 1)
             })}
             userId={userId} colours={plannerColours} side={plannerSide}
+            stops={routeStops} favorites={favorites} favoritesReady={favoritesReady}
             onSideChange={side => { setPlannerSide(side); setPlannerIssue(null) }}
             calculationDisabled={calculationDisabled} hasRoute={hasRoute} onCalculate={() => {
               if (!routeEnabled) { setRouteEnabled(true); return }

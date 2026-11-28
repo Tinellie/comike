@@ -67,6 +67,8 @@ export interface MapFavorite {
   number: string
   suffix: string | null
   colour: string
+  genre: string | null
+  genreCode: string | null
 }
 
 export interface BoothPage {
