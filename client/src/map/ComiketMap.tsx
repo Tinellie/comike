@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import {
-  Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, FormControlLabel,
-  Chip, FormGroup, IconButton, LinearProgress, Paper, Popover, Slider, Switch, TextField, Typography,
+  Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, Dialog, DialogActions,
+  DialogContent, DialogTitle, FormControlLabel, Chip, FormGroup, IconButton, LinearProgress, Paper, Popover,
+  Slider, Switch, TextField, Typography,
 } from '@mui/material'
 import type { OsmMapData } from './osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
@@ -35,7 +36,7 @@ interface ComiketMapProps {
   halls: MapHall[]
   transforms: HallTransforms
   onError: (message: string) => void
-  onBoothClick: (hit: MapBoothHit) => void
+  onBoothClick: (hit: MapBoothHit, suffix?: RouteListBooth['suffix']) => void
   days: { weekday: string; label: string }[]
   weekday: string
   onDayChange: (weekday: string) => void
@@ -77,6 +78,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const [routeLoadError, setRouteLoadError] = useState<string | null>(null)
   const [routeAttempt, setRouteAttempt] = useState(0)
   const [hasRoute, setHasRoute] = useState(false)
+  const [recalculateScope, setRecalculateScope] = useState<string | null>(null)
   const [routeSaveErrors, setRouteSaveErrors] = useState<ReadonlyMap<string, {
     scope: string; userId: string; eventId: string; weekday: string; route: SavedRoute; message: string
   }>>(() => new Map())
@@ -112,6 +114,10 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     const number = Number(value)
     return !value.trim() || !Number.isFinite(number) || (number !== 0 && (number < 0.01 || number > 1000))
   }
+  const calculationDisabled = !userId || !eventId || !weekday || !favoritesReady
+    || (routeEnabled && (routeLoad === 'loading' || (routeLoad === 'error' && !hasRoute)))
+    || !colourConfig || Boolean(colourConfig.error)
+    || colourConfig.colours.some(({ colour, coefficient }) => invalidCoefficient(drafts?.get(colour) ?? String(coefficient)))
   const [plannerIssue, setPlannerIssue] = useState<{ message: string; favorites: FavoriteHighlights; transforms: HallTransforms } | null>(null)
   const plannerColor = plannerSide === '東' ? hallRouteColor('東')
     : `linear-gradient(90deg, ${hallRouteColor('西')} 50%, ${hallRouteColor('南')} 50%)`
@@ -258,7 +264,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
       editRoute(from, first + (from < first ? 0 : 1))
     }
     routeKeyHandler.current = event => {
-      if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'z'
+      if (recalculateScope !== null || event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'z'
         || event.repeat || event.isComposing
         || (event.target instanceof HTMLElement
           && (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"], [role="combobox"]')))) return false
@@ -457,6 +463,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     routeEnabled && favoriteScope === scope && userId === owner)
 
   useEffect(() => {
+    setRecalculateScope(null)
     routeHistory.current = { entries: [], index: -1 }
     setHasRoute(false)
     setSelectedRouteStop(null)
@@ -754,7 +761,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           {!!routeStops.length && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
             hoveredStopId={hoveredRouteStop?.id} selectedStopId={selectedRouteStop ?? undefined}
             onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
-            onInspect={inspectStop} onReorder={editRoute} onRemoveWaypoint={removeWaypoint} />}
+            onInspect={inspectStop} onSelect={stop => onBoothClick(stop.hit, stop.suffix)}
+            onReorder={editRoute} onRemoveWaypoint={removeWaypoint} />}
           <Paper id="map-planner-panel" elevation={4} sx={{
             display: plannerOpen ? 'block' : 'none', width: 180, flexShrink: 0, maxHeight: '100%',
             overflow: 'auto', p: 2, pointerEvents: 'auto',
@@ -834,11 +842,9 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
                 </AccordionDetails>
               </Accordion>
             )}
-            <Button size="small" fullWidth disabled={!userId || !eventId || !weekday || !favoritesReady
-              || (routeEnabled && (routeLoad === 'loading' || (routeLoad === 'error' && !hasRoute)))
-              || !colourConfig || Boolean(colourConfig.error)
-              || colourConfig?.colours.some(({ colour, coefficient }) => invalidCoefficient(drafts?.get(colour) ?? String(coefficient)))} onClick={() => {
+            <Button size="small" fullWidth disabled={calculationDisabled} onClick={() => {
               if (!routeEnabled) { setRouteEnabled(true); return }
+              if (hasRoute) { setRecalculateScope(favoriteScope); return }
               if (calculateRoute()) { setRouteLoad('ready'); setRouteLoadError(null) }
             }}>{hasRoute ? 're-cal route' : 'cal route'}</Button>
             {plannerIssue?.favorites === favoriteHighlights && plannerIssue.transforms === transforms && (
@@ -859,6 +865,22 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
               transform: plannerOpen ? 'rotate(-135deg)' : 'rotate(45deg)' }} />
           </Button>
         </Box>
+        <Dialog open={recalculateScope !== null && recalculateScope === favoriteScope && routeEnabled}
+          onClose={() => setRecalculateScope(null)} aria-labelledby="recalculate-route-title"
+          aria-describedby="recalculate-route-warning">
+          <DialogTitle id="recalculate-route-title">重新规划路线</DialogTitle>
+          <DialogContent>
+            <Alert severity="warning" id="recalculate-route-warning">重新规划将覆盖当前路线，包括途经点和调整后的顺序。</Alert>
+          </DialogContent>
+          <DialogActions>
+            <Button autoFocus onClick={() => setRecalculateScope(null)}>取消</Button>
+            <Button color="error" variant="contained" disabled={calculationDisabled || !hasRoute}
+              onClick={() => {
+                setRecalculateScope(null)
+                if (calculateRoute()) { setRouteLoad('ready'); setRouteLoadError(null) }
+              }}>确认重新规划</Button>
+          </DialogActions>
+        </Dialog>
         </>}
       </OsmBasemap>
   )

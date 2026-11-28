@@ -10,6 +10,7 @@ interface Props {
   load: (hit: MapBoothHit) => Promise<MapBoothLocation>
   onInspect: (stop: RouteListStop | null) => void
   onContextMenu: (event: MouseEvent, stop: RouteListBooth) => void
+  onSelect: (stop: RouteListBooth) => void
   onReorder: (from: number, to: number) => void
   onRemoveWaypoint: (index: number) => void
   error: string | null
@@ -52,7 +53,7 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
   </>
 }
 
-export default function RouteList({ stops, load, onInspect, onContextMenu, onReorder, onRemoveWaypoint, error, hoveredStopId, selectedStopId }: Props) {
+export default function RouteList({ stops, load, onInspect, onContextMenu, onSelect, onReorder, onRemoveWaypoint, error, hoveredStopId, selectedStopId }: Props) {
   const [dragging, setDragging] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const panel = useRef<HTMLElement>(null)
@@ -86,8 +87,9 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
   }}>
     {error && <Alert severity="warning" sx={{ py: 0 }}>{error}</Alert>}
     <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
-      {stops.map((stop, index) => <Box component="li" key={stop.id} draggable tabIndex={0}
+      {stops.map((stop, index) => <Box component="li" key={stop.id} draggable tabIndex={stop.kind === 'waypoint' ? 0 : -1}
         data-map-hovered={hoveredStopId === stop.id ? '' : undefined}
+        onClick={() => { if (stop.kind === 'booth') { cancelInspect(); onSelect(stop) } }}
         onMouseEnter={() => {
           window.clearTimeout(inspectTimer.current)
           if (dragging !== null) return
@@ -95,7 +97,7 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
           else inspectTimer.current = window.setTimeout(() => onInspect(stop), 350)
         }}
         onMouseLeave={cancelInspect}
-        onFocus={event => { if (event.currentTarget.matches(':focus-visible')) onInspect(stop) }}
+        onFocus={event => { if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) onInspect(stop) }}
         onBlur={cancelInspect}
         onContextMenu={event => {
           cancelInspect()
@@ -130,14 +132,18 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onReo
           position: 'relative', display: 'flex', alignItems: 'center', gap: 0.75, cursor: 'grab',
           pl: 0.75, pr: 0.5, py: stop.kind === 'waypoint' ? 0 : 0.5, borderLeft: '4px solid',
           borderLeftColor: stop.kind === 'booth' ? stop.colour : 'primary.main', borderRadius: 0.5,
-          opacity: dragging === index ? 0.45 : 1, '&:hover, &:focus-visible': { bgcolor: 'action.hover' },
+          opacity: dragging === index ? 0.45 : 1, '&:hover, &:focus-visible, &:has(:focus-visible)': { bgcolor: 'action.hover' },
           ...((hoveredStopId === stop.id || selectedStopId === stop.id) && { bgcolor: 'action.selected' }),
           ...(over === index && dragging !== null && dragging !== index && {
             '&::after': { content: '""', position: 'absolute', insetInline: 0, height: 2, bgcolor: 'primary.main',
               ...(dragging < index ? { bottom: 0 } : { top: 0 }) },
           }),
         }}>
-        {stop.kind === 'booth' ? <StopDetails stop={stop} load={load} />
+        {stop.kind === 'booth' ? <Box component="button" type="button"
+          sx={{ display: 'flex', alignItems: 'center', gap: 0.75, width: '100%', minWidth: 0, p: 0,
+            border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
+          <StopDetails stop={stop} load={load} />
+        </Box>
           : <IconButton size="small" aria-label="删除途经点" sx={{ ml: 'auto' }}
             onClick={() => { cancelInspect(); onRemoveWaypoint(index) }}>×</IconButton>}
       </Box>)}

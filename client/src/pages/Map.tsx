@@ -6,7 +6,7 @@ import type { OsmMapData } from '../map/osm'
 import { parseHalls, parseHallTransforms } from '../map/halls'
 import type { HallTransforms, MapHall } from '../map/halls'
 import { recalculateHallTransforms } from '../map/hallPreparation'
-import type { MapBoothHit } from '../map/ComiketMapLayer'
+import type { MapBoothHit, RouteListBooth } from '../map/ComiketMapLayer'
 import BoothDetail from '../booths/BoothDetail'
 import { readBoothApi, saveBoothFavorite } from '../booths/api'
 import type { BoothDays, BoothDetail as Detail, MapBoothData, MapFavorite, MapVacancy } from '../booths/api'
@@ -46,7 +46,7 @@ export default function Map() {
   const highlights = useMemo(() => favoriteHighlights(halls, personal?.items ?? noFavorites), [halls, personal])
   const boothData = preload?.eventId === eventId && preload?.weekday === weekday ? preload.data : null
   const lookup = useRef<AbortController | null>(null)
-  const lastHit = useRef<MapBoothHit | null>(null)
+  const lastHit = useRef<{ hit: MapBoothHit; suffix?: RouteListBooth['suffix'] } | null>(null)
   const locationLookup = useMemo(() => new MapBoothLookup(eventId ?? '', weekday), [eventId, weekday])
   useEffect(() => () => locationLookup.dispose(), [locationLookup])
 
@@ -112,9 +112,9 @@ export default function Map() {
     } : previous)
   }
 
-  async function selectBooth(hit: MapBoothHit) {
+  async function selectBooth(hit: MapBoothHit, suffix?: RouteListBooth['suffix']) {
     lookup.current?.abort()
-    lastHit.current = hit
+    lastHit.current = { hit, suffix }
     if (!options?.event || !weekday) {
       setLookupError('没有可用的活动或日目，请先采集社团数据')
       return
@@ -125,7 +125,9 @@ export default function Map() {
     try {
       const result = await locationLookup.load(hit)
       if (controller.signal.aborted) return
-      setCircles(result.circles); setSelected(result.circles[0] ?? null); setVacancy(result.vacancy)
+      setCircles(result.circles)
+      setSelected(result.circles.find(circle => circle.booth_suffix === suffix) ?? result.circles[0] ?? null)
+      setVacancy(result.vacancy)
       if (!result.circles.length && !result.vacancy) setLookupError('此位置没有社团记录或已保存的空位记录，请完成采集并重新执行地图比对')
     } catch (reason) {
       if (controller.signal.aborted) return
@@ -232,7 +234,8 @@ export default function Map() {
           userId={userId}
           loadBooth={locationLookup.preview}
           loadBoothDetails={locationLookup.load}
-          days={options?.days ?? []} weekday={weekday} onDayChange={changeDay} onBoothClick={hit => { void selectBooth(hit) }} />
+          days={options?.days ?? []} weekday={weekday} onDayChange={changeDay}
+          onBoothClick={(hit, suffix) => { void selectBooth(hit, suffix) }} />
       )}
       <Stack sx={{ position: 'absolute', top: 16, left: 16, maxWidth: 'min(400px, calc(100% - 32px))', gap: 1 }}>
         {!user?.isAdmin && error && <Alert severity="error" action={<Button onClick={() => {
@@ -251,7 +254,7 @@ export default function Map() {
         {lookingUp && <LinearProgress aria-label="查询地图社团" />}
         {lookupError && <Alert severity="warning" action={<Button onClick={() => {
           setLookupError(null)
-          if (options?.event && weekday && lastHit.current) void selectBooth(lastHit.current)
+          if (options?.event && weekday && lastHit.current) void selectBooth(lastHit.current.hit, lastHit.current.suffix)
           else setDayAttempt(value => value + 1)
         }}>重试</Button>}>{lookupError}</Alert>}
       </Stack>
