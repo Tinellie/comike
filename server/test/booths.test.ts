@@ -397,7 +397,7 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
     t.after(async () => { await pool!.end() })
     const eventId = `${Date.now()}${Math.floor(Math.random() * 1000)}`
     const make = (index: number, patch: Partial<Booth> = {}): Booth => ({
-      id: `${eventId}${String(index).padStart(2, '0')}`, event_id: eventId, comiket: 9999,
+      id: `${patch.event_id ?? eventId}${String(index).padStart(2, '0')}`, event_id: eventId, comiket: 9999,
       circle_name: `テスト${index}`, circle_name_reading: `てすと${index}`, author_name: null,
       weekday: '土', hall: '東', island_code: 'ア', booth_number: '02', booth_suffix: 'a',
       genre: 'test', images: '[]', source_url: 'https://example.invalid/',
