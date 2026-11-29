@@ -6,6 +6,10 @@ import { BoothFilterError, eventDays, hallGroup } from './catalog.js'
 import type { BoothQuery, HallGroup } from './catalog.js'
 import { colourOrdering } from './colourOrder.js'
 import { syncColourPriorities } from '../colours/repository.js'
+import { boothImageNames } from './images.js'
+import { genreKey } from './genres.js'
+import { genreTableCandidates } from '../genreIcons/selection.js'
+import type { GenreIconEvent, IconBooth } from '../genreIcons/selection.js'
 
 type Database = Pick<NonNullable<typeof db>, 'select' | 'selectDistinct' | 'transaction'>
 type Day = ReturnType<typeof eventDays>['days'][number]
@@ -18,11 +22,7 @@ function database() {
 function presentation<T extends { id: string; comiket: number; weekday: string; hall: string; island_code: string; images: string }>(
   row: T, groups: HallGroup[], days: Day[],
 ) {
-  const images: unknown = JSON.parse(row.images)
-  if (!Array.isArray(images) || !images.every((name: unknown): name is string =>
-    typeof name === 'string' && /^\d+_[1-9]\d*\.(png|jpe?g|gif|webp)$/i.test(name) && name.startsWith(`${row.id}_`))) {
-    throw new Error(`Booth ${row.id} 的图片文件名数组无效`)
-  }
+  const images = boothImageNames(row)
   const day = days.find(day => day.weekday === row.weekday)
   if (!day) throw new Error(`Booth ${row.id} 的曜日不在活动日期中`)
   return {
@@ -134,6 +134,39 @@ export class MysqlBoothRepository {
       { value: sql`case coalesce(${booths.booth_suffix}, '') when '' then 0 when 'a' then 1 when 'ab' then 2 when 'b' then 3 else 4 end` },
     ]
     return expressions.map(({ value, reverse }) => sql`${value} ${sql.raw(descending !== !!reverse ? 'desc' : 'asc')}`)
+  }
+
+  async genreIconEvents(): Promise<GenreIconEvent[]> {
+    const rows = await this.database.selectDistinct({
+      eventId: booths.event_id, comiket: booths.comiket,
+      genre: sql<string | null>`${booths.genre} collate utf8mb4_bin`,
+      code: sql<string | null>`${booths.genre_code} collate utf8mb4_bin`,
+    }).from(booths).orderBy(sql`${booths.comiket} desc`, booths.event_id)
+    const latest = new Map<string, GenreIconEvent>()
+    for (const row of rows) {
+      const key = genreKey(row.genre, row.code)
+      if (!latest.has(key)) latest.set(key, { key, eventId: row.eventId, comiket: row.comiket })
+    }
+    return [...latest.values()]
+  }
+
+  async genreIconCandidates(events: GenreIconEvent[]) {
+    const groups = await this.loadGroups()
+    const candidates = new Map<string, IconBooth[]>()
+    for (const eventId of new Set(events.map(event => event.eventId))) {
+      const { days } = await this.dates(eventId)
+      const rows = await this.database.select({
+        id: booths.id, event_id: booths.event_id, comiket: booths.comiket, weekday: booths.weekday,
+        hall: booths.hall, island_code: booths.island_code, booth_number: booths.booth_number,
+        booth_suffix: booths.booth_suffix, genre: booths.genre, genre_code: booths.genre_code, images: booths.images,
+      }).from(booths).where(eq(booths.event_id, eventId))
+        .orderBy(...this.locationOrdering(groups, days).slice(0, -1), booths.id)
+      const tables = genreTableCandidates(rows)
+      for (const event of events.filter(event => event.eventId === eventId)) {
+        candidates.set(event.key, tables.get(event.key) ?? [])
+      }
+    }
+    return candidates
   }
 
   async list(query: BoothQuery, userId?: string) {

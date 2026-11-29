@@ -28,6 +28,7 @@ import { TwitterService } from './social/twitter/service.js'
 import { GenreService, MysqlGenreStore } from './genres/service.js'
 import { TextService } from './boothTranslations/service.js'
 import { MysqlTextStore } from './boothTranslations/repository.js'
+import { GenreIconService } from './genreIcons/service.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -47,6 +48,8 @@ const referenceOsmFile = fileURLToPath(new URL('../../ref/ref.osm', import.meta.
 const hallTransformsFile = fileURLToPath(new URL('../../ref/hall-transforms.json', import.meta.url))
 const hallEditorOrigin = process.env.HALL_EDITOR_ORIGIN ?? 'http://localhost:24673'
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
+const mediaRoot = resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')
+const boothStore = new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json')))
 const privateRoot = resolve(projectRoot, process.env.CRAWLER_STATE_DIR ?? '.local/crawler')
 const crawler = new CrawlerService(
   new RemoteLogin(resolve(privateRoot, 'auth.json')),
@@ -69,6 +72,7 @@ const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
 }), new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
 const app = createApp({
+  genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
   pixiv, twitter,
@@ -83,8 +87,7 @@ const app = createApp({
     regeneratePreview: () => regeneratePreview(fileURLToPath(new URL('../../', import.meta.url)), recognitionDirectory),
   } : {}),
   crawler,
-  boothStore: new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json'))),
-  mediaRoot: resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'),
+  boothStore, mediaRoot,
   initializeDatabase: async () => {
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not configured')
     await initializeDatabase(process.env.DATABASE_URL)

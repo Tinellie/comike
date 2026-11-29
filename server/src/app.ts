@@ -25,6 +25,8 @@ import { genreRouter } from './genres/routes.js'
 import type { GenreService } from './genres/service.js'
 import { textRouter } from './boothTranslations/routes.js'
 import type { TextService } from './boothTranslations/service.js'
+import { genreIconRouter } from './genreIcons/routes.js'
+import type { GenreIconService } from './genreIcons/service.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -51,21 +53,24 @@ export interface AppOptions {
   twitter?: TwitterService
   genres?: GenreService
   boothTranslations?: TextService
+  genreIcons?: GenreIconService
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations,
+  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
   app.set('trust proxy', trustProxy ? 1 : false)
   app.use('/api/planner-route', express.json({ limit: '1mb' }))
+  app.use('/api/genre-icons', express.json({ limit: '1mb' }))
   app.use(express.json())
   const auth = createAuth(authStore, secureCookie)
   const originCheck = sameOrigin(hallEditorOrigin)
+  if (genreIcons) app.use('/api/genre-icons', originCheck, genreIconRouter(genreIcons))
   if (boothTranslations) app.use('/api/booth-translations', auth.requireUser, originCheck,
     textRouter(boothTranslations, auth.userFor))
   if (genres) app.use('/api/genres', (req, res, next) => {
