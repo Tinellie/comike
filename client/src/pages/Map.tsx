@@ -1,31 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Box, Button, LinearProgress, Stack } from '@mui/material'
 import ComiketMap from '../map/ComiketMap'
-import { parseOsm } from '../map/osm'
-import type { OsmMapData } from '../map/osm'
-import { parseHalls, parseHallTransforms } from '../map/halls'
-import type { HallTransforms, MapHall } from '../map/halls'
-import { recalculateHallTransforms } from '../map/hallPreparation'
-import type { MapBoothHit } from '../map/ComiketMapLayer'
+import { parseOsm } from '../map/basemap/osm'
+import type { OsmMapData } from '../map/basemap/osm'
+import { parseHalls, parseHallTransforms } from '../map/hall/halls'
+import type { HallTransforms, MapHall } from '../map/hall/halls'
+import { recalculateHallTransforms } from '../map/hall/hallPreparation'
+import type { MapBoothHit, RouteListBooth } from '../map/ComiketMapLayer'
 import BoothDetail from '../booths/BoothDetail'
 import { readBoothApi, saveBoothFavorite } from '../booths/api'
 import type { BoothDays, BoothDetail as Detail, MapBoothData, MapFavorite, MapVacancy } from '../booths/api'
-import { MapBoothLookup } from '../map/boothLookup'
+import { MapBoothLookup } from '../map/booth/boothLookup'
 import { useAuth } from '../auth/context'
-import { favoriteHighlights } from '../map/favoriteHighlights'
+import { favoriteHighlights } from '../map/booth/favoriteHighlights'
 
 const noFavorites: MapFavorite[] = []
 
 export default function Map() {
   const { user } = useAuth()
-  const isAdmin = user?.isAdmin === true
   const [data, setData] = useState<OsmMapData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [halls, setHalls] = useState<MapHall[]>([])
   const [transforms, setTransforms] = useState<HallTransforms | null>(null)
   const [saving, setSaving] = useState(false)
-  const [routesVisible, setRoutesVisible] = useState(true)
   const [options, setOptions] = useState<BoothDays | null>(null)
   const [weekday, setWeekday] = useState('')
   const [circles, setCircles] = useState<Detail[]>([])
@@ -48,7 +46,7 @@ export default function Map() {
   const highlights = useMemo(() => favoriteHighlights(halls, personal?.items ?? noFavorites), [halls, personal])
   const boothData = preload?.eventId === eventId && preload?.weekday === weekday ? preload.data : null
   const lookup = useRef<AbortController | null>(null)
-  const lastHit = useRef<MapBoothHit | null>(null)
+  const lastHit = useRef<{ hit: MapBoothHit; suffix?: RouteListBooth['suffix'] } | null>(null)
   const locationLookup = useMemo(() => new MapBoothLookup(eventId ?? '', weekday), [eventId, weekday])
   useEffect(() => () => locationLookup.dispose(), [locationLookup])
 
@@ -114,9 +112,9 @@ export default function Map() {
     } : previous)
   }
 
-  async function selectBooth(hit: MapBoothHit) {
+  async function selectBooth(hit: MapBoothHit, suffix?: RouteListBooth['suffix']) {
     lookup.current?.abort()
-    lastHit.current = hit
+    lastHit.current = { hit, suffix }
     if (!options?.event || !weekday) {
       setLookupError('没有可用的活动或日目，请先采集社团数据')
       return
@@ -127,7 +125,9 @@ export default function Map() {
     try {
       const result = await locationLookup.load(hit)
       if (controller.signal.aborted) return
-      setCircles(result.circles); setSelected(result.circles[0] ?? null); setVacancy(result.vacancy)
+      setCircles(result.circles)
+      setSelected(result.circles.find(circle => circle.booth_suffix === suffix) ?? result.circles[0] ?? null)
+      setVacancy(result.vacancy)
       if (!result.circles.length && !result.vacancy) setLookupError('此位置没有社团记录或已保存的空位记录，请完成采集并重新执行地图比对')
     } catch (reason) {
       if (controller.signal.aborted) return
@@ -214,10 +214,6 @@ export default function Map() {
       height: { xs: 'calc(100dvh - 56px)', sm: 'calc(100dvh - 64px)' },
     }}>
       <Stack direction="row" spacing={1} sx={{ position: 'absolute', top: 16, right: 16, zIndex: 1 }}>
-        {isAdmin && data && transforms && halls.some(hall => hall.pathGraph?.edges.length) && (
-          <Button size="small" variant="contained" color={routesVisible ? 'primary' : 'inherit'}
-            aria-pressed={routesVisible} onClick={() => setRoutesVisible(visible => !visible)}>路径图</Button>
-        )}
         {user?.isAdmin && <Button size="small" variant="contained" onClick={() => { void recalculateTransforms() }}
           disabled={saving || (!data && !error)} color={error ? 'error' : 'primary'}
           aria-busy={saving}
@@ -228,16 +224,18 @@ export default function Map() {
       </Stack>
       {data && transforms && (
         <ComiketMap data={data} halls={halls} transforms={transforms} onError={setError}
-          routesVisible={isAdmin && routesVisible}
           boothData={boothData}
           favoriteHighlights={highlights}
           favorites={personal?.items ?? noFavorites}
           favoriteScope={favoriteScope}
+          eventId={eventId}
+          favoritesReady={Boolean(personal && !personal.error)}
           onRecolourFavorite={recolourFavorite}
           userId={userId}
           loadBooth={locationLookup.preview}
           loadBoothDetails={locationLookup.load}
-          days={options?.days ?? []} weekday={weekday} onDayChange={changeDay} onBoothClick={hit => { void selectBooth(hit) }} />
+          days={options?.days ?? []} weekday={weekday} onDayChange={changeDay}
+          onBoothClick={(hit, suffix) => { void selectBooth(hit, suffix) }} />
       )}
       <Stack sx={{ position: 'absolute', top: 16, left: 16, maxWidth: 'min(400px, calc(100% - 32px))', gap: 1 }}>
         {!user?.isAdmin && error && <Alert severity="error" action={<Button onClick={() => {
@@ -256,7 +254,7 @@ export default function Map() {
         {lookingUp && <LinearProgress aria-label="查询地图社团" />}
         {lookupError && <Alert severity="warning" action={<Button onClick={() => {
           setLookupError(null)
-          if (options?.event && weekday && lastHit.current) void selectBooth(lastHit.current)
+          if (options?.event && weekday && lastHit.current) void selectBooth(lastHit.current.hit, lastHit.current.suffix)
           else setDayAttempt(value => value + 1)
         }}>重试</Button>}>{lookupError}</Alert>}
       </Stack>

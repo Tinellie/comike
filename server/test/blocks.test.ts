@@ -219,15 +219,16 @@ test('schema 7 rejects missing, nonfinite, out-of-bounds or redundant marker geo
   }
 })
 
-test('center-only Island drawing raises text and draws a single dot at the unchanged center', () => {
+test('center-only Island drawing keeps its anchor and optionally floats kana readings above the code', () => {
   const page = parsePreviewData(centeredFixture())[0]
   const before = JSON.stringify(page)
   const text: [string, number, number][] = []
   const dots: number[][] = []
   let fills = 0
   let boxes = 0
+  let saved: { font: string; textAlign: CanvasTextAlign; textBaseline: CanvasTextBaseline } | undefined
   const context = {
-    lineWidth: 0, textAlign: 'left' as const, textBaseline: 'top' as const,
+    lineWidth: 0, textAlign: 'left' as CanvasTextAlign, textBaseline: 'top' as CanvasTextBaseline,
     strokeStyle: '', fillStyle: '', font: '',
     setLineDash() {},
     strokeRect() { boxes++ },
@@ -237,6 +238,8 @@ test('center-only Island drawing raises text and draws a single dot at the uncha
     beginPath() {},
     arc(x: number, y: number, radius: number, start: number, end: number) { dots.push([x, y, radius, start, end]) },
     fill() { fills++ },
+    save() { saved = { font: this.font, textAlign: this.textAlign, textBaseline: this.textBaseline } },
+    restore() { assert.ok(saved); Object.assign(this, saved) },
   }
   new IslandLayer().draw(context, { page, options: { ...frameOptions(), islands: true } })
   assert.equal(boxes, 0)
@@ -246,6 +249,17 @@ test('center-only Island drawing raises text and draws a single dot at the uncha
   assert.equal(JSON.stringify(page), before)
   new IslandLayer().draw(context, { page, options: frameOptions() })
   assert.equal(fills, 1)
+  page.islandMarkers![0].label = 'シ'
+  const kanaBefore = JSON.stringify(page)
+  text.length = 0
+  new IslandLayer().draw(context, { page, options: { ...frameOptions(), islands: true } })
+  assert.deepEqual(text, [['シ', 89.5, -2.5]])
+  text.length = 0
+  dots.length = 0
+  new IslandLayer().draw(context, { page, options: { ...frameOptions(), islands: true, annotateIslandKana: true } })
+  assert.deepEqual(text, [['シ', 89.5, -2.5], ['Shi', 89.5, -13.5]])
+  assert.equal(dots.length, 1)
+  assert.equal(JSON.stringify(page), kanaBefore)
 })
 
 test('raised marker labels get enough canvas margin without changing source-pixel zoom', () => {
@@ -256,6 +270,10 @@ test('raised marker labels get enough canvas margin without changing source-pixe
   assert.ok(page.islandMarkers![0].center.y - 36 + margin >= 0)
   assert.equal(previewMargin(page, frameOptions()), blockFrameMargin(page, frameOptions()))
   assert.equal(previewMargin(parsePreviewData(compactFixture())[0], options), 8)
+  page.islandMarkers![0].label = 'シ'
+  const kanaMargin = previewMargin(page, options)
+  assert.equal(previewMargin(page, { ...options, annotateIslandKana: true }), kanaMargin)
+  assert.ok(page.islandMarkers![0].center.y - 24 - 10 - 11 - 1 + kanaMargin >= 0)
 })
 
 test('schema 6 reconstructs runtime indices and matrix lines from only Island -> Block -> Booth mappings', () => {

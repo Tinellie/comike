@@ -29,6 +29,19 @@ export const userColourPriorities = mysqlTable('user_colour_priorities', {
   coefficient: double('coefficient').notNull().default(1),
 }, table => [primaryKey({ columns: [table.user_id, table.colour] })])
 
+export interface SavedRoute {
+  side: '東' | '西南'
+  stops: ({ hallGroup: string; island: string; number: string; suffix: 'a' | 'b' | 'ab' }
+    | { type: 'waypoint'; id: string; x: number; y: number; anchorX: number; anchorY: number; level: number; insideHall: boolean })[]
+}
+
+export const userMapRoutes = mysqlTable('user_map_routes', {
+  user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  event_id: varchar('event_id', { length: 32 }).notNull(),
+  weekday: char('weekday', { length: 1 }).notNull(),
+  route: json('route').$type<SavedRoute>().notNull(),
+}, table => [primaryKey({ columns: [table.user_id, table.event_id, table.weekday] })])
+
 export interface MapRectangle { x: number; y: number; width: number; height: number }
 
 export const booths = mysqlTable('booths', {
@@ -80,6 +93,12 @@ export const imagesPixiv = mysqlTable('images_pixiv', {
   pixiv_id: varchar('pixiv_id', { length: 32 }).notNull(),
 }, table => [index('images_pixiv_user_idx').on(table.pixiv_id)])
 
+export const pixivTwitterAbsences = mysqlTable('pixiv_twitter_absences', {
+  pixiv_id: varchar('pixiv_id', { length: 32 }).primaryKey(),
+  checked_at: datetime('checked_at', { fsp: 3 }).notNull(),
+  source: varchar('source', { length: 16 }).$type<'app' | 'web'>().notNull().default('app'),
+})
+
 export const socialImageLists = mysqlTable('social_image_lists', {
   provider: varchar('provider', { length: 16 }).notNull(),
   artist_id: varchar('artist_id', { length: 32 }).notNull(),
@@ -127,6 +146,20 @@ export const mapGenres = mysqlTable('map_genres', {
   circle_count: int('circle_count').notNull(),
   checked_at: datetime('checked_at', { mode: 'string' }).notNull(),
 }, table => [primaryKey({ columns: [table.event_id, table.weekday, table.genre_key] })])
+
+export const genreTranslations = mysqlTable('genre_translations', {
+  name_hash: char('name_hash', { length: 64 }).notNull(),
+  language: char('language', { length: 2 }).notNull(),
+  source: varchar('source', { length: 255 }).notNull(),
+  translation: varchar('translation', { length: 255 }).notNull(),
+}, table => [primaryKey({ columns: [table.name_hash, table.language] })])
+
+export const boothTextTranslations = mysqlTable('booth_text_translations', {
+  source_hash: char('source_hash', { length: 64 }).notNull(),
+  field: varchar('field', { length: 16 }).notNull(),
+  language: char('language', { length: 2 }).notNull(),
+  translation: longtext('translation').notNull(),
+}, table => [primaryKey({ columns: [table.source_hash, table.field, table.language] })])
 
 export const mapGenreRegions = mysqlTable('map_genre_regions', {
   event_id: varchar('event_id', { length: 32 }).notNull(),

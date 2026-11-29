@@ -1,24 +1,30 @@
-import type { OsmMapData } from './osm'
-import { featureLevels, tagValues } from './osm'
-import { rotatePoint, screenToWorld, worldToScreen } from './viewport'
-import type { Point } from './viewport'
+import type { OsmMapData } from './basemap/osm'
+import { featureLevels, tagValues } from './basemap/osm'
+import { rotatePoint, screenToWorld, worldToScreen } from './basemap/viewport'
+import type { Point } from './basemap/viewport'
 import { filteredLevelStyle, hallLabel, matchesLevels } from './style'
-import { HallMapLayer, defaultHallDisplay, hallMetadata, hallRouteColor } from './HallMapLayer'
-import type { HallDisplay } from './HallMapLayer'
-import { hallMatrix, hallWorldBounds } from './halls'
-import { HallVisibility, intersectsBounds } from './hallVisibility'
-import type { HallPlacement, HallTransforms, MapHall } from './halls'
-import { outsideHallKey, projectHallPerimeter } from './hallPerimeter'
-import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute } from './navigation'
-import type { PlannerSide, RoutePoint, RouteStep } from './navigation'
-import type { Bounds } from './viewport'
-import type { HallRegistrationReport } from './hallRegistration'
-import { boothHover, BoothOccupancy } from './boothOccupancy'
-import type { MapBoothData } from '../booths/api'
+import { HallMapLayer, defaultHallDisplay, hallMetadata, hallRouteColor } from './hall/HallMapLayer'
+import type { HallDisplay } from './hall/HallMapLayer'
+import { hallMatrix, hallWorldBounds } from './hall/halls'
+import { HallVisibility, intersectsBounds } from './hall/hallVisibility'
+import type { HallPlacement, HallTransforms, MapHall } from './hall/halls'
+import { outsideHallKey, projectHallPerimeter } from './hall/hallPerimeter'
+import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, orderedBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute, snapPathPoint } from './planner/navigation'
+import type { PlannerSide, RoutePoint, RouteStep } from './planner/navigation'
+import type { Bounds } from './basemap/viewport'
+import type { HallRegistrationReport } from './hall/hallRegistration'
+import { boothHover, BoothOccupancy } from './booth/boothOccupancy'
+import type { GenreBoothLocation, MapBoothData, MapBoothImage } from '../booths/api'
+import { BoothImages } from './booth/boothImages'
+import { drawGenreMarker, genreFocusTarget } from './booth/genreFocus'
+import type { GenreMarker } from './booth/genreFocus'
 import type { PreviewBooth } from '../preview/data'
-import type { FavoriteHighlights } from './favoriteHighlights'
+import type { FavoriteHighlights } from './booth/favoriteHighlights'
 import { localPath } from './basemap/BasemapRenderer'
 import type { BasemapFrame, BasemapPass, BasemapRenderer, StyledFeature } from './basemap/BasemapRenderer'
+import { savedStopKey } from './planner/savedRoute'
+import type { SavedStop } from './planner/savedRoute'
+import { drawRoutePulses, plannerGradient, plannerProgressColor } from './planner/routeDrawing'
 
 export interface MapBoothHit {
   hallGroup: string
@@ -27,47 +33,31 @@ export interface MapBoothHit {
   suffix: 'a' | 'b'
 }
 
-export interface RouteListStop {
+export interface RouteListBooth {
+  kind: 'booth'
   id: string
   hit: MapBoothHit
   suffix: 'a' | 'b' | 'ab'
   colour: string
 }
 
-type PlannedStop = RoutePoint & RouteListStop & { hallIndex: number; bbox: PreviewBooth['bbox']; coefficient: number }
+export interface RouteListWaypoint {
+  kind: 'waypoint'
+  id: string
+  point: Point
+  anchor: Point
+  level: number
+  insideHall: boolean
+}
+
+export type RouteListStop = RouteListBooth | RouteListWaypoint
+type PlannedBooth = RoutePoint & RouteListBooth & { hallIndex: number; bbox: PreviewBooth['bbox']; coefficient: number }
+type PlannedStop = PlannedBooth | (RoutePoint & RouteListWaypoint)
 type PlannedRoute = { queue: NonNullable<ReturnType<typeof queueStart>>; visited: PlannedStop[]; legs: RouteStep[][] }
 
 function approachPoints({ origin, front, point }: RoutePoint): Point[] {
   if (!origin) return []
   return front ? [origin, front, point] : [origin, point]
-}
-
-const plannerHueBase = 220
-const plannerHueRange = 360
-
-function plannerHue(progress: number) {
-  return plannerHueBase + plannerHueRange * (1 - progress)
-}
-
-function plannerProgressColor(progress: number) {
-  return `hsl(${plannerHue(progress)}, 85%, 42%)`
-}
-
-function plannerGradient(ctx: CanvasRenderingContext2D, a: Point, b: Point, from: number, to: number,
-  color: (progress: number, offset: number) => string = plannerProgressColor) {
-  const gradient = ctx.createLinearGradient(a.x, a.y, b.x, b.y)
-  gradient.addColorStop(0, color(from, 0))
-  // Canvas interpolates RGB; stop at each hue-sector boundary to preserve the color sweep.
-  for (let hue = Math.ceil(plannerHue(from) / 60) * 60 - 60; hue > plannerHueBase; hue -= 60) {
-    const progress = 1 - (hue - plannerHueBase) / plannerHueRange
-    if (progress >= to) break
-    if (progress > from) {
-      const offset = (progress - from) / (to - from)
-      gradient.addColorStop(offset, color(progress, offset))
-    }
-  }
-  gradient.addColorStop(1, color(to, 1))
-  return gradient
 }
 
 export class ComiketMapLayer {
@@ -76,6 +66,7 @@ export class ComiketMapLayer {
   private readonly routeContext: CanvasRenderingContext2D
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   private routeFrame: number | null = null
+  private genreMarker: GenreMarker | null = null
   private readonly levelsByFeature = new Map<StyledFeature, number[]>()
   private readonly namedRoutePaths: { id: string; member: StyledFeature; area: boolean; color: string; fill: string }[]
   private selectedRoutes: ReadonlySet<string> = new Set()
@@ -87,6 +78,7 @@ export class ComiketMapLayer {
   private halls: MapHall[] = []
   private transforms: HallTransforms = { schemaVersion: 1, placements: [] }
   private hallDisplay: HallDisplay = defaultHallDisplay
+  private annotateIslandKana = false
   private selectedHall: number | null = null
   private registrationReports: HallRegistrationReport[] = []
   private readonly hallLayer = new HallMapLayer()
@@ -99,13 +91,47 @@ export class ComiketMapLayer {
   private hoverFrame: number | null = null
   private occupancy: BoothOccupancy | null = null
   private boothData: MapBoothData | null = null
+  private boothImages: BoothImages | null = null
+  private imageRows: readonly MapBoothImage[] | null = null
+  private imageError: ((message: string) => void) | null = null
   private favoriteHighlights: FavoriteHighlights | null = null
   private readonly boothColours = new Map<PreviewBooth['bbox'], string>()
   private genreDisplay: { enabled: boolean; selected: ReadonlySet<string> | null } = { enabled: false, selected: null }
 
   setGenreDisplay(enabled: boolean, selected: string[] | null) {
     this.genreDisplay = { enabled, selected: selected ? new Set(selected) : null }
+    if (!enabled) this.clearGenreMarker()
     this.requestDraw()
+  }
+  setIslandKanaAnnotation(enabled: boolean) {
+    this.annotateIslandKana = enabled
+    this.requestDraw()
+  }
+
+  setBoothImages(rows: readonly MapBoothImage[] | null, reportError: (message: string) => void) {
+    if (rows === this.imageRows && reportError === this.imageError) return
+    this.boothImages?.dispose()
+    this.imageRows = rows
+    this.imageError = reportError
+    this.boothImages = rows ? new BoothImages(rows, () => this.requestDraw(), reportError) : null
+    this.boothImages?.setHalls(this.halls)
+    this.requestDraw()
+  }
+
+  clearGenreMarker() {
+    this.genreMarker = null
+    this.updateRoutePulses()
+  }
+
+  focusGenre(locations: readonly GenreBoothLocation[], color: string, markFirst: boolean): string | null {
+    if (!this.view) throw new Error('地图尚未就绪')
+    const halls = this.halls.filter(hall => matchesLevels([hallMetadata(hall).level], this.selectedLevels)
+      && this.transforms.placements.some(placement => placement.hallIndex === hall.index))
+    const target = genreFocusTarget(halls, this.transforms, locations)
+    this.map.centerOn(target.center)
+    this.genreMarker = markFirst ? { corners: target.first, color, started: performance.now() } : null
+    this.updateRoutePulses()
+    return target.unmatched ? `${target.unmatched} 个该 Genre 摊位无法匹配地图，仅定位已匹配摊位` : null
   }
   private hover: { hallIndex: number; bbox: PreviewBooth['bbox'] } | null = null
   private pdfImages: ReadonlyMap<MapHall, HTMLImageElement> = new Map()
@@ -131,7 +157,7 @@ export class ComiketMapLayer {
       this.onPlannedRoute([])
     }
     this.plannedSegments = []
-    this.stopRoutePulses()
+    this.updateRoutePulses()
     this.plannedApproaches = []
     this.plannedBoothFlashes = []
     this.routeStart = this.routeEnd = null
@@ -154,9 +180,45 @@ export class ComiketMapLayer {
     return null
   }
 
+  insertPlannedWaypoint(screen: Point, after: number): string | null {
+    const route = this.plannedRoute
+    const navigation = this.navigation
+    if (!route || !navigation || !route.visited[after] || !this.view) return '路线已失效，请重新计算。'
+    const origin = screenToWorld(screen, this.view, this.size)
+    if (Math.abs(origin.x) > 20037509 || Math.abs(origin.y) > 20037509) return '途经点超出地图范围。'
+    const area = areaRoutePoint(navigation, this.data.features, origin, this.selectedLevels)
+    if (area && !area.target) return area.error
+    const snapped = area?.target ? { target: area.target, level: area.level }
+      : snapPathPoint(navigation, origin, this.selectedLevels)
+    if (!snapped) return '附近没有可接入的导航路径。'
+    if (Math.abs(snapped.target.point.x) > 20037509 || Math.abs(snapped.target.point.y) > 20037509) {
+      return '吸附的路径点超出地图范围。'
+    }
+    const id = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('')
+    const waypoint: PlannedStop = {
+      kind: 'waypoint', id, edge: snapped.target.edge, point: snapped.target.point, anchor: origin,
+      insideHall: Boolean(snapped.target.insideHall), level: snapped.level,
+    }
+    const visited = [...route.visited]
+    visited.splice(after + 1, 0, waypoint)
+    const updated = orderedBoothRoute(navigation, route.queue.start, visited)
+    if (!updated) return '途经点无法连通当前路线，已保留原路线。'
+    this.drawPlannedRoute({ queue: route.queue, ...updated })
+    return null
+  }
+
+  removePlannedWaypoint(index: number): string | null {
+    const route = this.plannedRoute
+    if (!route || !this.navigation || route.visited[index]?.kind !== 'waypoint') return '路线已失效，请重新计算。'
+    const updated = orderedBoothRoute(this.navigation, route.queue.start, route.visited.filter((_, i) => i !== index))
+    if (!updated) return '删除途经点后路线无法连通，已保留原路线。'
+    this.drawPlannedRoute({ queue: route.queue, ...updated })
+    return null
+  }
+
   inspectPlannedStop(stop: RouteListStop | null) {
     this.inspectedStop = this.plannedRoute?.visited.find(candidate => candidate === stop) ?? null
-    const point = this.inspectedStop?.origin
+    const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
     if (point && this.view) {
       const { x, y } = worldToScreen(point, this.view, this.size)
       const { width, height } = this.size
@@ -168,20 +230,19 @@ export class ComiketMapLayer {
   }
 
   plannedStopAnchor(): Point | null {
-    const point = this.inspectedStop?.origin
+    const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
     if (!point || !this.view) return null
     const { left, top } = this.map.canvas.getBoundingClientRect()
     const { x, y } = worldToScreen(point, this.view, this.size)
     return { x: left + x, y: top + y }
   }
 
-  planFavoriteRoute(side: PlannerSide, coefficients: ReadonlyMap<string, number>): string | null {
-    this.clearPlannedRoute()
+  planFavoriteRoute(side: PlannerSide, coefficients: ReadonlyMap<string, number>, savedStops?: readonly SavedStop[]): string | null {
     const favorites = this.favoriteHighlights
     if (!favorites || (!favorites.stops.length && !favorites.unmatched)) return '当天没有收藏摊位。'
     const eligible = favorites.stops.flatMap(stop => {
       const coefficient = Math.max(...stop.colours.map(colour => coefficients.get(colour) ?? 1))
-      return coefficient === 0 ? [] : [{ ...stop, coefficient }]
+      return coefficient === 0 && !savedStops ? [] : [{ ...stop, coefficient }]
     })
     let unmatched = 0
     for (const [colour, count] of favorites.unmatchedByColour) {
@@ -191,19 +252,37 @@ export class ComiketMapLayer {
     const navigation = this.navigation ??= buildNavigation(this.data, this.halls, this.transforms, hall => hallMetadata(hall).level)
     const queue = queueStart(this.data, navigation, side)
     if (!queue) return `无法接入${side}待機列。`
-    const targets = eligible.flatMap(({ hallIndex, booth, bbox, coefficient, colours }): PlannedStop[] => {
+    const targets = eligible.flatMap(({ hallIndex, booth, bbox, coefficient, colours }): PlannedBooth[] => {
       const { target } = boothRoutePoint(navigation, hallIndex, booth, bbox)
       const hall = navigation.byHall.get(hallIndex)?.hall
       const island = booth.islandId && hall?.islandCodes.get(booth.islandId)
       if (!target || !hall?.name || !island || !booth.number) return []
       const half = hall.page.halfBooths?.find(half => half.bbox === bbox)?.suffix
       const suffix = half === 'a' || half === 'b' ? half : 'ab'
-      return [{ ...target, coefficient, hallIndex, bbox, suffix, id: JSON.stringify([hallIndex, booth.id, suffix]),
+      return [{ ...target, kind: 'booth', coefficient, hallIndex, bbox, suffix, id: JSON.stringify([hallIndex, booth.id, suffix]),
         colour: this.boothColours.get(bbox) ?? colours[0],
         hit: { hallGroup: hall.name, island, number: booth.number, suffix: suffix === 'b' ? 'b' : 'a' } }]
     })
+    if (savedStops) {
+      const byKey = new Map(targets.map(stop => [savedStopKey({ ...stop.hit, suffix: stop.suffix }), stop]))
+      const ordered = savedStops.map((stop): PlannedStop | undefined => {
+        if (!('type' in stop)) return byKey.get(savedStopKey(stop))
+        const snapped = snapPathPoint(navigation, { x: stop.anchorX, y: stop.anchorY }, new Set([stop.level]), stop.insideHall)
+        return snapped ? { ...snapped.target, kind: 'waypoint', id: stop.id,
+          anchor: { x: stop.anchorX, y: stop.anchorY }, level: stop.level, insideHall: stop.insideHall } : undefined
+      })
+      if (ordered.some(stop => !stop) || new Set(ordered).size !== ordered.length) {
+        return '保存的路线包含已失效或未收藏的摊位，请检查收藏后重新规划。'
+      }
+      const route = orderedBoothRoute(navigation, queue.start, ordered.filter((stop): stop is PlannedStop => Boolean(stop)))
+      if (!route) return '保存的路线无法在当前地图中连通，请重新规划。'
+      this.inspectedStop = null
+      this.drawPlannedRoute({ queue, ...route })
+      return null
+    }
     const { legs, visited } = greedyBoothRoute(navigation, queue.start, targets)
     if (!visited.length) return `无法从${side}待機列到达收藏摊位。`
+    this.inspectedStop = null
     this.drawPlannedRoute({ queue, visited, legs })
     const skipped = eligible.length + unmatched - visited.length
     return skipped ? `${skipped} 个收藏摊位未能纳入路线。` : null
@@ -223,14 +302,16 @@ export class ComiketMapLayer {
     const legLength = (steps: typeof entry) => steps.reduce((sum, { start, end }) =>
       sum + Math.hypot(end.x - start.x, end.y - start.y), 0)
     let distance = legLength(entry)
-    this.plannedBoothFlashes = visited.map(({ hallIndex, bbox, colour }, index) => {
+    this.plannedBoothFlashes = visited.flatMap((stop, index) => {
       distance += legLength(legs[index])
+      if (stop.kind === 'waypoint') return []
+      const { hallIndex, bbox, colour } = stop
       const { toWorld } = this.navigation!.byHall.get(hallIndex)!
       const { x, y, width, height } = bbox
       const corners = [
         { x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height },
       ].map(toWorld)
-      return { corners, distance, colour }
+      return [{ corners, distance, colour }]
     })
     this.routeStart = { ...queue.start, origin: queue.points[0] }
     this.routeEnd = visited[visited.length - 1]
@@ -318,6 +399,7 @@ export class ComiketMapLayer {
 
   setBoothData(data: MapBoothData | null) {
     if (this.boothData === data) return
+    this.clearGenreMarker()
     this.boothData = data
     this.occupancy = data ? new BoothOccupancy(data) : null
     this.requestDraw()
@@ -335,6 +417,7 @@ export class ComiketMapLayer {
     }
     if (this.plannedRoute) {
       const visited = this.plannedRoute.visited.map(stop => {
+        if (stop.kind === 'waypoint') return stop
         const colour = this.boothColours.get(stop.bbox)
         return colour && colour !== stop.colour ? { ...stop, colour } : stop
       })
@@ -384,7 +467,9 @@ export class ComiketMapLayer {
   }
 
   setHalls(halls: MapHall[], transforms: HallTransforms, display: HallDisplay, selected: number | null) {
+    if (halls !== this.halls) this.boothImages?.setHalls(halls)
     if (halls !== this.halls || transforms !== this.transforms) {
+      this.clearGenreMarker()
       this.navigation = null
       this.clearNavigation()
     }
@@ -409,6 +494,7 @@ export class ComiketMapLayer {
 
   setLevels(levels: number[]) {
     this.selectedLevels = new Set(levels)
+    this.clearGenreMarker()
     this.requestDraw()
   }
 
@@ -513,6 +599,7 @@ export class ComiketMapLayer {
   private requestDraw() { this.map.requestDraw() }
 
   prepare({ context: ctx, view, pixelRatio: dpr, overlaps }: BasemapFrame): BasemapPass {
+    this.boothImages?.beginFrame()
     this.updateHover(false)
     const hallItems = this.transforms.placements.flatMap(placement => {
       const hall = this.halls.find(h => h.index === placement.hallIndex)
@@ -543,10 +630,12 @@ export class ComiketMapLayer {
     const levelSelected = (item: StyledFeature) => matchesLevels(this.levelsByFeature.get(item) ?? [], this.selectedLevels)
     const afterLevel = (level: number) => {
       for (const { hall, placement, filtered } of hallItems.filter(item => item.level === level)) {
+        const inspected = this.inspectedStop?.kind === 'booth' ? this.inspectedStop : null
         this.hallLayer.draw(ctx, hall, placement, this.origin, this.hallDisplay,
           hall.index === this.selectedHall, view.rotation ?? 0, filtered, true, this.occupancy,
-          (this.inspectedStop ?? this.hover)?.hallIndex === hall.index ? (this.inspectedStop ?? this.hover)!.bbox : null,
-          this.pdfImages.get(hall), this.genreDisplay)
+          (inspected ?? this.hover)?.hallIndex === hall.index ? (inspected ?? this.hover)!.bbox : null,
+          this.pdfImages.get(hall), this.genreDisplay, this.annotateIslandKana, this.boothImages, dpr,
+          this.favoriteHighlights?.byHall.get(hall.index))
         if (this.routesVisible && !filtered) {
           const projected = this.projectedPerimeter(hall, placement)
           if (projected) {
@@ -571,7 +660,10 @@ export class ComiketMapLayer {
       label: item => levelSelected(item) && 'hallLabel' in item.style && item.style.hallLabel
         ? hallLabel(item.feature.tags, occupiedCodes.get(item.style.level)) : null,
       afterLevel,
-      afterFeatures: () => this.drawOverlays(ctx, view.scale, hallItems, highlighted, stairArrows),
+      afterFeatures: () => {
+        this.boothImages?.endFrame()
+        this.drawOverlays(ctx, view.scale, hallItems, highlighted, stairArrows)
+      },
     }
   }
 
@@ -599,7 +691,9 @@ export class ComiketMapLayer {
     if (this.hallDisplay.visible && this.favoriteHighlights) {
       for (const { hall, placement, filtered } of hallItems) {
         const highlights = this.favoriteHighlights.byHall.get(hall.index)
-        if (!filtered && highlights?.length) this.hallLayer.drawFavorites(ctx, hall, placement, this.origin, highlights)
+        if (!filtered && highlights?.length) {
+          this.hallLayer.drawFavorites(ctx, hall, placement, this.origin, highlights, this.boothImages?.imageRectangles(hall))
+        }
       }
     }
     if (highlighted.length) {
@@ -688,13 +782,24 @@ export class ComiketMapLayer {
       }
       for (const [marker, color] of [
         [this.routeStart, this.plannedSegments.length ? plannerProgressColor(0) : '#067348'],
-        [this.routeEnd, this.plannedApproaches.at(-1)?.color ?? '#df4913'],
+        [this.plannedRoute?.visited.at(-1)?.kind === 'waypoint' ? null : this.routeEnd,
+          this.plannedApproaches.at(-1)?.color ?? '#df4913'],
       ] as const) {
         if (!marker) continue
         ctx.beginPath()
         const point = marker.origin ?? marker.point
         ctx.arc(point.x - this.origin.x, point.y - this.origin.y, 6 / scale, 0, 2 * Math.PI)
         ctx.fillStyle = color
+        ctx.fill()
+        ctx.strokeStyle = '#fff'
+        ctx.lineWidth = 2 / scale
+        ctx.stroke()
+      }
+      const stop = this.inspectedStop
+      if (stop?.kind === 'waypoint') {
+        ctx.beginPath()
+        ctx.arc(stop.point.x - this.origin.x, stop.point.y - this.origin.y, 5 / scale, 0, 2 * Math.PI)
+        ctx.fillStyle = '#1565c0'
         ctx.fill()
         ctx.strokeStyle = '#fff'
         ctx.lineWidth = 2 / scale
@@ -726,7 +831,7 @@ export class ComiketMapLayer {
   }
 
   private updateRoutePulses = () => {
-    if (this.reducedMotion.matches || !this.plannedSegments.length) {
+    if (!this.genreMarker && (this.reducedMotion.matches || !this.plannedSegments.length)) {
       this.stopRoutePulses()
     } else if (this.routeFrame === null) {
       this.routeFrame = requestAnimationFrame(this.drawRoutePulses)
@@ -738,104 +843,18 @@ export class ComiketMapLayer {
     const { routeContext: ctx, view, size, pixelRatio } = this
     if (!view) return
     const { metersPerUnit } = this
-    const pulseLength = 128 * metersPerUnit / view.scale, radius = 3.5
-    const speed = 0.18 // Ground meters per millisecond.
-    const spacing = 10240 / 12 // Ground meters between pulse heads.
-    const phase = time * speed % spacing
-    let offset = phase
-    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-    ctx.clearRect(0, 0, size.width, size.height)
-    ctx.lineWidth = radius * 2
-    ctx.lineCap = 'round'
-    for (const { start, end, from, to } of this.plannedSegments) {
-      const a = worldToScreen(start, view, size)
-      const b = worldToScreen(end, view, size)
-      const length = Math.hypot(end.x - start.x, end.y - start.y) * metersPerUnit
-      if (!length) continue
-      let first = 0, last = 1
-      for (const axis of ['x', 'y'] as const) {
-        const limit = axis === 'x' ? size.width : size.height
-        const delta = b[axis] - a[axis]
-        if (delta === 0) {
-          if (a[axis] < -radius || a[axis] > limit + radius) last = -1
-          continue
-        }
-        const low = (-radius - a[axis]) / delta
-        const high = (limit + radius - a[axis]) / delta
-        first = Math.max(first, Math.min(low, high))
-        last = Math.min(last, Math.max(low, high))
-      }
-      if (first <= last) {
-        const visibleStart = first * length, visibleEnd = last * length
-        const advance = Math.ceil((visibleStart - offset) / spacing)
-        const pointAt = (t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
-        for (let head = offset + advance * spacing; head - pulseLength < visibleEnd; head += spacing) {
-          const tail = head - pulseLength
-          const begin = Math.max(tail, visibleStart), finish = Math.min(head, visibleEnd)
-          if (begin >= finish) continue
-          const p = pointAt(begin / length), q = pointAt(finish / length)
-          ctx.strokeStyle = plannerGradient(ctx, p, q,
-            from + (to - from) * begin / length, from + (to - from) * finish / length,
-            (progress, t) => {
-              const opacity = (begin - tail + (finish - begin) * t) / pulseLength
-              return `hsl(${plannerHue(progress)}, 85%, 65%, ${opacity})`
-            })
-          ctx.beginPath()
-          ctx.moveTo(p.x, p.y)
-          ctx.lineTo(q.x, q.y)
-          ctx.stroke()
-        }
-      }
-      offset = ((offset - length) % spacing + spacing) % spacing
+    drawRoutePulses(ctx, view, size, pixelRatio, metersPerUnit, time,
+      this.reducedMotion.matches ? [] : this.plannedSegments,
+      this.reducedMotion.matches ? [] : this.plannedBoothFlashes)
+    if (this.genreMarker && !drawGenreMarker(ctx, view, size, this.genreMarker, time, this.reducedMotion.matches)) {
+      this.genreMarker = null
     }
-    const flashDuration = 1200
-    ctx.save()
-    ctx.lineJoin = 'round'
-    for (const { corners, distance, colour } of this.plannedBoothFlashes) {
-      const sinceArrival = ((phase - distance * metersPerUnit) % spacing + spacing) % spacing / speed
-      if (sinceArrival >= flashDuration) continue
-      const progress = sinceArrival / flashDuration
-      const strength = 1 - progress ** 2
-      const points = corners.map(corner => worldToScreen(corner, view, size))
-      ctx.beginPath()
-      points.forEach(({ x, y }, index) => {
-        if (index === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      })
-      ctx.closePath()
-      ctx.globalAlpha = 0.9 * strength
-      ctx.fillStyle = colour
-      ctx.fill()
-      ctx.globalAlpha = strength
-      ctx.strokeStyle = '#fff'
-      ctx.lineWidth = 8
-      ctx.stroke()
-      ctx.strokeStyle = colour
-      ctx.lineWidth = 5
-      ctx.stroke()
-      const [a, , b] = points
-      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-      const radius = Math.hypot(a.x - center.x, a.y - center.y)
-      if (radius > 0) {
-        const expansion = 1 + 12 * (1 - (1 - progress) ** 2) / radius
-        ctx.beginPath()
-        points.forEach((point, index) => {
-          const x = center.x + (point.x - center.x) * expansion
-          const y = center.y + (point.y - center.y) * expansion
-          if (index === 0) ctx.moveTo(x, y)
-          else ctx.lineTo(x, y)
-        })
-        ctx.closePath()
-        ctx.globalAlpha = 0.85 * strength
-        ctx.lineWidth = 4
-        ctx.stroke()
-      }
-    }
-    ctx.restore()
     this.updateRoutePulses()
   }
 
   dispose() {
+    this.boothImages?.dispose()
+    this.genreMarker = null
     this.reducedMotion.removeEventListener('change', this.updateRoutePulses)
     this.stopRoutePulses()
     if (this.hoverFrame !== null) cancelAnimationFrame(this.hoverFrame)

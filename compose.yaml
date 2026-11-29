@@ -36,6 +36,7 @@ services:
       PIXIV_PROXY_URL: ${PIXIV_PROXY_URL:-}
       TWITTER_API_KEY: ${TWITTER_API_KEY:-}
       TWITTER_PROXY_URL: ${TWITTER_PROXY_URL:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     volumes:
       - type: bind
         source: ./data/storage

@@ -7,6 +7,7 @@ import MapCanvas from '../preview/MapCanvas'
 import { PreviewRepository, statusColors } from '../preview/data'
 import type { PreviewPage } from '../preview/data'
 import type { PreviewOptions } from '../preview/layers'
+import LocationText from '../locations/LocationText'
 
 interface Generation {
   status: 'idle' | 'running' | 'succeeded' | 'failed'
@@ -140,7 +141,9 @@ export default function Preview() {
                 <MenuItem value="all">全部 Island</MenuItem>
                 {page.islandAssignment.islands.map(island => (
                   <MenuItem key={island.id} value={island.id}>
-                    {island.label ?? '编号待确认'} · {island.boothIds.length} 个 Booth
+                    {island.label != null ? <LocationText location={{
+                      hall: '', island_code: island.label, booth_number: '', booth_suffix: null,
+                    }} /> : '编号待确认'} · {island.boothIds.length} 个 Booth
                   </MenuItem>
                 ))}
               </TextField>

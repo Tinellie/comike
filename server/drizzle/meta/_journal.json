@@ -127,6 +127,41 @@
       "when": 1795312885548,
       "tag": "0017_colour-coefficient",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1795790200009,
+      "tag": "0018_grey_pride",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1795876357536,
+      "tag": "0019_complete_komodo",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "5",
+      "when": 1795945320663,
+      "tag": "0020_parched_george_stacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "5",
+      "when": 1795967458815,
+      "tag": "0021_pixiv-twitter-absence",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "5",
+      "when": 1795968340309,
+      "tag": "0022_pixiv-twitter-web-source",
+      "breakpoints": true
     }
   ]
 }

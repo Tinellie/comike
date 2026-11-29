@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildOsmMap, featureLevels, hallCodes, mergeTags, stitchRings, tagValues } from '../../client/src/map/osm.ts'
-import type { OsmFeature, OsmNode, OsmWay, Tags } from '../../client/src/map/osm.ts'
-import { outsideHallKey, projectHallPerimeter } from '../../client/src/map/hallPerimeter.ts'
-import { imageryTiles } from '../../client/src/map/satelliteImagery.ts'
+import { buildOsmMap, featureLevels, hallCodes, mergeTags, stitchRings, tagValues } from '../../client/src/map/basemap/osm.ts'
+import type { OsmFeature, OsmNode, OsmWay, Tags } from '../../client/src/map/basemap/osm.ts'
+import { outsideHallKey, projectHallPerimeter } from '../../client/src/map/hall/hallPerimeter.ts'
+import { imageryTiles } from '../../client/src/map/basemap/satelliteImagery.ts'
 import {
   compareMapStyles, filteredLevelStyle, filteredOutline, hallLabel, mapBackground, mapStyle, matchesLevels, onewayTriangles, opaqueOnWhite,
 } from '../../client/src/map/style.ts'
 import {
-  dragRotation, fitViewport, panViewport, projectCoordinate, screenToWorld, viewportBounds, worldToScreen, zoomViewport,
-} from '../../client/src/map/viewport.ts'
+  dragRotation, fitViewport, panViewport, projectCoordinate, rotateViewport, screenToWorld, viewportBounds, worldToScreen, zoomViewport,
+} from '../../client/src/map/basemap/viewport.ts'
 
 test('World Imagery selects the Esri row and column containing the OSM venue', () => {
   const center = projectCoordinate(35.63, 139.8)
@@ -180,6 +180,25 @@ test('rotated view preserves inverse coordinates, screen-space panning and curso
     }
     assert.deepEqual(worldToScreen(view.center, view, size), { x: size.width / 2, y: size.height / 2 })
   }
+})
+
+test('two-finger rotation preserves the moving midpoint world anchor with simultaneous pan and zoom', () => {
+  const size = { width: 800, height: 600 }
+  const view = { center: { x: 100, y: 200 }, scale: 2, rotation: 151 }
+  const previous = { x: 140, y: 210 }, anchor = { x: 200, y: 245 }
+  const world = screenToWorld(previous, view, size)
+  const panned = panViewport(view, anchor.x - previous.x, anchor.y - previous.y)
+  const zoomed = zoomViewport(panned, 1.6, anchor, size, 0.1, 100)
+  for (const rotation of [-170, 34, 179]) {
+    const rotated = rotateViewport(zoomed, rotation, anchor, size)
+    const fixed = worldToScreen(world, rotated, size)
+    assert.ok(Math.hypot(fixed.x - anchor.x, fixed.y - anchor.y) < 1e-9)
+    assert.equal(rotated.scale, zoomed.scale)
+    assert.equal(rotated.rotation, rotation)
+  }
+  const centered = rotateViewport(view, 34, { x: 400, y: 300 }, size)
+  assert.deepEqual(centered.center, view.center)
+  assert.equal(view.rotation, 151)
 })
 
 test('rotated fit contains all corners and Alt drag follows the shortest angle around viewport center', () => {

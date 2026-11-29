@@ -1,14 +1,24 @@
 import { and, count, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { booths, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions, userFavorites, users, userColourPriorities } from '../db/schema.js'
+import { booths, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions, userFavorites, users, userColourPriorities, pixivTwitterAbsences } from '../db/schema.js'
 import { BoothFilterError, eventDays, hallGroup } from './catalog.js'
 import type { BoothQuery, HallGroup } from './catalog.js'
 import { colourOrdering } from './colourOrder.js'
 import { syncColourPriorities } from '../colours/repository.js'
+import { boothImageNames } from './images.js'
+import { genreKey } from './genres.js'
+import { genreTableCandidates } from '../genreIcons/selection.js'
+import type { GenreIconEvent, IconBooth } from '../genreIcons/selection.js'
 
-type Database = Pick<NonNullable<typeof db>, 'select' | 'selectDistinct' | 'transaction'>
+type Database = Pick<NonNullable<typeof db>, 'select' | 'selectDistinct' | 'transaction' | 'insert'>
 type Day = ReturnType<typeof eventDays>['days'][number]
+
+const genreIconColumns = {
+  id: booths.id, event_id: booths.event_id, comiket: booths.comiket, weekday: booths.weekday,
+  hall: booths.hall, island_code: booths.island_code, booth_number: booths.booth_number,
+  booth_suffix: booths.booth_suffix, genre: booths.genre, genre_code: booths.genre_code, images: booths.images,
+}
 
 function database() {
   if (!db) throw new Error('DATABASE_URL is not configured')
@@ -18,11 +28,7 @@ function database() {
 function presentation<T extends { id: string; comiket: number; weekday: string; hall: string; island_code: string; images: string }>(
   row: T, groups: HallGroup[], days: Day[],
 ) {
-  const images: unknown = JSON.parse(row.images)
-  if (!Array.isArray(images) || !images.every((name: unknown): name is string =>
-    typeof name === 'string' && /^\d+_[1-9]\d*\.(png|jpe?g|gif|webp)$/i.test(name) && name.startsWith(`${row.id}_`))) {
-    throw new Error(`Booth ${row.id} 的图片文件名数组无效`)
-  }
+  const images = boothImageNames(row)
   const day = days.find(day => day.weekday === row.weekday)
   if (!day) throw new Error(`Booth ${row.id} 的曜日不在活动日期中`)
   return {
@@ -43,6 +49,62 @@ export class MysqlBoothRepository {
   }
 
   private get database() { return this.connection ?? database() }
+
+  async twitterCompletionCandidates(boothIds: readonly string[]) {
+    if (!boothIds.length) return []
+    const pixivId = sql<string>`trim(${booths.pixiv_id})`
+    return this.database.select({ id: booths.id, pixivId }).from(booths)
+      .leftJoin(pixivTwitterAbsences, and(eq(pixivTwitterAbsences.pixiv_id, pixivId),
+        eq(pixivTwitterAbsences.source, 'web')))
+      .where(and(inArray(booths.id, [...boothIds]), sql`nullif(${pixivId}, '') is not null`,
+        sql`nullif(trim(${booths.twitter_id}), '') is null`, isNull(pixivTwitterAbsences.pixiv_id)))
+      .orderBy(pixivId, booths.id)
+  }
+
+  async recordPixivTwitterAbsence(pixivId: string) {
+    if (!/^[1-9]\d{0,31}$/.test(pixivId)) throw new Error('Pixiv 用户 ID 无效')
+    const checkedAt = new Date()
+    await this.database.insert(pixivTwitterAbsences).values({ pixiv_id: pixivId, checked_at: checkedAt, source: 'web' })
+      .onDuplicateKeyUpdate({ set: { checked_at: checkedAt, source: 'web' } })
+  }
+
+  async completeTwitter(boothIds: readonly string[], pixivId: string, twitterId: string) {
+    if (!/^[1-9]\d{0,31}$/.test(pixivId) || !/^[a-zA-Z0-9_]{1,15}$/.test(twitterId)) {
+      throw new Error('Twitter 补全账号无效')
+    }
+    if (!boothIds.length) return []
+    return this.database.transaction(async tx => {
+      const filter = and(inArray(booths.id, [...boothIds]), sql`trim(${booths.pixiv_id}) = ${pixivId}`,
+        sql`nullif(trim(${booths.twitter_id}), '') is null`)
+      const rows = await tx.select({ id: booths.id }).from(booths).where(filter).for('update')
+      if (!rows.length) return []
+      const [result] = await tx.update(booths).set({
+        twitter_images_updated_at: null, twitter_number_id: null, twitter_id: twitterId,
+      }).where(filter)
+      if (result.affectedRows !== rows.length) throw new Error('Twitter 补全写入数量不一致')
+      return rows.map(({ id }) => ({ id, pixivId, twitterId }))
+    })
+  }
+
+  async statistics(userId: string) {
+    const pixiv = sql`nullif(trim(${booths.pixiv_id}), '')`
+    const twitter = sql`nullif(trim(${booths.twitter_id}), '')`
+    const columns = {
+      booths: count(),
+      pixiv: count(pixiv),
+      twitter: count(twitter),
+      both: count(sql`case when ${pixiv} is not null and ${twitter} is not null then 1 end`),
+    }
+    const [[total], [favorites]] = await Promise.all([
+      this.database.select(columns).from(booths),
+      this.database.select(columns).from(booths)
+        .innerJoin(userFavorites, eq(userFavorites.booth_id, booths.id))
+        .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+        .where(and(eq(users.id, userId), isNotNull(userFavorites.colour))),
+    ])
+    if (!total || !favorites) throw new Error('Booth statistics aggregate is missing')
+    return { total, favorites }
+  }
 
   private async dates(eventId: string) {
     const dates = await this.database.selectDistinct({ weekday: booths.weekday })
@@ -136,6 +198,40 @@ export class MysqlBoothRepository {
     return expressions.map(({ value, reverse }) => sql`${value} ${sql.raw(descending !== !!reverse ? 'desc' : 'asc')}`)
   }
 
+  async genreIconEvents(): Promise<GenreIconEvent[]> {
+    const rows = await this.database.selectDistinct({
+      eventId: booths.event_id, comiket: booths.comiket,
+      genre: sql<string | null>`${booths.genre} collate utf8mb4_bin`,
+      code: sql<string | null>`${booths.genre_code} collate utf8mb4_bin`,
+    }).from(booths).orderBy(sql`${booths.comiket} desc`, booths.event_id)
+    const latest = new Map<string, GenreIconEvent>()
+    for (const row of rows) {
+      const key = genreKey(row.genre, row.code)
+      if (!latest.has(key)) latest.set(key, { key, eventId: row.eventId, comiket: row.comiket })
+    }
+    return [...latest.values()]
+  }
+
+  async genreIconCandidates(events: GenreIconEvent[]) {
+    const groups = await this.loadGroups()
+    const candidates = new Map<string, IconBooth[]>()
+    for (const eventId of new Set(events.map(event => event.eventId))) {
+      const { days } = await this.dates(eventId)
+      const rows = await this.database.select(genreIconColumns).from(booths).where(eq(booths.event_id, eventId))
+        .orderBy(...this.locationOrdering(groups, days).slice(0, -1), booths.id)
+      const tables = genreTableCandidates(rows)
+      for (const event of events.filter(event => event.eventId === eventId)) {
+        candidates.set(event.key, tables.get(event.key) ?? [])
+      }
+    }
+    return candidates
+  }
+
+  async genreIconBooth(id: string): Promise<IconBooth | null> {
+    const [row] = await this.database.select(genreIconColumns).from(booths).where(eq(booths.id, id)).limit(1)
+    return row ?? null
+  }
+
   async list(query: BoothQuery, userId?: string) {
     const groups = await this.loadGroups()
     const options = await this.locationOptions(query.eventId, groups)
@@ -161,6 +257,7 @@ export class MysqlBoothRepository {
       .where(eq(users.id, userId)).as('favorites') : undefined
     const colour = favorites ? sql<string | null>`${favorites.colour}` : sql<null>`null`
     const filters = [eq(booths.event_id, query.eventId)]
+    if (query.favoritesOnly) filters.push(isNotNull(colour))
     if (query.search) {
       const matches = [booths.circle_name, booths.author_name, booths.genre, booths.tags]
         .map(column => sql`locate(${query.search}, ${column}) > 0`)
@@ -210,7 +307,7 @@ export class MysqlBoothRepository {
       }).from(booths)
     const totalQuery = this.database.select({ total: count() }).from(booths)
     const rowsSource = favorites ? rowQuery.leftJoin(favorites, eq(favorites.boothId, booths.id)) : rowQuery
-    const totalsSource = favorites && (query.search || query.colours) ? totalQuery.leftJoin(favorites, eq(favorites.boothId, booths.id)) : totalQuery
+    const totalsSource = favorites && (query.search || query.colours || query.favoritesOnly) ? totalQuery.leftJoin(favorites, eq(favorites.boothId, booths.id)) : totalQuery
     const [rows, totals] = await Promise.all([
       rowsSource.where(where).orderBy(...ordering, query.sort === 'genre' || query.sort === 'colour' ? sql`${booths.id} asc` : order(booths.id)).limit(query.limit).offset(query.offset),
       totalsSource.where(where),
@@ -289,12 +386,45 @@ export class MysqlBoothRepository {
       vacancyReady: vacancyRegions.length > 0, genreReady: genres.length > 0 }
   }
 
+  async mapImages(eventId: string, weekday: string) {
+    const [groups, rows] = await Promise.all([
+      this.loadGroups(),
+      this.database.select({
+        id: booths.id, comiket: booths.comiket, images: booths.images, hall: booths.hall,
+        island: booths.island_code, number: booths.booth_number, suffix: booths.booth_suffix,
+      }).from(booths).where(and(eq(booths.event_id, eventId), eq(booths.weekday, weekday),
+        inArray(booths.booth_suffix, ['a', 'b', 'ab']))).orderBy(booths.id),
+    ])
+    return rows.map(row => ({
+      hallGroup: hallGroup(groups, row.hall, row.island), island: row.island, number: row.number, suffix: row.suffix,
+      imageUrls: boothImageNames(row).slice(0, row.suffix === 'ab' ? 2 : 1)
+        .map(name => `/api/booths/images/c${row.comiket}/${name}`),
+    }))
+  }
+
+  async genreLocations(eventId: string, weekday: string, key: string) {
+    const [category] = await this.database.select({ name: mapGenres.genre, code: mapGenres.genre_code })
+      .from(mapGenres).where(and(eq(mapGenres.event_id, eventId), eq(mapGenres.weekday, weekday),
+        sql`binary ${mapGenres.genre_key} = ${key}`)).limit(1)
+    if (!category) return null
+    const [groups, dates] = await Promise.all([this.loadGroups(), this.dates(eventId)])
+    const rows = await this.database.select({
+      hall: booths.hall, island: booths.island_code, number: booths.booth_number, suffix: booths.booth_suffix,
+    }).from(booths).where(and(eq(booths.event_id, eventId), eq(booths.weekday, weekday),
+      category.name === null ? isNull(booths.genre) : sql`binary ${booths.genre} = ${category.name}`,
+      category.code === null ? isNull(booths.genre_code) : sql`binary ${booths.genre_code} = ${category.code}`,
+      inArray(booths.booth_suffix, ['a', 'b', 'ab'])))
+      .orderBy(...this.locationOrdering(groups, dates.days), booths.id)
+    return rows.map(({ hall, ...row }) => ({ ...row, hallGroup: hallGroup(groups, hall, row.island) }))
+  }
+
   async mapFavorites(eventId: string, weekday: string, userId: string) {
     const [groups, rows] = await Promise.all([
       this.loadGroups(),
       this.database.select({
         boothId: booths.id, hall: booths.hall, island: booths.island_code,
         number: booths.booth_number, suffix: booths.booth_suffix, colour: userFavorites.colour,
+        genre: booths.genre, genreCode: booths.genre_code,
       }).from(userFavorites)
         .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
         .innerJoin(booths, eq(booths.id, userFavorites.booth_id))
@@ -330,4 +460,4 @@ export class MysqlBoothRepository {
   }
 }
 
-export type BoothStore = Pick<MysqlBoothRepository, 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapFavorites' | 'editFavorite' | 'editLink'>
+export type BoothStore = Pick<MysqlBoothRepository, 'statistics' | 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapImages' | 'mapFavorites' | 'genreLocations' | 'editFavorite' | 'editLink'>

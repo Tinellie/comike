@@ -3,6 +3,7 @@ import type { PreviewBooth, PreviewPage } from './data'
 import { inverseTransform } from './pdfPreview'
 import type { PathSegment } from './pathGraph'
 import type { BoothFacing } from './boothFacing'
+import { drawIslandAnnotations } from '../locations/canvas'
 
 export interface PreviewOptions {
   background: boolean
@@ -11,6 +12,7 @@ export interface PreviewOptions {
   blockFrames: boolean
   numbers: boolean
   islands: boolean
+  annotateIslandKana?: boolean
   groups: boolean
   gaps: boolean
   halfBooths: boolean
@@ -30,6 +32,7 @@ export interface DrawingScene {
   numberRotation?: (booth: PreviewBooth) => number
   numberColor?: string
   numberBackground?: boolean
+  numberBooths?: readonly PreviewBooth[]
   paths?: PathSegment[] | null
   facings?: ReadonlyMap<string, BoothFacing> | null
 }
@@ -76,7 +79,7 @@ export class NumberLayer implements CanvasLayer {
     if (!options.numbers || (options.halfBooths && page.halfBooths !== null)) return
     context.textAlign = 'center'
     context.textBaseline = 'middle'
-    for (const booth of page.booths) {
+    for (const booth of scene.numberBooths ?? page.booths) {
       const { x, y, width, height } = booth.bbox
       const sideways = booth.rotation % 180 !== 0
       const labelWidth = sideways ? height : width
@@ -105,7 +108,7 @@ export class NumberLayer implements CanvasLayer {
 export class IslandLayer implements CanvasLayer {
   draw(context: Pick<CanvasRenderingContext2D,
     'lineWidth' | 'textAlign' | 'textBaseline' | 'strokeStyle' | 'setLineDash' | 'strokeRect'
-    | 'font' | 'fillStyle' | 'fillRect' | 'fillText' | 'beginPath' | 'arc' | 'fill'> & {
+    | 'font' | 'fillStyle' | 'fillRect' | 'fillText' | 'beginPath' | 'arc' | 'fill' | 'save' | 'restore'> & {
       measureText(text: string): Pick<TextMetrics, 'width'>
     }, scene: DrawingScene) {
     const { page, options } = scene
@@ -128,6 +131,7 @@ export class IslandLayer implements CanvasLayer {
           context.fillRect(x - textWidth / 2, y - 36, textWidth, 24)
           context.fillStyle = color
           context.fillText(text, x, y - 24)
+          if (options.annotateIslandKana) drawIslandAnnotations(context, text, x, y - 24, 20)
         })
         context.fillStyle = color
         context.beginPath()
@@ -151,6 +155,7 @@ export class IslandLayer implements CanvasLayer {
         context.fillRect(left, top, textWidth, fontSize + 4)
         context.fillStyle = color
         context.fillText(text, left + 3, top + 2)
+        if (options.annotateIslandKana) drawIslandAnnotations(context, text, left + 3, top + 2, fontSize)
       })
     }
     context.setLineDash([])

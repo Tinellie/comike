@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseHalls, hallMatrix, pointsBounds } from '../../client/src/map/halls.ts'
-import type { HallPlacement, MapHall } from '../../client/src/map/halls.ts'
-import { recalculateHallTransforms } from '../../client/src/map/hallPreparation.ts'
-import { hallContained, hallEnvelope, hallUnionBoundary } from '../../client/src/map/hallRegistration.ts'
-import type { OsmFeature, OsmMapData, Tags } from '../../client/src/map/osm.ts'
-import type { Point } from '../../client/src/map/viewport.ts'
+import { parseHalls, hallMatrix, pointsBounds } from '../../client/src/map/hall/halls.ts'
+import type { HallPlacement, MapHall } from '../../client/src/map/hall/halls.ts'
+import { recalculateHallTransforms } from '../../client/src/map/hall/hallPreparation.ts'
+import { hallContained, hallEnvelope, hallUnionBoundary } from '../../client/src/map/hall/hallRegistration.ts'
+import type { OsmFeature, OsmMapData, Tags } from '../../client/src/map/basemap/osm.ts'
+import type { Point } from '../../client/src/map/basemap/viewport.ts'
 
 function rectangle(x: number, y: number, width: number, height: number): Point[] {
   return [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }]

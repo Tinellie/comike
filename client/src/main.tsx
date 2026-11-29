@@ -4,6 +4,8 @@ import { CssBaseline, ThemeProvider, createTheme } from '@mui/material'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import AuthProvider from './auth/AuthProvider'
+import GenreProvider from './genres/GenreProvider'
+import LocationProvider from './locations/LocationProvider'
 
 const theme = createTheme({
   typography: {
@@ -25,7 +27,7 @@ createRoot(root).render(
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <BrowserRouter>
-        <AuthProvider><App /></AuthProvider>
+        <AuthProvider><GenreProvider><LocationProvider><App /></LocationProvider></GenreProvider></AuthProvider>
       </BrowserRouter>
     </ThemeProvider>
   </StrictMode>,

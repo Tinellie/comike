@@ -67,12 +67,26 @@ export interface MapFavorite {
   number: string
   suffix: string | null
   colour: string
+  genre: string | null
+  genreCode: string | null
 }
+
+export type GenreBoothLocation = Pick<MapFavorite, 'hallGroup' | 'island' | 'number' | 'suffix'>
+
+export interface MapBoothImage extends GenreBoothLocation { imageUrls: string[] }
 
 export interface BoothPage {
   items: BoothListItem[]
   total: number
   nextOffset: number | null
+}
+
+export interface TwitterCompletionStatus {
+  jobId: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  changes: { id: string; pixivId: string; twitterId: string }[]
+  updated: number
+  message: string | null
 }
 
 export interface MapVacancy {

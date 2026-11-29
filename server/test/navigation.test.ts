@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseHalls } from '../../client/src/map/halls.ts'
-import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute } from '../../client/src/map/navigation.ts'
-import { buildOsmMap } from '../../client/src/map/osm.ts'
-import type { OsmFeature } from '../../client/src/map/osm.ts'
-import { projectCoordinate } from '../../client/src/map/viewport.ts'
+import { parseHalls } from '../../client/src/map/hall/halls.ts'
+import { areaRoutePoint, boothRoutePoint, buildNavigation, greedyBoothRoute, orderedBoothRoute, plannerRouteProgress, queueStart, reorderBoothRoute, shortestRoute, snapPathPoint } from '../../client/src/map/planner/navigation.ts'
+import { buildOsmMap } from '../../client/src/map/basemap/osm.ts'
+import type { OsmFeature } from '../../client/src/map/basemap/osm.ts'
+import { projectCoordinate } from '../../client/src/map/basemap/viewport.ts'
 
 test('planner follows the selected queue by topology and direction, excluding area boundaries', () => {
   const nodes = [0, 1, 2, 3, 4].map(id => ({ id: String(id), lat: id % 2 / 1000, lon: id / 1000, tags: {} }))
@@ -70,6 +70,36 @@ test('planner picks the nearest reachable booth by walking distance and preserve
   assert.deepEqual(result.legs.map(steps => steps.filter(step => step.start !== step.end).map(step => step.end)),
     [[shorterWalk.point], nodes.slice(1, 4)])
   assert.deepEqual(result.legs.flat().filter(step => step.connector), [{ start: nodes[1], end: nodes[2], connector: true }])
+})
+
+test('restoring an ordered route preserves the saved order and rejects unreachable legs', () => {
+  const nodes = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }]
+  const edges = [{ from: 0, to: 1, multiplier: 1 }, { from: 1, to: 2, multiplier: 1, oneway: true }]
+  const start = { edge: edges[0], point: nodes[0] }
+  const near = { edge: edges[0], point: { x: 5, y: 0 } }
+  const far = { edge: edges[1], point: { x: 15, y: 0 } }
+  const restored = orderedBoothRoute({ nodes, edges }, start, [near, far])
+  assert.deepEqual(restored?.visited, [near, far])
+  assert.equal(restored?.legs.length, 2)
+  assert.equal(orderedBoothRoute({ nodes, edges }, start, [far, near]), null)
+})
+
+test('waypoints snap to the nearest eligible path and preserve directed routing', () => {
+  const nodes = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 2 }, { x: 10, y: 2 }]
+  const edges = [
+    { from: 0, to: 1, multiplier: 1, levels: [1], oneway: true },
+    { from: 2, to: 3, multiplier: 1, levels: [2], venueOnly: true },
+  ]
+  const graph = { nodes, edges }
+  const waypoint = snapPathPoint(graph, { x: 6, y: 1.8 }, new Set([1]))
+  assert.deepEqual(waypoint?.target.point, { x: 6, y: 0 })
+  assert.equal(waypoint?.level, 1)
+  assert.equal(waypoint?.target.origin, undefined)
+  assert.deepEqual(snapPathPoint(graph, { x: 6, y: 1.8 }, new Set([2]))?.target.point, { x: 6, y: 2 })
+  assert.equal(snapPathPoint(graph, { x: 6, y: 1.8 }, new Set([2]), true), null)
+  const earlier = { edge: edges[0], point: { x: 3, y: 0 } }
+  assert.ok(orderedBoothRoute(graph, earlier, [waypoint!.target]))
+  assert.equal(orderedBoothRoute(graph, waypoint!.target, [earlier]), null)
 })
 
 test('planner divides walking distance by the destination coefficient without changing the shortest path', () => {

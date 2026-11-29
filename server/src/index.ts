@@ -17,15 +17,21 @@ import { FavoritesService } from './favorites/service.js'
 import { MysqlFavoritesStore } from './favorites/repository.js'
 import { favoritesUrl } from './favorites/parser.js'
 import { MysqlColourStore } from './colours/repository.js'
+import { MysqlMapRouteStore } from './mapRoutes/repository.js'
 import { MysqlPixivStore } from './social/pixiv/repository.js'
 import { PixivAppSource, pixivAppOptions } from './social/pixiv/appSource.js'
+import { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
 import { PixivStorage } from './social/pixiv/storage.js'
 import { PixivService } from './social/pixiv/service.js'
 import { MysqlTwitterStore } from './social/twitter/repository.js'
 import { RettiwtSource } from './social/twitter/source.js'
 import { TwitterService } from './social/twitter/service.js'
+import { GenreService, MysqlGenreStore } from './genres/service.js'
+import { TextService } from './boothTranslations/service.js'
+import { MysqlTextStore } from './boothTranslations/repository.js'
+import { GenreIconService } from './genreIcons/service.js'
 
-const port = Number(process.env.PORT ?? 3001)
+const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('PORT must be an integer between 1 and 65535')
 }
@@ -41,8 +47,10 @@ const recognitionDirectory = fileURLToPath(
 const osmFile = fileURLToPath(new URL('../../ref/osm-map.osm', import.meta.url))
 const referenceOsmFile = fileURLToPath(new URL('../../ref/ref.osm', import.meta.url))
 const hallTransformsFile = fileURLToPath(new URL('../../ref/hall-transforms.json', import.meta.url))
-const hallEditorOrigin = process.env.HALL_EDITOR_ORIGIN ?? 'http://localhost:5173'
+const hallEditorOrigin = process.env.HALL_EDITOR_ORIGIN ?? 'http://localhost:24673'
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
+const mediaRoot = resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')
+const boothStore = new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json')))
 const privateRoot = resolve(projectRoot, process.env.CRAWLER_STATE_DIR ?? '.local/crawler')
 const crawler = new CrawlerService(
   new RemoteLogin(resolve(privateRoot, 'auth.json')),
@@ -59,14 +67,20 @@ const crawler = new CrawlerService(
 )
 const favorites = new FavoritesService(new MysqlFavoritesStore(),
   () => new RemoteLogin(undefined, undefined, favoritesUrl, 'table.t-user-favorites'))
-const pixiv = new PixivService(new MysqlPixivStore(), new PixivAppSource(pixivAppOptions()),
+const pixivSource = new PixivAppSource(pixivAppOptions())
+const twitterCompletion = new TwitterCompletionService(boothStore, pixivSource)
+const pixiv = new PixivService(new MysqlPixivStore(), pixivSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')))
 const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
 }), new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
 const app = createApp({
-  pixiv, twitter,
+  genreIcons: new GenreIconService(boothStore, mediaRoot),
+  boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
+  genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
+  pixiv, twitter, twitterCompletion,
   colourStore: new MysqlColourStore(),
+  mapRouteStore: new MysqlMapRouteStore(),
   favorites,
   authStore: new MysqlAuthStore(),
   secureCookie: process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true',
@@ -76,8 +90,7 @@ const app = createApp({
     regeneratePreview: () => regeneratePreview(fileURLToPath(new URL('../../', import.meta.url)), recognitionDirectory),
   } : {}),
   crawler,
-  boothStore: new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json'))),
-  mediaRoot: resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'),
+  boothStore, mediaRoot,
   initializeDatabase: async () => {
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not configured')
     await initializeDatabase(process.env.DATABASE_URL)
@@ -100,7 +113,7 @@ function shutdown() {
   timeout.unref()
 
   void (async () => {
-    await Promise.all([crawler.close(), favorites.close(), pixiv.close(), twitter.close()])
+    await Promise.all([crawler.close(), favorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close()])
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     })

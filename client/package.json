@@ -29,6 +29,7 @@
     "@mui/material": "^9.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.5"
+    "react-router-dom": "^7.18.5",
+    "wanakana": "^5.3.1"
   }
 }

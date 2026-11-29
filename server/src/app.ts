@@ -15,10 +15,20 @@ import type { FavoritesService } from './favorites/service.js'
 import { favoritesRouter } from './favorites/routes.js'
 import type { ColourStore } from './colours/repository.js'
 import { coloursRouter } from './colours/routes.js'
+import type { MapRouteStore } from './mapRoutes/repository.js'
+import { mapRouteRouter } from './mapRoutes/routes.js'
 import { pixivRouter } from './social/pixiv/routes.js'
 import type { PixivService } from './social/pixiv/service.js'
 import type { TwitterService } from './social/twitter/service.js'
 import { twitterRouter } from './social/twitter/routes.js'
+import { genreRouter } from './genres/routes.js'
+import type { GenreService } from './genres/service.js'
+import { textRouter } from './boothTranslations/routes.js'
+import type { TextService } from './boothTranslations/service.js'
+import { genreIconRouter } from './genreIcons/routes.js'
+import type { GenreIconService } from './genreIcons/service.js'
+import type { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
+import { twitterCompletionRouter } from './social/pixiv/twitterCompletionRoutes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -40,22 +50,44 @@ export interface AppOptions {
   mediaRoot?: string
   favorites?: FavoritesService
   colourStore?: ColourStore
+  mapRouteStore?: MapRouteStore
   pixiv?: PixivService
   twitter?: TwitterService
+  genres?: GenreService
+  boothTranslations?: TextService
+  genreIcons?: GenreIconService
+  twitterCompletion?: TwitterCompletionService
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, colourStore, pixiv, twitter,
+  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
   app.set('trust proxy', trustProxy ? 1 : false)
+  app.use('/api/planner-route', express.json({ limit: '1mb' }))
+  app.use('/api/genre-icons', express.json({ limit: '1mb' }))
   app.use(express.json())
   const auth = createAuth(authStore, secureCookie)
   const originCheck = sameOrigin(hallEditorOrigin)
+  if (twitterCompletion) app.use('/api/booths/twitter-completion', auth.requireUser,
+    (req, res, next) => {
+      if (req.method === 'GET' || req.method === 'HEAD') next()
+      else originCheck(req, res, next)
+    }, twitterCompletionRouter(twitterCompletion, auth.userFor))
+  if (genreIcons) app.use('/api/genre-icons', (req, res, next) => {
+    if (req.method === 'PUT') auth.requireAdmin(req, res, next)
+    else next()
+  }, originCheck, genreIconRouter(genreIcons))
+  if (boothTranslations) app.use('/api/booth-translations', auth.requireUser, originCheck,
+    textRouter(boothTranslations, auth.userFor))
+  if (genres) app.use('/api/genres', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') next()
+    else originCheck(req, res, next)
+  }, genreRouter(genres))
   app.use('/api/auth', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else originCheck(req, res, next)
@@ -64,6 +96,8 @@ export function createApp({
   if (favorites) app.use('/api/import', favoritesRouter(favorites, auth.userFor))
   app.use('/api/colours', auth.requireUser, originCheck)
   if (colourStore) app.use('/api/colours', coloursRouter(colourStore, auth.userFor))
+  app.use('/api/planner-route', auth.requireUser, originCheck)
+  if (mapRouteStore) app.use('/api/planner-route', mapRouteRouter(mapRouteStore, auth.userFor))
   app.use('/api/social/pixiv', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(?:booths|images)\//i.test(req.path)) next()
     else auth.requireUser(req, res, next)

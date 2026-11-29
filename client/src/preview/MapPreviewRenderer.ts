@@ -12,13 +12,16 @@ import { PathGraphLayer } from './pathGraph'
 import type { PathSegment } from './pathGraph'
 import { BoothFacingLayer } from './BoothFacingLayer'
 import type { BoothFacing } from './boothFacing'
+import { islandSegments } from '../locations/romanization'
 
 export function previewMargin(page: PreviewPage, options: PreviewOptions): number {
+  const annotationPadding = options.islands && page.islandMarkers?.some(marker =>
+    islandSegments(marker.label ?? '').some(segment => segment.reading !== null)) ? 16 : 0
   const markerMargin = options.islands
     ? Math.max(0, ...(page.islandMarkers ?? []).filter(marker => marker.bbox === null)
-      .map(marker => Math.ceil(38 - marker.center.y)))
+      .map(marker => Math.ceil(38 + annotationPadding - marker.center.y)))
     : 0
-  return Math.max(blockFrameMargin(page, options), markerMargin, options.hallOutline && page.hallOutline ? 2 : 0)
+  return Math.max(blockFrameMargin(page, options), markerMargin, annotationPadding, options.hallOutline && page.hallOutline ? 2 : 0)
 }
 
 export class MapPreviewRenderer {
