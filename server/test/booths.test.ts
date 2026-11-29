@@ -16,7 +16,7 @@ import { reconcileMapVacancies } from '../src/booths/reconcile.js'
 import { MysqlBoothRepository } from '../src/booths/repository.js'
 import type { BoothStore } from '../src/booths/repository.js'
 import { db, pool } from '../src/db/index.js'
-import { booths, mapVacancies, userFavorites, users } from '../src/db/schema.js'
+import { booths, mapVacancies, userFavorites, users, pixivTwitterAbsences } from '../src/db/schema.js'
 import { MysqlColourStore } from '../src/colours/repository.js'
 import type { Booth } from '../src/db/schema.js'
 import { MemoryAuthStore } from './authFixture.js'
@@ -67,7 +67,13 @@ test('list queries are bounded, strict and distinguish all from no selected filt
   const parse = (query: string) => parseBoothQuery(new URLSearchParams(query))
   assert.deepEqual(parse('eventId=240'), {
     eventId: '240', search: '', offset: 0, limit: 40, sort: 'location', direction: 'asc', days: null, halls: null, genres: null, colours: null,
+    favoritesOnly: false,
   })
+  assert.equal(parse('eventId=240&favoritesOnly=true').favoritesOnly, true)
+  assert.equal(parse('eventId=240&favoritesOnly=false').favoritesOnly, false)
+  for (const invalid of ['1', '', 'yes', 'true&favoritesOnly=false']) {
+    assert.throws(() => parse(`eventId=240&favoritesOnly=${invalid}`))
+  }
   assert.deepEqual(parse('eventId=240&days=&halls=').days, [])
   assert.deepEqual(parse('eventId=240&days=土,日,土').days, ['土', '日'])
   assert.equal(parse('eventId=240&sort=genre').sort, 'genre')
@@ -113,6 +119,9 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
   const scopes: (string | undefined)[] = []
   const optionScopes: (string | undefined)[] = []
   const mapScopes: string[] = []
+  const statisticsScopes: string[] = []
+  const favoritesScopes: string[] = []
+  let statisticsUnavailable = false
   const edits: { id: string; userId: string; patch: { colour?: string | null; memo?: string } }[] = []
   const linkEdits: { id: string; field: string; value: string | null }[] = []
   const auth = new MemoryAuthStore()
@@ -122,6 +131,11 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
   }
   await auth.createSession(tokenHash('c'.repeat(64)), 'first', new Date(Date.now() - 1000))
   const store: BoothStore = {
+    async statistics(userId) {
+      statisticsScopes.push(userId)
+      if (statisticsUnavailable) throw new Error('test statistics unavailable')
+      return { total: { booths: 12, pixiv: 8, twitter: 6, both: 5 }, favorites: { booths: 4, pixiv: 3, twitter: 2, both: 1 } }
+    },
     async editFavorite(id, userId, patch) { edits.push({ id, userId, patch }); return { colour: patch.colour ?? null, memo: patch.memo ?? '' } },
     async editLink(id, field, value) { linkEdits.push({ id, field, value }); return { [field]: value } },
     async options(eventId, userId) {
@@ -131,6 +145,7 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
     },
     async list(query, userId) {
       scopes.push(userId)
+      if (query.favoritesOnly) { assert.ok(userId); favoritesScopes.push(userId) }
       if (query.search) assert.equal(query.search, '社团%_')
       if (query.days?.includes('月')) throw new BoothFilterError('筛选项不属于当前活动')
       return query.eventId === '240' ? { items: [], total: 0, nextOffset: null } : null
@@ -184,6 +199,34 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
   assert.deepEqual(await options.json(), { event: null, events: [], days: [], halls: [], genres: [], colours: [], warnings: [] })
   assert.equal(options.headers.get('cache-control'), 'private, no-store')
   assert.match(options.headers.get('vary') ?? '', /Cookie/)
+  await t.test('statistics require an admin session and use only its own favorites across all events', async () => {
+    assert.equal((await fetch(`${base}/statistics`)).status, 401)
+    const headers = { Cookie: `comike_session=${'a'.repeat(64)}` }
+    assert.equal((await fetch(`${base}/statistics`, { headers })).status, 403)
+    assert.deepEqual(statisticsScopes, [])
+    auth.users.get('first')!.isAdmin = true
+    try {
+      const response = await fetch(`${base}/statistics`, { headers })
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('cache-control'), 'private, no-store')
+      assert.match(response.headers.get('vary') ?? '', /Cookie/)
+      assert.deepEqual(await response.json(), {
+        total: { booths: 12, pixiv: 8, twitter: 6, both: 5 }, favorites: { booths: 4, pixiv: 3, twitter: 2, both: 1 },
+      })
+      assert.deepEqual(statisticsScopes, ['first'])
+      for (const query of ['userId=second', 'eventId=240', 'search=test', 'colours=[]']) {
+        assert.equal((await fetch(`${base}/statistics?${query}`, { headers })).status, 400)
+      }
+      assert.deepEqual(statisticsScopes, ['first'])
+      statisticsUnavailable = true
+      const failed = await fetch(`${base}/statistics`, { headers })
+      assert.equal(failed.status, 503)
+      assert.match((await failed.json()).message, /统计数据读取失败/)
+    } finally {
+      statisticsUnavailable = false
+      auth.users.get('first')!.isAdmin = false
+    }
+  })
   await t.test('map images are public, strictly scoped and expose only locations and image URLs', async () => {
     const query = new URLSearchParams({ eventId: '240', weekday: '土' })
     const result = await fetch(`${base}/map-images?${query}`)
@@ -295,6 +338,22 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
         assert.equal((await edit('link', body)).status, 400)
       }
     } finally { auth.users.get('first')!.isAdmin = false }
+  })
+
+  await t.test('favorites-only requires login and selects only the session account', async () => {
+    const calls = scopes.length
+    for (const token of [undefined, 'c', 'd']) {
+      assert.equal((await fetch(`${base}?eventId=240&favoritesOnly=true`, {
+        headers: token ? { Cookie: `comike_session=${token.repeat(64)}` } : {},
+      })).status, 401)
+    }
+    assert.equal(scopes.length, calls)
+    for (const token of ['a', 'b']) {
+      assert.equal((await fetch(`${base}?eventId=240&favoritesOnly=true`, {
+        headers: { Cookie: `comike_session=${token.repeat(64)}` },
+      })).status, 200)
+    }
+    assert.deepEqual(favoritesScopes, ['first', 'second'])
   })
 
   await t.test('personalization comes only from the session; expired sessions are anonymous and lookup errors fail explicitly', async () => {
@@ -410,11 +469,92 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
           { user_id: first!.internal_id, booth_id: rows[3]!.id, colour: '#FF0000', memo: 'private-first Zeta' },
           { user_id: first!.internal_id, booth_id: rows[4]!.id, colour: '#00B54A', memo: '' },
           { user_id: first!.internal_id, booth_id: rows[9]!.id, colour: '#FF0000', memo: '' },
+          { user_id: first!.internal_id, booth_id: rows[5]!.id, colour: null, memo: 'memo-only' },
           { user_id: first!.internal_id, booth_id: `${eventId}99`, colour: '#ABCDEF', memo: '' },
           { user_id: second!.internal_id, booth_id: rows[1]!.id, colour: '#0000FF', memo: 'private-second' },
           { user_id: second!.internal_id, booth_id: rows[2]!.id, colour: '#FF00FF', memo: 'private-second' },
         ])
+        await t.test('statistics span events, count repeated accounts per booth and exclude memo-only or missing favorites', async () => {
+          const before = await store.statistics(firstId)
+          const secondBefore = await store.statistics(secondId)
+          const otherEvent = `${eventId}77`
+          const extra = [
+            make(11, { event_id: otherEvent, pixiv_id: '111', twitter_id: 'same_account' }),
+            make(12, { event_id: otherEvent, pixiv_id: '111', twitter_id: 'same_account' }),
+            make(13, { event_id: otherEvent, pixiv_id: '222', twitter_id: '' }),
+            make(14, { event_id: otherEvent, pixiv_id: '', twitter_id: 'twitter_only' }),
+            make(15, { event_id: otherEvent, pixiv_id: ' ', twitter_id: ' ' }),
+          ]
+          await transaction.insert(booths).values(extra)
+          await transaction.insert(userFavorites).values([
+            { user_id: first!.internal_id, booth_id: extra[0]!.id, colour: '#FF0000', memo: '' },
+            { user_id: first!.internal_id, booth_id: extra[1]!.id, colour: null, memo: 'memo only' },
+            { user_id: first!.internal_id, booth_id: extra[2]!.id, colour: '#FF0000', memo: '' },
+            { user_id: second!.internal_id, booth_id: extra[1]!.id, colour: '#0000FF', memo: '' },
+          ])
+          const result = await store.statistics(firstId)
+          assert.deepEqual(result.total, {
+            booths: before.total.booths + 5, pixiv: before.total.pixiv + 3, twitter: before.total.twitter + 3,
+            both: before.total.both + 2,
+          })
+          assert.deepEqual(result.favorites, {
+            booths: before.favorites.booths + 2, pixiv: before.favorites.pixiv + 2, twitter: before.favorites.twitter + 1,
+            both: before.favorites.both + 1,
+          })
+          assert.equal(before.favorites.booths, 4)
+          assert.deepEqual((await store.statistics(secondId)).favorites, {
+            booths: secondBefore.favorites.booths + 1, pixiv: secondBefore.favorites.pixiv + 1, twitter: secondBefore.favorites.twitter + 1,
+            both: secondBefore.favorites.both + 1,
+          })
+          assert.deepEqual((await store.statistics(randomUUID())).favorites, { booths: 0, pixiv: 0, twitter: 0, both: 0 })
+          const pixivId = `${eventId}555`
+          const candidates = [
+            make(16, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: null,
+              twitter_number_id: '123', twitter_images_updated_at: new Date() }),
+            make(17, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: '' }),
+            make(18, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: 'existing_user' }),
+          ]
+          await transaction.insert(booths).values(candidates)
+          const loadedIds = candidates.map(row => row.id)
+          const unloaded = make(19, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: null })
+          await transaction.insert(booths).values(unloaded)
+          assert.equal((await store.twitterCompletionCandidates(loadedIds)).filter(row => row.pixivId === pixivId).length, 2)
+          await transaction.update(booths).set({ pixiv_id: `${pixivId}1` }).where(eq(booths.id, candidates[1]!.id))
+          assert.deepEqual(await store.completeTwitter(loadedIds, pixivId, 'New_user'),
+            [{ id: candidates[0]!.id, pixivId, twitterId: 'New_user' }])
+          assert.deepEqual(await store.completeTwitter(loadedIds, pixivId, 'Other_user'), [])
+          const [filled] = await transaction.select().from(booths).where(eq(booths.id, candidates[0]!.id))
+          const [changed] = await transaction.select().from(booths).where(eq(booths.id, candidates[1]!.id))
+          const [existing] = await transaction.select().from(booths).where(eq(booths.id, candidates[2]!.id))
+          assert.equal(filled!.twitter_id, 'New_user')
+          assert.equal(filled!.twitter_number_id, null)
+          assert.equal(filled!.twitter_images_updated_at, null)
+          assert.equal(filled!.pixiv_id, pixivId)
+          assert.equal(filled!.circle_name, candidates[0]!.circle_name)
+          assert.equal(changed!.twitter_id, '')
+          assert.equal(existing!.twitter_id, 'existing_user')
+          const [notLoaded] = await transaction.select().from(booths).where(eq(booths.id, unloaded.id))
+          assert.equal(notLoaded!.twitter_id, null)
+          await transaction.insert(pixivTwitterAbsences).values({ pixiv_id: `${pixivId}1`, checked_at: new Date(), source: 'app' })
+          assert.deepEqual(await store.twitterCompletionCandidates([candidates[1]!.id]),
+            [{ id: candidates[1]!.id, pixivId: `${pixivId}1` }])
+          await store.recordPixivTwitterAbsence(`${pixivId}1`)
+          assert.deepEqual(await store.twitterCompletionCandidates([candidates[1]!.id]), [])
+          const [absence] = await transaction.select().from(pixivTwitterAbsences).where(eq(pixivTwitterAbsences.pixiv_id, `${pixivId}1`))
+          assert.equal(absence!.source, 'web')
+        })
         const personal = (await store.list(query, firstId))!
+        const favoriteQuery = { ...query, favoritesOnly: true }
+        const favorites = (await store.list(favoriteQuery, firstId))!
+        assert.deepEqual(favorites.items.map(row => row.id), ids([2, 4, 10, 5]))
+        assert.equal(favorites.total, 4)
+        assert.deepEqual((await store.list(favoriteQuery, secondId))!.items.map(row => row.id), ids([2, 3]))
+        assert.deepEqual((await store.list({ ...favoriteQuery, colours: ['#FF0000'] }, firstId))!.items.map(row => row.id), ids([4, 10]))
+        const favoritePage1 = (await store.list({ ...favoriteQuery, limit: 2 }, firstId))!
+        const favoritePage2 = (await store.list({ ...favoriteQuery, limit: 2, offset: favoritePage1.nextOffset! }, firstId))!
+        assert.equal(favoritePage1.total, 4)
+        assert.equal(favoritePage2.nextOffset, null)
+        assert.deepEqual([...favoritePage1.items, ...favoritePage2.items].map(row => row.id), favorites.items.map(row => row.id))
         assert.deepEqual(personal.items.map(row => row.id), full.items.map(row => row.id))
         assert.equal(personal.total, full.total)
         const own = personal.items.find(row => row.id === rows[1]!.id)!

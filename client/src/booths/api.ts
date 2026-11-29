@@ -81,6 +81,14 @@ export interface BoothPage {
   nextOffset: number | null
 }
 
+export interface TwitterCompletionStatus {
+  jobId: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  changes: { id: string; pixivId: string; twitterId: string }[]
+  updated: number
+  message: string | null
+}
+
 export interface MapVacancy {
   event_id: string
   comiket: number

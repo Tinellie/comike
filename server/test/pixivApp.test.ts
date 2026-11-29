@@ -11,6 +11,45 @@ const auth = { refreshToken: 'test-refresh', clientId: 'test-client', clientSecr
 const work = (id: string, extra = {}) => ({ id, user: { id: '11' }, is_visible: true, x_restrict: 0, ...extra })
 const list = (illusts: unknown[] = [], next_url: string | null = null) => Response.json({ illusts, next_url })
 
+test('Twitter comes from public web social links without OAuth, including guest partial profiles', async () => {
+  for (const [social, expected] of [
+    [{ twitter: { url: 'https://x.com/User_1' } }, 'User_1'],
+    [{ twitter: { url: 'http://twitter.com/User_2/' } }, 'User_2'],
+    [{ twitter: { url: 'https://mobile.twitter.com/User_3?s=09' } }, 'User_3'],
+    [{}, null], [[], null], [{ circlems: { url: 'https://portal.circle.ms/' } }, null],
+  ] as const) {
+    const source = new PixivAppSource({}, async (input, options) => {
+      const url = new URL(String(input))
+      assert.equal(url.origin, 'https://www.pixiv.net')
+      assert.equal(url.pathname, '/ajax/user/11')
+      assert.equal(url.searchParams.get('full'), '1')
+      assert.equal(new Headers(options?.headers).get('authorization'), null)
+      assert.equal(new Headers(options?.headers).get('cookie'), null)
+      return Response.json({ error: false, body: { userId: '11', partial: 1, social } })
+    })
+    assert.equal(await source.twitter('11', signal()), expected)
+  }
+})
+
+test('malformed, mismatched or unsafe Twitter profile data fails instead of being saved or treated as absent', async () => {
+  for (const social of [
+    undefined, null, ['invalid'], { twitter: null }, { twitter: {} }, { twitter: { url: '' } },
+    { twitter: { url: 1 } }, { twitter: { url: 'https://evil.invalid/user' } },
+    { twitter: { url: 'https://twitter.com/intent/tweet' } }, { twitter: { url: 'https://twitter.com/home' } },
+    { twitter: { url: 'https://user:pass@x.com/user' } }, { twitter: { url: 'https://x.com/user/media' } },
+  ]) {
+    const source = new PixivAppSource({}, async () => Response.json({ error: false, body: { userId: '11', social } }))
+    await assert.rejects(source.twitter('11', signal()))
+  }
+  const wrong = new PixivAppSource({}, async () =>
+    Response.json({ error: false, body: { userId: '22', social: {} } }))
+  await assert.rejects(wrong.twitter('11', signal()), /不匹配/)
+  const unavailable = new PixivAppSource({}, async () => Response.json({ error: true, body: { userId: '11', social: {} } }))
+  await assert.rejects(unavailable.twitter('11', signal()), /资料格式无效/)
+  const denied = new PixivAppSource({}, async () => new Response('', { status: 403 }))
+  await assert.rejects(denied.twitter('11', signal()), /网页公开资料访问被拒绝/)
+})
+
 test('previews use only the API large URL for a single image or first manga page, without CDN credentials', async () => {
   for (const metadata of [
     { meta_single_page: { original_image_url: 'https://i.pximg.net/img-original/12_p0.png' } },

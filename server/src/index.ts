@@ -20,6 +20,7 @@ import { MysqlColourStore } from './colours/repository.js'
 import { MysqlMapRouteStore } from './mapRoutes/repository.js'
 import { MysqlPixivStore } from './social/pixiv/repository.js'
 import { PixivAppSource, pixivAppOptions } from './social/pixiv/appSource.js'
+import { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
 import { PixivStorage } from './social/pixiv/storage.js'
 import { PixivService } from './social/pixiv/service.js'
 import { MysqlTwitterStore } from './social/twitter/repository.js'
@@ -66,7 +67,9 @@ const crawler = new CrawlerService(
 )
 const favorites = new FavoritesService(new MysqlFavoritesStore(),
   () => new RemoteLogin(undefined, undefined, favoritesUrl, 'table.t-user-favorites'))
-const pixiv = new PixivService(new MysqlPixivStore(), new PixivAppSource(pixivAppOptions()),
+const pixivSource = new PixivAppSource(pixivAppOptions())
+const twitterCompletion = new TwitterCompletionService(boothStore, pixivSource)
+const pixiv = new PixivService(new MysqlPixivStore(), pixivSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')))
 const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
@@ -75,7 +78,7 @@ const app = createApp({
   genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
-  pixiv, twitter,
+  pixiv, twitter, twitterCompletion,
   colourStore: new MysqlColourStore(),
   mapRouteStore: new MysqlMapRouteStore(),
   favorites,
@@ -110,7 +113,7 @@ function shutdown() {
   timeout.unref()
 
   void (async () => {
-    await Promise.all([crawler.close(), favorites.close(), pixiv.close(), twitter.close()])
+    await Promise.all([crawler.close(), favorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close()])
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     })

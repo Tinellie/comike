@@ -97,14 +97,16 @@ export class PixivAppSource implements PixivSource {
     try { return await this.recovering } finally { this.recovering = null; this.retry = null }
   }
 
-  private async checkResponse(response: Response) {
+  private async checkResponse(response: Response, publicProfile = false) {
     let message: string | undefined
     if (response.headers.get('cf-mitigated') === 'challenge') {
       message = 'Pixiv 请求被 Cloudflare 人机验证拦截，已停止整个任务，请检查网络访问状态，勿连续重试'
     } else if (response.status === 401) {
-      message = 'Pixiv OAuth 认证失效（HTTP 401），请更新 Token 或检查自动刷新配置'
+      message = publicProfile ? 'Pixiv 网页公开资料访问要求认证（HTTP 401），未修改补全记录'
+        : 'Pixiv OAuth 认证失效（HTTP 401），请更新 Token 或检查自动刷新配置'
     } else if (response.status === 403) {
-      message = 'Pixiv App API 访问被拒绝（HTTP 403），请检查账号权限、内容设置及访问限制'
+      message = publicProfile ? 'Pixiv 网页公开资料访问被拒绝（HTTP 403），请检查网络访问限制'
+        : 'Pixiv App API 访问被拒绝（HTTP 403），请检查账号权限、内容设置及访问限制'
     } else if (response.status >= 300 && response.status < 400) {
       message = 'Pixiv 请求被重定向，已停止整个任务，请检查认证及访问限制'
     }
@@ -123,7 +125,7 @@ export class PixivAppSource implements PixivSource {
     try { result = await response.json() } catch {
       throw new PixivAccessError('Pixiv 未返回有效 JSON，请检查认证、访问限制或接口变化')
     }
-    if (!object(result)) throw new Error('Pixiv App API 响应格式无效')
+    if (!object(result)) throw new Error('Pixiv 响应格式无效')
     return result
   }
 
@@ -221,6 +223,35 @@ export class PixivAppSource implements PixivSource {
     const illustrations = await this.works(pixivId, 'illust', signal)
     const manga = await this.works(pixivId, 'manga', signal)
     return newestFirst([...illustrations, ...manga].map(work => work.id)).slice(0, PIXIV_IMAGE_LIMIT)
+  }
+
+  async twitter(pixivId: string, signal: AbortSignal): Promise<string | null> {
+    if (!validPixivId(pixivId)) throw new Error('Pixiv 用户 ID 无效')
+    const url = new URL(`/ajax/user/${pixivId}?full=1`, 'https://www.pixiv.net')
+    const response = await this.send(url, signal, { headers: {
+      Accept: 'application/json', 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.pixiv.net/',
+    } })
+    await this.checkResponse(response, true)
+    const result = await this.json(response)
+    if (result.error !== false || !object(result.body) || result.body.userId !== pixivId) {
+      throw new Error('Pixiv 网页用户资料格式无效或用户不匹配')
+    }
+    const social = result.body.social
+    if (!object(social) && (!Array.isArray(social) || social.length !== 0)) {
+      throw new Error('Pixiv 网页用户资料缺少有效的公开社交资料')
+    }
+    if (!object(social) || !('twitter' in social)) return null
+    if (!object(social.twitter) || typeof social.twitter.url !== 'string' || !social.twitter.url.trim()) {
+      throw new Error('Pixiv 网页 Twitter 资料格式无效')
+    }
+    const twitter = new URL(social.twitter.url.trim())
+    const match = /^\/([a-zA-Z0-9_]{1,15})\/?$/.exec(twitter.pathname)
+    if (!['http:', 'https:'].includes(twitter.protocol) || twitter.username || twitter.password || twitter.port
+      || !['twitter.com', 'www.twitter.com', 'mobile.twitter.com', 'x.com', 'www.x.com'].includes(twitter.hostname)
+      || !match || ['home', 'intent', 'share', 'search', 'settings', 'i', 'explore', 'login', 'signup'].includes(match[1]!.toLowerCase())) {
+      throw new Error('Pixiv Twitter 链接无效')
+    }
+    return match[1]!
   }
 
   async latestImages(pixivId: string, signal: AbortSignal) {

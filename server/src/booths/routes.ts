@@ -9,6 +9,28 @@ export function boothRouter(store: BoothStore, mediaRoot: string,
   currentUser: (req: Request) => Promise<AuthUser | null> = async () => null) {
   const router = Router()
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next() })
+  router.get('/statistics', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store').vary('Cookie')
+    try {
+      const user = await currentUser(req)
+      if (!user) {
+        console.warn('Rejected unauthenticated booth statistics request')
+        res.status(401).json({ message: '请先登录' }); return
+      }
+      if (!user.isAdmin) {
+        console.warn('Rejected non-admin booth statistics request')
+        res.status(403).json({ message: '仅管理员可读取统计数据' }); return
+      }
+      if ([...new URL(req.originalUrl, 'http://localhost').searchParams].length) {
+        console.warn('Rejected invalid booth statistics parameters')
+        res.status(400).json({ message: '统计参数无效' }); return
+      }
+      res.json(await store.statistics(user.id))
+    } catch (error) {
+      console.error('Booth statistics unavailable:', error)
+      res.status(503).json({ message: '统计数据读取失败，请检查数据库和服务端日志后重试' })
+    }
+  })
   router.patch('/:id/:kind', async (req, res) => {
     res.set('Cache-Control', 'private, no-store').vary('Cookie')
     try {
@@ -180,6 +202,10 @@ export function boothRouter(store: BoothStore, mediaRoot: string,
     }
     try {
       const user = await currentUser(req)
+      if (query.favoritesOnly && !user) {
+        console.warn('Rejected unauthenticated booth favorites filter')
+        res.status(401).json({ message: '请先登录后查看收藏' }); return
+      }
       const result = await store.list(query, user?.id)
       if (!result) res.status(404).json({ message: '活动不存在' })
       else res.json(result)

@@ -8,7 +8,11 @@ React + Express + MySQL。生产入口：**https://cm.suzutsuki.com**。
 
 社团详情的 Memo 使用当前登录用户导入的备注；未登录或无备注显示短线，列表和地图入口一致。
 
+Home 不再显示统计表格。登录后默认开启「仅收藏」开关，仅显示当前账户有颜色标记的 booth（只有 Memo 不算收藏）；关闭后显示全部 booth。开关与日期、场馆、类别和颜色筛选组合使用，切换时从第一页重新加载；切换活动保留开关状态，重新登录后恢复仅收藏。未登录时显示全部 booth。
+
 ## Pixiv 作品图片
+
+登录用户（含非管理员）的 Home 列表每次成功加载一页后，会自动为这一页中有 Pixiv、缺少 Twitter 的 booth 补全账号，不扫描或更新未加载的 booth。后台任务排队执行，每个批次按 Pixiv ID 去重读取网页公开接口 `/ajax/user/{id}?full=1` 的 `body.social.twitter.url`，不需要 OAuth 或 Pixiv 登录 Cookie；App API 的 Twitter 字段可能为空，不作为无绑定依据。结果直接更新已加载列表，不重新加载整张列表。确认网页公开社交资料没有 Twitter 时，将 Pixiv ID、检查时间和 `source=web` 记录到 `pixiv_twitter_absences`，其他页或用户遇到同一 Pixiv 时也不重复查询；异常和认证失败不记录为“无绑定”。旧 `source=app` 标记不阻止重新检测。仅修改提交的 booth，写入时再检查 Twitter 仍为空、Pixiv ID 未变，并清除被补全 booth 的旧 Twitter 数字 ID 和图片检查时间。接口要求登录和同源提交，每批最多 40 个 booth，任务状态只允许提交用户读取；失败在列表内提示并可重试。需执行 `0021_pixiv-twitter-absence` 和 `0022_pixiv-twitter-web-source` 数据库迁移。
 
 详情页先读取本地最新图片及列表刷新状态，填充网格；只有确认需要重新检测列表后，
 才在获取最新列表期间显示顶部扁加载条，避免命中缓存时闪现。读取本地状态期间不显示加载条，

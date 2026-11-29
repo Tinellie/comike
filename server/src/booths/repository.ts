@@ -1,7 +1,7 @@
 import { and, count, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { booths, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions, userFavorites, users, userColourPriorities } from '../db/schema.js'
+import { booths, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions, userFavorites, users, userColourPriorities, pixivTwitterAbsences } from '../db/schema.js'
 import { BoothFilterError, eventDays, hallGroup } from './catalog.js'
 import type { BoothQuery, HallGroup } from './catalog.js'
 import { colourOrdering } from './colourOrder.js'
@@ -11,7 +11,7 @@ import { genreKey } from './genres.js'
 import { genreTableCandidates } from '../genreIcons/selection.js'
 import type { GenreIconEvent, IconBooth } from '../genreIcons/selection.js'
 
-type Database = Pick<NonNullable<typeof db>, 'select' | 'selectDistinct' | 'transaction'>
+type Database = Pick<NonNullable<typeof db>, 'select' | 'selectDistinct' | 'transaction' | 'insert'>
 type Day = ReturnType<typeof eventDays>['days'][number]
 
 const genreIconColumns = {
@@ -49,6 +49,62 @@ export class MysqlBoothRepository {
   }
 
   private get database() { return this.connection ?? database() }
+
+  async twitterCompletionCandidates(boothIds: readonly string[]) {
+    if (!boothIds.length) return []
+    const pixivId = sql<string>`trim(${booths.pixiv_id})`
+    return this.database.select({ id: booths.id, pixivId }).from(booths)
+      .leftJoin(pixivTwitterAbsences, and(eq(pixivTwitterAbsences.pixiv_id, pixivId),
+        eq(pixivTwitterAbsences.source, 'web')))
+      .where(and(inArray(booths.id, [...boothIds]), sql`nullif(${pixivId}, '') is not null`,
+        sql`nullif(trim(${booths.twitter_id}), '') is null`, isNull(pixivTwitterAbsences.pixiv_id)))
+      .orderBy(pixivId, booths.id)
+  }
+
+  async recordPixivTwitterAbsence(pixivId: string) {
+    if (!/^[1-9]\d{0,31}$/.test(pixivId)) throw new Error('Pixiv 用户 ID 无效')
+    const checkedAt = new Date()
+    await this.database.insert(pixivTwitterAbsences).values({ pixiv_id: pixivId, checked_at: checkedAt, source: 'web' })
+      .onDuplicateKeyUpdate({ set: { checked_at: checkedAt, source: 'web' } })
+  }
+
+  async completeTwitter(boothIds: readonly string[], pixivId: string, twitterId: string) {
+    if (!/^[1-9]\d{0,31}$/.test(pixivId) || !/^[a-zA-Z0-9_]{1,15}$/.test(twitterId)) {
+      throw new Error('Twitter 补全账号无效')
+    }
+    if (!boothIds.length) return []
+    return this.database.transaction(async tx => {
+      const filter = and(inArray(booths.id, [...boothIds]), sql`trim(${booths.pixiv_id}) = ${pixivId}`,
+        sql`nullif(trim(${booths.twitter_id}), '') is null`)
+      const rows = await tx.select({ id: booths.id }).from(booths).where(filter).for('update')
+      if (!rows.length) return []
+      const [result] = await tx.update(booths).set({
+        twitter_images_updated_at: null, twitter_number_id: null, twitter_id: twitterId,
+      }).where(filter)
+      if (result.affectedRows !== rows.length) throw new Error('Twitter 补全写入数量不一致')
+      return rows.map(({ id }) => ({ id, pixivId, twitterId }))
+    })
+  }
+
+  async statistics(userId: string) {
+    const pixiv = sql`nullif(trim(${booths.pixiv_id}), '')`
+    const twitter = sql`nullif(trim(${booths.twitter_id}), '')`
+    const columns = {
+      booths: count(),
+      pixiv: count(pixiv),
+      twitter: count(twitter),
+      both: count(sql`case when ${pixiv} is not null and ${twitter} is not null then 1 end`),
+    }
+    const [[total], [favorites]] = await Promise.all([
+      this.database.select(columns).from(booths),
+      this.database.select(columns).from(booths)
+        .innerJoin(userFavorites, eq(userFavorites.booth_id, booths.id))
+        .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+        .where(and(eq(users.id, userId), isNotNull(userFavorites.colour))),
+    ])
+    if (!total || !favorites) throw new Error('Booth statistics aggregate is missing')
+    return { total, favorites }
+  }
 
   private async dates(eventId: string) {
     const dates = await this.database.selectDistinct({ weekday: booths.weekday })
@@ -201,6 +257,7 @@ export class MysqlBoothRepository {
       .where(eq(users.id, userId)).as('favorites') : undefined
     const colour = favorites ? sql<string | null>`${favorites.colour}` : sql<null>`null`
     const filters = [eq(booths.event_id, query.eventId)]
+    if (query.favoritesOnly) filters.push(isNotNull(colour))
     if (query.search) {
       const matches = [booths.circle_name, booths.author_name, booths.genre, booths.tags]
         .map(column => sql`locate(${query.search}, ${column}) > 0`)
@@ -250,7 +307,7 @@ export class MysqlBoothRepository {
       }).from(booths)
     const totalQuery = this.database.select({ total: count() }).from(booths)
     const rowsSource = favorites ? rowQuery.leftJoin(favorites, eq(favorites.boothId, booths.id)) : rowQuery
-    const totalsSource = favorites && (query.search || query.colours) ? totalQuery.leftJoin(favorites, eq(favorites.boothId, booths.id)) : totalQuery
+    const totalsSource = favorites && (query.search || query.colours || query.favoritesOnly) ? totalQuery.leftJoin(favorites, eq(favorites.boothId, booths.id)) : totalQuery
     const [rows, totals] = await Promise.all([
       rowsSource.where(where).orderBy(...ordering, query.sort === 'genre' || query.sort === 'colour' ? sql`${booths.id} asc` : order(booths.id)).limit(query.limit).offset(query.offset),
       totalsSource.where(where),
@@ -403,4 +460,4 @@ export class MysqlBoothRepository {
   }
 }
 
-export type BoothStore = Pick<MysqlBoothRepository, 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapImages' | 'mapFavorites' | 'genreLocations' | 'editFavorite' | 'editLink'>
+export type BoothStore = Pick<MysqlBoothRepository, 'statistics' | 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapImages' | 'mapFavorites' | 'genreLocations' | 'editFavorite' | 'editLink'>

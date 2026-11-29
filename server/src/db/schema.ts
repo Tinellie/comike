@@ -93,6 +93,12 @@ export const imagesPixiv = mysqlTable('images_pixiv', {
   pixiv_id: varchar('pixiv_id', { length: 32 }).notNull(),
 }, table => [index('images_pixiv_user_idx').on(table.pixiv_id)])
 
+export const pixivTwitterAbsences = mysqlTable('pixiv_twitter_absences', {
+  pixiv_id: varchar('pixiv_id', { length: 32 }).primaryKey(),
+  checked_at: datetime('checked_at', { fsp: 3 }).notNull(),
+  source: varchar('source', { length: 16 }).$type<'app' | 'web'>().notNull().default('app'),
+})
+
 export const socialImageLists = mysqlTable('social_image_lists', {
   provider: varchar('provider', { length: 16 }).notNull(),
   artist_id: varchar('artist_id', { length: 32 }).notNull(),

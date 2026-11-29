@@ -81,13 +81,14 @@ export interface BoothQuery {
   halls: string[] | null
   genres: (string | null)[] | null
   colours: (string | null)[] | null
+  favoritesOnly: boolean
 }
 
 export class BoothFilterError extends Error {}
 
 export function parseBoothQuery(params: URLSearchParams): BoothQuery {
   for (const key of params.keys()) {
-    if (!['eventId', 'search', 'offset', 'limit', 'sort', 'direction', 'days', 'halls', 'genres', 'colours'].includes(key) || params.getAll(key).length !== 1) {
+    if (!['eventId', 'search', 'offset', 'limit', 'sort', 'direction', 'days', 'halls', 'genres', 'colours', 'favoritesOnly'].includes(key) || params.getAll(key).length !== 1) {
       throw new Error('列表查询包含未知或重复参数')
     }
   }
@@ -107,6 +108,8 @@ export function parseBoothQuery(params: URLSearchParams): BoothQuery {
   const direction = params.get('direction') ?? 'asc'
   if (sort !== 'name' && sort !== 'location' && sort !== 'genre' && sort !== 'colour') throw new Error('无效的排序字段')
   if (direction !== 'asc' && direction !== 'desc') throw new Error('无效的排序方向')
+  const favoritesOnly = params.get('favoritesOnly') ?? 'false'
+  if (favoritesOnly !== 'true' && favoritesOnly !== 'false') throw new Error('收藏筛选值无效')
   function filter(key: string, pattern: RegExp) {
     const value = params.get(key)
     if (value === null) return null
@@ -139,6 +142,6 @@ export function parseBoothQuery(params: URLSearchParams): BoothQuery {
     limit: integer('limit', 40, 1, 100),
     days: filter('days', /^[月火水木金土日]$/),
     halls: filter('halls', /^[東西南北](?:\d+|（未匹配）)$/),
-    genres, colours,
+    genres, colours, favoritesOnly: favoritesOnly === 'true',
   }
 }

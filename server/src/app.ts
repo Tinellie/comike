@@ -27,6 +27,8 @@ import { textRouter } from './boothTranslations/routes.js'
 import type { TextService } from './boothTranslations/service.js'
 import { genreIconRouter } from './genreIcons/routes.js'
 import type { GenreIconService } from './genreIcons/service.js'
+import type { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
+import { twitterCompletionRouter } from './social/pixiv/twitterCompletionRoutes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -54,13 +56,14 @@ export interface AppOptions {
   genres?: GenreService
   boothTranslations?: TextService
   genreIcons?: GenreIconService
+  twitterCompletion?: TwitterCompletionService
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons,
+  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -70,6 +73,11 @@ export function createApp({
   app.use(express.json())
   const auth = createAuth(authStore, secureCookie)
   const originCheck = sameOrigin(hallEditorOrigin)
+  if (twitterCompletion) app.use('/api/booths/twitter-completion', auth.requireUser,
+    (req, res, next) => {
+      if (req.method === 'GET' || req.method === 'HEAD') next()
+      else originCheck(req, res, next)
+    }, twitterCompletionRouter(twitterCompletion, auth.userFor))
   if (genreIcons) app.use('/api/genre-icons', (req, res, next) => {
     if (req.method === 'PUT') auth.requireAdmin(req, res, next)
     else next()

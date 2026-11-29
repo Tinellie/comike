@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, FormControlLabel, IconButton, MenuItem,
-  Paper, Popover, Stack, SvgIcon, Table, TableBody, TableCell, TableContainer,
+  Paper, Popover, Stack, SvgIcon, Switch, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TableSortLabel, TextField, Tooltip, Typography,
 } from '@mui/material'
 import type { BoothListItem, BoothOptions, BoothPage, BoothSummary } from './api'
@@ -16,6 +16,7 @@ import PixivMenu from '../social/PixivMenu'
 import { useGenreText } from '../genres/context'
 import BoothTags from './BoothTags'
 import LocationText from '../locations/LocationText'
+import { useTwitterCompletion } from './useTwitterCompletion'
 
 function BoothHeader({ children }: { children?: ReactNode }) {
   return <Stack direction="row" sx={{ mb: 2, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
@@ -24,7 +25,12 @@ function BoothHeader({ children }: { children?: ReactNode }) {
   </Stack>
 }
 
-function BoothTable({ options, eventControl }: { options: BoothOptions; eventControl: ReactNode }) {
+function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChange }: {
+  options: BoothOptions
+  eventControl: ReactNode
+  favoritesOnly: boolean
+  onFavoritesOnlyChange: (checked: boolean) => void
+}) {
   const { user } = useAuth()
   const genreText = useGenreText(true, options)
   const [search, setSearch] = useState('')
@@ -35,7 +41,7 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
   const [genres, setGenres] = useState<(string | null)[] | null>(null)
   const [availableColours, setAvailableColours] = useState(options.colours)
   const [colourRevision, setColourRevision] = useState(0)
-  const [colours, setColours] = useState<(string | null)[] | null>(() => user ? options.colours : null)
+  const [colours, setColours] = useState<(string | null)[] | null>(null)
   const allColours: (string | null)[] = [...availableColours, null]
   const [filterKind, setFilterKind] = useState<'location' | 'genre' | 'colour'>('location')
   const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null)
@@ -50,12 +56,22 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
   const request = useRef<AbortController | null>(null)
   const inFlight = useRef(false)
   const query = new URLSearchParams({ eventId: options.event!.eventId, sort, direction, limit: '40' })
+  if (favoritesOnly) query.set('favoritesOnly', 'true')
   if (search.trim()) query.set('search', search.trim())
   if (days !== null) query.set('days', days.join(','))
   if (halls !== null) query.set('halls', halls.join(','))
   if (genres !== null) query.set('genres', JSON.stringify(genres))
   if (colours !== null) query.set('colours', JSON.stringify(colours))
   const queryString = query.toString()
+  const completion = useTwitterCompletion(`${user?.id ?? ''}:${queryString}`, !!user, changes => {
+    const updates = new Map(changes.map(change => [change.id, change]))
+    setItems(previous => previous.map(item => {
+      const update = updates.get(item.id)
+      return update && item.pixiv_id?.trim() === update.pixivId && !item.twitter_id?.trim()
+        ? { ...item, twitter_id: update.twitterId } : item
+    }))
+  })
+  const completeTwitter = completion.complete
 
   const loadPage = useCallback((offset: number, signal: AbortSignal) => {
     inFlight.current = true
@@ -68,6 +84,7 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
       })
       setTotal(result.total)
       setNextOffset(result.nextOffset)
+      completeTwitter(result.items)
     }).catch((reason: unknown) => {
       if (signal.aborted) return
       console.error('Booth list failed:', reason)
@@ -75,7 +92,7 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
     }).finally(() => {
       if (!signal.aborted) { inFlight.current = false; setLoading(false) }
     })
-  }, [queryString, setItems])
+  }, [queryString, setItems, completeTwitter])
 
   useEffect(() => {
     request.current?.abort()
@@ -126,11 +143,15 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
 
   return <>
     <BoothHeader>
-      {user && <ColourPreferences onSaved={ordered => {
-        setAvailableColours(ordered.filter(colour => availableColours.includes(colour)))
-        resetPage()
-        setColourRevision(value => value + 1)
-      }} />}
+      {user && <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        <FormControlLabel label="仅收藏" control={<Switch size="small" checked={favoritesOnly}
+          onChange={(_event, checked) => { resetPage(); onFavoritesOnlyChange(checked) }} />} />
+        <ColourPreferences onSaved={ordered => {
+          setAvailableColours(ordered.filter(colour => availableColours.includes(colour)))
+          resetPage()
+          setColourRevision(value => value + 1)
+        }} />
+      </Stack>}
       {eventControl}
       <TextField type="search" size="small" label="搜索" placeholder={user ? '社团名、作者名、genre、tags、memo' : '社团名、作者名、genre、tags'} value={search}
         slotProps={{ htmlInput: { maxLength: 255 } }} sx={{ width: 320, maxWidth: '100%' }}
@@ -141,6 +162,9 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
         }} />
       {user && <PixivMenu />}
     </BoothHeader>
+    {completion.error && <Alert severity="error" sx={{ mb: 1.5 }} action={
+      <Button size="small" onClick={() => completion.retry(items)}>重试</Button>
+    }>{completion.error}</Alert>}
     <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
       已加载 {items.length} / {total} 个社团 · 向下滚动加载更多 · 点击社团查看详情
     </Typography>
@@ -270,9 +294,9 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
             if (filterKind === 'genre') {
               if (genres !== null) { resetPage(); setGenres(null) }
             } else if (filterKind === 'colour') {
-              if (colours === null || colours.length !== availableColours.length || colours.includes(null)) {
+              if (colours !== null) {
                 resetPage()
-                setColours(availableColours)
+                setColours(null)
               }
             } else {
               if (days !== null || halls !== null) resetPage()
@@ -298,6 +322,7 @@ function BoothCatalog() {
   const { user } = useAuth()
   const [options, setOptions] = useState<BoothOptions | null>(null)
   const [eventId, setEventId] = useState('')
+  const [favoritesOnly, setFavoritesOnly] = useState(!!user)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -317,12 +342,20 @@ function BoothCatalog() {
         {options.events.map(event => <MenuItem key={event.eventId} value={event.eventId}>C{event.comiket}</MenuItem>)}
       </TextField>
   return <Box sx={{ maxWidth: 1700, mx: 'auto', p: { xs: 1.5, md: 3 } }}>
-    {!options?.event && <BoothHeader>{user && <ColourPreferences />}{eventControl}</BoothHeader>}
+    {!options?.event && <BoothHeader>
+      {user && <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        <FormControlLabel label="仅收藏" control={<Switch size="small" checked={favoritesOnly}
+          onChange={(_event, checked) => setFavoritesOnly(checked)} />} />
+        <ColourPreferences />
+      </Stack>}
+      {eventControl}
+    </BoothHeader>}
     {error && <Alert severity="error" action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
     {!options && !error && <CircularProgress aria-label="加载活动和筛选项" size={24} />}
     {options?.warnings.map(warning => <Alert key={warning} severity="warning" sx={{ mb: 2 }}>{warning}</Alert>)}
     {options && (options.event
-      ? <BoothTable key={options.event.eventId} options={options} eventControl={eventControl} />
+      ? <BoothTable key={options.event.eventId} options={options} eventControl={eventControl}
+          favoritesOnly={favoritesOnly} onFavoritesOnlyChange={setFavoritesOnly} />
       : <Alert severity="info">数据库中还没有 booth 数据，请先在爬虫 Dashboard 采集。</Alert>)}
   </Box>
 }
