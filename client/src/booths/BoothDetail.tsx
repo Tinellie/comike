@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Alert, Box, Button, Divider, Drawer, LinearProgress, MenuItem, Stack, TextField, Typography } from '@mui/material'
-import { locationLabel, readBoothApi } from './api'
+import { readBoothApi } from './api'
 import type { BoothDetail as Detail, BoothSummary, MapVacancy } from './api'
 import { BoothImages, BoothLinks } from './BoothMedia'
 import { useAuth } from '../auth/context'
 import SocialImages from '../social/SocialImages'
 import { useGenreText } from '../genres/context'
 import { useTextTranslations } from './useTextTranslations'
+import LocationText from '../locations/LocationText'
 
 export default function BoothDetail({ booth, initialDetail, vacancy, alternatives, onSelect, onClose }: {
   booth: BoothSummary | null
@@ -45,7 +46,7 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <Typography variant="h5">未匹配社团的位置</Typography><Button onClick={onClose}>关闭</Button>
       </Stack>
-      <Typography>{locationLabel(vacancy)} · C{vacancy.comiket} · {vacancy.weekday}曜日</Typography>
+      <Typography><LocationText location={vacancy} /> · C{vacancy.comiket} · {vacancy.weekday}曜日</Typography>
       <Alert severity="info">地图中存在此半摊位，但当前数据库中没有对应社团；这不代表官方确认的空摊位。</Alert>
       <Typography color="text.secondary">场馆：{vacancy.hall_group}<br />最后比对：{vacancy.checked_at}</Typography>
     </Stack>}
@@ -85,8 +86,10 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
           rowGap: 0.75, columnGap: 1.5, typography: 'body2',
           '& dt': { color: 'text.secondary' }, '& dd': { m: 0, overflowWrap: 'anywhere' },
         }}>
+          <Box sx={{ display: 'contents' }}>
+            <Box component="dt">位置</Box><Box component="dd"><LocationText location={current} /></Box>
+          </Box>
           {[
-            ['位置', locationLabel(current)],
             ['参展记录 ID', current.id],
             ['日期', `${current.dayLabel}（${current.weekday}）`], ['社团名读音', current.circle_name_reading],
             ['ジャンル', `${current.genre ? genreText(current.genre) : '—'}${current.genre_code ? ` (${current.genre_code})` : ''}`],

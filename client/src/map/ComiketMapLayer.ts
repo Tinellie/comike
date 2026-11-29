@@ -74,6 +74,7 @@ export class ComiketMapLayer {
   private halls: MapHall[] = []
   private transforms: HallTransforms = { schemaVersion: 1, placements: [] }
   private hallDisplay: HallDisplay = defaultHallDisplay
+  private annotateIslandKana = false
   private selectedHall: number | null = null
   private registrationReports: HallRegistrationReport[] = []
   private readonly hallLayer = new HallMapLayer()
@@ -92,6 +93,10 @@ export class ComiketMapLayer {
 
   setGenreDisplay(enabled: boolean, selected: string[] | null) {
     this.genreDisplay = { enabled, selected: selected ? new Set(selected) : null }
+    this.requestDraw()
+  }
+  setIslandKanaAnnotation(enabled: boolean) {
+    this.annotateIslandKana = enabled
     this.requestDraw()
   }
   private hover: { hallIndex: number; bbox: PreviewBooth['bbox'] } | null = null
@@ -590,7 +595,7 @@ export class ComiketMapLayer {
         this.hallLayer.draw(ctx, hall, placement, this.origin, this.hallDisplay,
           hall.index === this.selectedHall, view.rotation ?? 0, filtered, true, this.occupancy,
           (inspected ?? this.hover)?.hallIndex === hall.index ? (inspected ?? this.hover)!.bbox : null,
-          this.pdfImages.get(hall), this.genreDisplay)
+          this.pdfImages.get(hall), this.genreDisplay, this.annotateIslandKana)
         if (this.routesVisible && !filtered) {
           const projected = this.projectedPerimeter(hall, placement)
           if (projected) {

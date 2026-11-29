@@ -3,7 +3,8 @@ import type { Ref } from 'react'
 import { Box, Paper, Popper, Typography } from '@mui/material'
 import type { Instance } from '@popperjs/core'
 import { BoothImages } from '../../booths/BoothMedia'
-import { locationLabel } from '../../booths/api'
+import LocationText from '../../locations/LocationText'
+import { useLocationSettings } from '../../locations/context'
 import type { MapBoothLocation } from '../../booths/api'
 import type { MapBoothHit } from '../ComiketMapLayer'
 
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export default function BoothHoverPreview({ hit, colour, load, ref }: Props) {
+  const { annotateKana } = useLocationSettings()
   const pointer = useRef({ x: 0, y: 0 })
   const popper = useRef<Instance | null>(null)
   const anchor = useMemo(() => ({
@@ -66,9 +68,10 @@ export default function BoothHoverPreview({ hit, colour, load, ref }: Props) {
         <Typography variant="body2" color="error">{current.error}</Typography>
         <Typography variant="caption" color="text.secondary">移开鼠标后重新悬浮可重试</Typography>
       </>}
-      {current?.data && <Box sx={{ maxHeight: 'min(320px, 45vh)', overflow: 'hidden', borderRadius: 'inherit' }}>
+      {current?.data && <Box sx={{ maxHeight: 'min(320px, 45vh)', overflow: 'clip',
+        overflowClipMargin: annotateKana ? '0.55em' : '0px', borderRadius: 'inherit' }}>
         {current.data.circles.length ? current.data.circles.map(circle => <Box key={circle.id} sx={{ '& + &': { mt: 1 } }}>
-          <Typography variant="caption" color="text.secondary">{locationLabel(circle)}</Typography>
+          <Typography variant="caption" color="text.secondary"><LocationText location={circle} /></Typography>
           <Typography variant="body2" sx={{ fontWeight: 700, overflowWrap: 'anywhere', mb: 0.5 }}>{circle.circle_name}</Typography>
           <Box sx={{ '& > div': { minHeight: 0 } }}>
             <BoothImages booth={circle} />

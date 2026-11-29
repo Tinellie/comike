@@ -6,7 +6,7 @@ import {
   TableHead, TableRow, TableSortLabel, TextField, Tooltip, Typography,
 } from '@mui/material'
 import type { BoothListItem, BoothOptions, BoothPage, BoothSummary } from './api'
-import { locationLabel, readBoothApi } from './api'
+import { readBoothApi } from './api'
 import BoothDetail from './BoothDetail'
 import { BoothImages, BoothLinks } from './BoothMedia'
 import { useAuth } from '../auth/context'
@@ -15,6 +15,7 @@ import BoothEditor from './BoothEditor'
 import PixivMenu from '../social/PixivMenu'
 import { useGenreText } from '../genres/context'
 import BoothTags from './BoothTags'
+import LocationText from '../locations/LocationText'
 
 function BoothHeader({ children }: { children?: ReactNode }) {
   return <Stack direction="row" sx={{ mb: 2, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
@@ -204,7 +205,7 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
               <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{booth.circle_name}</Typography>
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{booth.author_name || '—'}</Typography>
             </TableCell>
-            <TableCell><Typography>{locationLabel(booth)}</Typography><Typography variant="caption" color="text.secondary">{booth.dayLabel}</Typography></TableCell>
+            <TableCell><Typography><LocationText location={booth} /></Typography><Typography variant="caption" color="text.secondary">{booth.dayLabel}</Typography></TableCell>
             <TableCell><Typography sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{booth.genre ? genreText(booth.genre) : '—'}</Typography>
               <BoothTags booth={booth} /></TableCell>
             <TableCell><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Alert, Box, IconButton, LinearProgress, Paper, Typography } from '@mui/material'
 import { locationLabel } from '../../booths/api'
+import LocationText from '../../locations/LocationText'
 import type { BoothDetail, MapBoothLocation } from '../../booths/api'
 import type { MapBoothHit, RouteListBooth, RouteListStop } from '../ComiketMapLayer'
 
@@ -33,7 +34,8 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
   }, [stop, load])
   const circle = detail?.circle
   const { hallGroup, island, number } = stop.hit
-  const label = circle ? locationLabel(circle) : `${hallGroup} ${island}${number}${stop.suffix}`
+  const location = circle ?? { hall: `${hallGroup} `, island_code: island, booth_number: number, booth_suffix: stop.suffix }
+  const label = locationLabel(location)
   return <>
     <Box sx={{ width: 52, height: 54, flexShrink: 0, borderRadius: 0.5, bgcolor: 'action.hover',
       '@media (max-width: 430px)': { width: 40, height: 42 } }}>
@@ -48,7 +50,8 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
       <Typography noWrap variant="body2" color="text.secondary" title={circle?.author_name ?? undefined}>
         {circle?.author_name || '—'}
       </Typography>
-      <Typography noWrap variant="caption" component="div" color="text.secondary" title={label}>{label}</Typography>
+      <Typography noWrap variant="caption" component="div" color="text.secondary" title={label}
+        sx={{ overflowX: 'clip', overflowY: 'visible' }}><LocationText location={location} /></Typography>
     </Box>
   </>
 }

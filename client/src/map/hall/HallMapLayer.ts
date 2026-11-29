@@ -11,6 +11,7 @@ import type { BoothOccupancy } from '../booth/boothOccupancy'
 import type { PreviewBooth } from '../../preview/data'
 import { inverseTransform } from '../../preview/pdfPreview'
 import type { FavoriteHighlight } from '../booth/favoriteHighlights'
+import { drawIslandAnnotations } from '../../locations/canvas'
 
 const hallMeta = object(JSON.parse(hallMetaSource))
 if (!Array.isArray(hallMeta.halls)) throw new Error('Hall marker 元数据列表无效')
@@ -131,6 +132,7 @@ export class HallMapLayer {
     cull = true, occupancy: BoothOccupancy | null = null, hover: PreviewBooth['bbox'] | null = null,
     pdfImage: HTMLImageElement | undefined = undefined,
     genreDisplay: { enabled: boolean; selected: ReadonlySet<string> | null } = { enabled: false, selected: null },
+    annotateIslandKana = false,
   ) {
     if (!display.visible || !hall.page.hallOutline) return
     const markerColor = hallMarkerColor(hall)
@@ -235,7 +237,7 @@ export class HallMapLayer {
         numberRotation: () => textRotation })
       context.restore()
     }
-    const drawMarker = (text: string, center: Point, fontSize: number, rotation = 0) => {
+    const drawMarker = (text: string, center: Point, fontSize: number, rotation = 0, island = false) => {
       if (view) {
         const radius = (text.length + 2) * fontSize * Math.max(1, 1 / placement.aspectRatio)
         if (!intersectsBounds(view, paddedBounds({
@@ -250,11 +252,12 @@ export class HallMapLayer {
         context.rotate(rotation * Math.PI / 180)
         context.fillStyle = markerColor
         context.fillText(text, 0, 0)
+        if (island && annotateIslandKana) drawIslandAnnotations(context, text, 0, 0, fontSize)
       })
     }
     if (display.islands && !filtered) {
       for (const marker of hall.page.islandMarkers ?? []) {
-        drawMarker(marker.label ?? '?', marker.center, 20, textRotation)
+        drawMarker(marker.label ?? '?', marker.center, 28, textRotation, true)
       }
     }
     if (display.labels && !filtered) {

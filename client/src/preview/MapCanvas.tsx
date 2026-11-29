@@ -9,6 +9,7 @@ import { parsePathGraph } from './pathGraph'
 import type { PathSegment } from './pathGraph'
 import { inferBoothFacings } from './boothFacing'
 import { facingColors } from './BoothFacingLayer'
+import { useLocationSettings } from '../locations/context'
 
 interface MapCanvasProps {
   page: PreviewPage
@@ -17,6 +18,8 @@ interface MapCanvasProps {
 }
 
 export default function MapCanvas({ page, options, zoom }: MapCanvasProps) {
+  const { annotateKana } = useLocationSettings()
+  const drawingOptions = useMemo(() => ({ ...options, annotateIslandKana: annotateKana }), [options, annotateKana])
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [images, setImages] = useState<{ original: HTMLImageElement; processed: HTMLCanvasElement | null } | null>(null)
@@ -107,8 +110,8 @@ export default function MapCanvas({ page, options, zoom }: MapCanvasProps) {
     const frame = requestAnimationFrame(() => {
       try {
         renderer = new MapPreviewRenderer(canvas)
-        const viewWidth = previewSurface(page, previewMargin(page, options)).width
-        renderer.draw(page, image, options, zoom === 'fit' ? availableWidth : viewWidth * zoom, paths, facings)
+        const viewWidth = previewSurface(page, previewMargin(page, drawingOptions)).width
+        renderer.draw(page, image, drawingOptions, zoom === 'fit' ? availableWidth : viewWidth * zoom, paths, facings)
       } catch (reason) {
         console.error('Map rendering failed:', reason)
         setError(reason instanceof Error ? reason.message : '地图绘制失败')
@@ -118,7 +121,7 @@ export default function MapCanvas({ page, options, zoom }: MapCanvasProps) {
       cancelAnimationFrame(frame)
       renderer?.dispose()
     }
-  }, [page, images, image, options, zoom, availableWidth, background.width, background.height, paths, facings])
+  }, [page, images, image, drawingOptions, zoom, availableWidth, background.width, background.height, paths, facings])
 
   const shownFacings = facings && page.booths
     .filter(booth => options.selectedIsland === null || options.selectedIsland === booth.islandId)

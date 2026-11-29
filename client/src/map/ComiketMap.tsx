@@ -25,6 +25,7 @@ import PlannerPanel from './planner/PlannerPanel'
 import type { RouteSaveError } from './planner/PlannerPanel'
 import RecalculateDialog from './planner/RecalculateDialog'
 import FavoriteColourMenu from './booth/FavoriteColourMenu'
+import { useLocationSettings } from '../locations/context'
 
 const comiketStyle = {
   feature: mapStyle,
@@ -54,6 +55,8 @@ interface ComiketMapProps {
 }
 
 export default function ComiketMap({ data, halls, transforms, onError, onBoothClick, days, weekday, onDayChange, boothData, favoriteHighlights, favorites, favoriteScope, eventId, favoritesReady, onRecolourFavorite, userId, loadBooth, loadBoothDetails }: ComiketMapProps) {
+  const { annotateKana } = useLocationSettings()
+  const annotationState = useRef(annotateKana)
   const routeCanvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<ComiketMapLayer | null>(null)
   const hallState = useRef({ halls, transforms })
@@ -306,6 +309,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   }, [genreEnabled, selectedGenres])
 
   useEffect(() => {
+    annotationState.current = annotateKana
+    rendererRef.current?.setIslandKanaAnnotation(annotateKana)
+  }, [annotateKana])
+
+  useEffect(() => {
     pdfState.current = pdfVisible ? pdfImages : new Map()
     rendererRef.current?.setPdfImages(pdfState.current)
   }, [pdfVisible, pdfImages])
@@ -428,6 +436,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     renderer.setBoothData(boothState.current)
     renderer.setFavoriteHighlights(favoriteState.current)
     renderer.setGenreDisplay(genreState.current.enabled, genreState.current.selected)
+    renderer.setIslandKanaAnnotation(annotationState.current)
     renderer.setPdfImages(pdfState.current)
     renderer.setRoutesVisible(routesState.current)
     renderer.setSelectedRoutes(selectedRoutesState.current)
