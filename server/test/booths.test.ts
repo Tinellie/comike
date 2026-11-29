@@ -791,7 +791,7 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
       assert.ok(savedVacancies.every(row => !('id' in row)))
       assert.equal((await reconcileMapVacancies(mapFile, eventId, transaction)).vacancies, 10)
       assert.deepEqual(positions(await transaction.select().from(mapVacancies).where(eq(mapVacancies.event_id, eventId))), firstPositions)
-      await transaction.insert(booths).values(make(11, { booth_number: '99', booth_suffix: 'ab' }))
+      await transaction.insert(booths).values(make(20, { booth_number: '99', booth_suffix: 'ab' }))
       assert.equal((await reconcileMapVacancies(mapFile, eventId, transaction)).vacancies, 8)
       assert.equal((await store.atLocation(empty))!.circles[0]!.booth_suffix, 'ab')
       assert.equal((await store.atLocation(empty))!.vacancy, null)
@@ -801,9 +801,9 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
       await assert.rejects(reconcileMapVacancies(mapFile, eventId, transaction), /Hall/)
       assert.equal((await transaction.select().from(mapVacancies).where(eq(mapVacancies.event_id, eventId))).length, 8)
       await transaction.insert(booths).values([
-        make(12, { island_code: 'A', booth_number: '01', booth_suffix: 'ab' }),
-        make(13, { island_code: 'a', booth_number: '02', booth_suffix: 'ab' }),
-        make(14, { island_code: 'ｱ', booth_number: '02', booth_suffix: 'ab' }),
+        make(21, { island_code: 'A', booth_number: '01', booth_suffix: 'ab' }),
+        make(22, { island_code: 'a', booth_number: '02', booth_suffix: 'ab' }),
+        make(23, { island_code: 'ｱ', booth_number: '02', booth_suffix: 'ab' }),
       ])
       assert.deepEqual((await store.mapData(eventId, '土')).merged, {
         'ア': ['02', '99'], A: ['01'], a: ['02'],
