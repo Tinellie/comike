@@ -90,6 +90,16 @@ export function panViewport(view: Viewport, dx: number, dy: number): Viewport {
   }
 }
 
+export function rotateViewport(view: Viewport, rotation: number, anchor: Point, size: Size): Viewport {
+  const world = screenToWorld(anchor, view, size)
+  const rotated = { ...view, rotation }
+  const offset = screenToWorld(anchor, rotated, size)
+  return {
+    ...rotated,
+    center: { x: view.center.x + world.x - offset.x, y: view.center.y + world.y - offset.y },
+  }
+}
+
 export function zoomViewport(
   view: Viewport, factor: number, anchor: Point, size: Size, minimum: number, maximum: number,
 ): Viewport {

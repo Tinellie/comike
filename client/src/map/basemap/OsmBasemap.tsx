@@ -9,6 +9,8 @@ import type { BasemapData, BasemapLayer, BasemapStyle, MapPointer } from './Base
 import { mapRotationFromOrientation, smoothMapRotation } from './deviceHeading'
 import MapSwitch from '../ui/MapSwitch'
 
+const defaultRotation = 34
+
 interface Props {
   data: BasemapData
   mapStyle?: BasemapStyle
@@ -21,7 +23,7 @@ interface Props {
 export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onContextMenu, children }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mapRef = useRef<BasemapRenderer | null>(null)
-  const [rotation, setRotation] = useState(0)
+  const [rotation, setRotation] = useState(defaultRotation)
   const [directionState, setDirectionState] = useState<'off' | 'requesting' | 'active'>('off')
   const [directionError, setDirectionError] = useState<string | null>(null)
   const directionRequest = useRef(0)
@@ -37,10 +39,12 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
   const initialize = useEffectEvent((map: BasemapRenderer) => {
     map.setSatelliteVisible(satelliteVisible, setSatelliteError)
     map.setRotation(rotation)
+    map.fit()
     map.setUserLocation(locationPoint)
   })
   const reportError = useEffectEvent((message: string) => onError?.(message))
   const directionFollowing = useEffectEvent(() => directionState !== 'off')
+  const stopDirectionFollowing = useEffectEvent(() => { void changeDirection(false) })
 
   useEffect(() => () => { directionRequest.current++ }, [])
 
@@ -78,14 +82,15 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
 
   useEffect(() => {
     if (directionState !== 'active') return
+    const request = directionRequest.current
     let lastReading: DeviceOrientationEvent | null = null
     let target: number | null = null
     let frame: number | null = null
     let previousTime = 0
-    let current = mapRef.current?.view?.rotation ?? 0
+    let current = mapRef.current?.view?.rotation ?? defaultRotation
     const animate = (time: number) => {
       frame = null
-      if (target === null) return
+      if (target === null || request !== directionRequest.current) return
       const next = smoothMapRotation(current, target, time - previousTime)
       previousTime = time
       current = mapRef.current?.setRotation(next) ?? next
@@ -96,7 +101,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
       }
     }
     const update = (reading: DeviceOrientationEvent | null) => {
-      if (!reading) return
+      if (!reading || request !== directionRequest.current) return
       const screenAngle = window.screen.orientation?.angle
         ?? (typeof window.orientation === 'number' ? window.orientation : 0)
       const angle = mapRotationFromOrientation(reading, screenAngle)
@@ -112,6 +117,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     const receive = (event: DeviceOrientationEvent) => update(event)
     const screenChanged = () => update(lastReading)
     const timeout = window.setTimeout(() => {
+      if (request !== directionRequest.current) return
       setDirectionState('off')
       setDirectionError('未能获取设备的指南针方向，请检查传感器和浏览器权限')
     }, 8000)
@@ -193,6 +199,8 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     mapRef.current = map
     let drag: { id: number; type: string; x: number; y: number; startX: number; startY: number; moved: boolean } | null = null
     let secondTouch: (Point & { id: number }) | null = null
+    let touchRotation = 0
+    let touchRotating = false
     const resize = () => {
       const { width, height } = canvas.getBoundingClientRect()
       map.resize(width, height, window.devicePixelRatio || 1)
@@ -214,6 +222,8 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
         event.preventDefault()
         canvas.setPointerCapture(event.pointerId)
         secondTouch = { id: event.pointerId, x: event.clientX, y: event.clientY }
+        touchRotation = 0
+        touchRotating = false
         drag.moved = true
         layer?.pointer?.(null)
         return
@@ -230,16 +240,31 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
       if (drag && secondTouch) {
         const touch = event.pointerId === drag.id ? drag : event.pointerId === secondTouch.id ? secondTouch : null
         if (!touch) return
+        const previous = { x: secondTouch.x - drag.x, y: secondTouch.y - drag.y }
         const previousDistance = Math.max(1, Math.hypot(drag.x - secondTouch.x, drag.y - secondTouch.y))
         map.pan((event.clientX - touch.x) / 2, (event.clientY - touch.y) / 2)
         touch.x = event.clientX
         touch.y = event.clientY
         const distance = Math.max(1, Math.hypot(drag.x - secondTouch.x, drag.y - secondTouch.y))
         const { left, top } = canvas.getBoundingClientRect()
-        map.zoom(distance / previousDistance, {
+        const anchor = {
           x: (drag.x + secondTouch.x) / 2 - left,
           y: (drag.y + secondTouch.y) / 2 - top,
-        })
+        }
+        map.zoom(distance / previousDistance, anchor)
+        const delta = dragRotation(previous, { x: secondTouch.x - drag.x, y: secondTouch.y - drag.y },
+          { x: 0, y: 0 })
+        const following = directionFollowing() && !touchRotating
+        touchRotation = following ? touchRotation + delta : delta
+        // Avoid cancelling compass alignment for slight pinch/pan angle jitter.
+        if (touchRotation !== 0 && (!following || Math.abs(touchRotation) >= 2)) {
+          if (following) {
+            stopDirectionFollowing()
+            touchRotating = true
+          }
+          setRotation(map.setRotation((map.view?.rotation ?? defaultRotation) + touchRotation, anchor))
+          touchRotation = 0
+        }
         return
       }
       if (drag && drag.id !== event.pointerId) return
@@ -361,13 +386,17 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
         onChange={(_, value) => {
           if (typeof value === 'number') setRotation(mapRef.current?.setRotation(value) ?? value)
         }} />
+      <Button size="small" onClick={() => {
+        void changeDirection(false)
+        setRotation(mapRef.current?.setRotation(defaultRotation) ?? defaultRotation)
+      }}>重置</Button>
       {directionError && <Alert severity="warning">{directionError}</Alert>}
     </Box>
   </>
 
   return <Box sx={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
     <canvas ref={canvasRef} tabIndex={0} onContextMenu={onContextMenu}
-      aria-label="OSM 地图，可拖动、滚轮缩放、Alt 拖动旋转，也可用方向键和加减键操作"
+      aria-label="OSM 地图，可拖动、滚轮或双指缩放、Alt 拖动或双指旋转，也可用方向键和加减键操作"
       style={{ display: 'block', width: '100%', height: '100%', cursor: 'grab', touchAction: 'none' }} />
     {children ? children(controls) : <Box sx={{
       position: 'absolute', right: 16, top: 16, bgcolor: 'background.paper', width: 180, p: 1.5,

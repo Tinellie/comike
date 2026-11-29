@@ -1,7 +1,7 @@
 import { tagValues } from './osm'
 import type { OsmFeature } from './osm'
 import { SatelliteImagery } from './satelliteImagery'
-import { fitViewport, mercatorWorldWidth, panViewport, viewportBounds, worldToScreen, zoomViewport } from './viewport'
+import { fitViewport, mercatorWorldWidth, panViewport, rotateViewport, viewportBounds, worldToScreen, zoomViewport } from './viewport'
 import type { Bounds, Point, Size, Viewport } from './viewport'
 
 export interface BasemapData {
@@ -158,12 +158,12 @@ export class BasemapRenderer {
     else this.requestDraw()
   }
 
-  setRotation(degrees: number) {
+  setRotation(degrees: number, anchor?: Point) {
     if (!Number.isFinite(degrees)) throw new Error('地图旋转角度无效')
     const normalized = ((degrees + 180) % 360 + 360) % 360 - 180
     const rotation = normalized === -180 && degrees > 0 ? 180 : normalized
     if (this.view && rotation !== this.view.rotation) {
-      this.viewport = { ...this.view, rotation }
+      this.viewport = anchor ? rotateViewport(this.view, rotation, anchor, this.size) : { ...this.view, rotation }
       this.requestDraw()
     }
     return rotation
