@@ -25,8 +25,9 @@ import { PixivService } from './social/pixiv/service.js'
 import { MysqlTwitterStore } from './social/twitter/repository.js'
 import { RettiwtSource } from './social/twitter/source.js'
 import { TwitterService } from './social/twitter/service.js'
+import { GenreService, MysqlGenreStore } from './genres/service.js'
 
-const port = Number(process.env.PORT ?? 3001)
+const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('PORT must be an integer between 1 and 65535')
 }
@@ -42,7 +43,7 @@ const recognitionDirectory = fileURLToPath(
 const osmFile = fileURLToPath(new URL('../../ref/osm-map.osm', import.meta.url))
 const referenceOsmFile = fileURLToPath(new URL('../../ref/ref.osm', import.meta.url))
 const hallTransformsFile = fileURLToPath(new URL('../../ref/hall-transforms.json', import.meta.url))
-const hallEditorOrigin = process.env.HALL_EDITOR_ORIGIN ?? 'http://localhost:5173'
+const hallEditorOrigin = process.env.HALL_EDITOR_ORIGIN ?? 'http://localhost:24673'
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
 const privateRoot = resolve(projectRoot, process.env.CRAWLER_STATE_DIR ?? '.local/crawler')
 const crawler = new CrawlerService(
@@ -66,6 +67,7 @@ const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
 }), new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
 const app = createApp({
+  genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
   pixiv, twitter,
   colourStore: new MysqlColourStore(),
   mapRouteStore: new MysqlMapRouteStore(),

@@ -134,6 +134,13 @@
       "when": 1795790200009,
       "tag": "0018_grey_pride",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1795876357536,
+      "tag": "0019_complete_komodo",
+      "breakpoints": true
     }
   ]
 }

@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { Alert, AppBar, Box, Button, Toolbar, Typography } from '@mui/material'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/context'
+import GenreMenu from '../genres/GenreMenu'
+import { useGenreSettings } from '../genres/context'
 
 export default function Layout() {
   const { user, loading, error, logout, refresh } = useAuth()
+  const genres = useGenreSettings()
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
   async function signOut() {
@@ -55,10 +58,13 @@ export default function Layout() {
             sx={{ ml: 'auto', flexShrink: 0, '&.active': { backgroundColor: 'rgba(255, 255, 255, 0.18)' } }}>
             Login
           </Button>}
+          <GenreMenu />
         </Toolbar>
       </AppBar>
       {error && <Alert severity="error" action={<Button onClick={() => { void refresh() }}>重试</Button>}>{error}</Alert>}
       {logoutError && <Alert severity="error" onClose={() => setLogoutError(null)}>{logoutError}</Alert>}
+      {genres.enabled && genres.error && <Alert severity="warning"
+        action={<Button onClick={genres.retry}>重试</Button>}>{genres.error}</Alert>}
       <Box component="main">
         <Outlet />
       </Box>

@@ -141,6 +141,13 @@ export const mapGenres = mysqlTable('map_genres', {
   checked_at: datetime('checked_at', { mode: 'string' }).notNull(),
 }, table => [primaryKey({ columns: [table.event_id, table.weekday, table.genre_key] })])
 
+export const genreTranslations = mysqlTable('genre_translations', {
+  name_hash: char('name_hash', { length: 64 }).notNull(),
+  language: char('language', { length: 2 }).notNull(),
+  source: varchar('source', { length: 255 }).notNull(),
+  translation: varchar('translation', { length: 255 }).notNull(),
+}, table => [primaryKey({ columns: [table.name_hash, table.language] })])
+
 export const mapGenreRegions = mysqlTable('map_genre_regions', {
   event_id: varchar('event_id', { length: 32 }).notNull(),
   weekday: char('weekday', { length: 1 }).notNull(),

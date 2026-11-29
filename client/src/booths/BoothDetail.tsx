@@ -5,6 +5,7 @@ import type { BoothDetail as Detail, BoothSummary, MapVacancy } from './api'
 import { BoothImages, BoothLinks } from './BoothMedia'
 import { useAuth } from '../auth/context'
 import SocialImages from '../social/SocialImages'
+import { useGenreText } from '../genres/context'
 
 export default function BoothDetail({ booth, initialDetail, vacancy, alternatives, onSelect, onClose }: {
   booth: BoothSummary | null
@@ -35,6 +36,7 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
   }, [id, retry, userId])
   const loaded = detail && detail.data.id === id && detail.userId === userId ? detail.data : null
   const current = loaded ?? (initialDetail?.id === id ? initialDetail : null)
+  const genreText = useGenreText(!!current, current)
   return <Drawer anchor="right" open={!!booth || !!vacancy} onClose={onClose} slotProps={{ paper: { sx: { width: 760, maxWidth: '100vw' } } }}>
     {vacancy && !booth && <Stack spacing={2} sx={{ p: 3 }}>
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -82,7 +84,7 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
             ['位置', locationLabel(current)],
             ['参展记录 ID', current.id],
             ['日期', `${current.dayLabel}（${current.weekday}）`], ['社团名读音', current.circle_name_reading],
-            ['ジャンル', `${current.genre || '—'}${current.genre_code ? ` (${current.genre_code})` : ''}`],
+            ['ジャンル', `${current.genre ? genreText(current.genre) : '—'}${current.genre_code ? ` (${current.genre_code})` : ''}`],
             ['Twitter ID', current.twitter_id],
           ].map(([label, value]) => <Box key={label} sx={{ display: 'contents' }}>
             <Box component="dt">{label}</Box><Box component="dd">{value || '—'}</Box>

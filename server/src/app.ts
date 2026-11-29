@@ -21,6 +21,8 @@ import { pixivRouter } from './social/pixiv/routes.js'
 import type { PixivService } from './social/pixiv/service.js'
 import type { TwitterService } from './social/twitter/service.js'
 import { twitterRouter } from './social/twitter/routes.js'
+import { genreRouter } from './genres/routes.js'
+import type { GenreService } from './genres/service.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -45,13 +47,14 @@ export interface AppOptions {
   mapRouteStore?: MapRouteStore
   pixiv?: PixivService
   twitter?: TwitterService
+  genres?: GenreService
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter,
+  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -60,6 +63,10 @@ export function createApp({
   app.use(express.json())
   const auth = createAuth(authStore, secureCookie)
   const originCheck = sameOrigin(hallEditorOrigin)
+  if (genres) app.use('/api/genres', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') next()
+    else originCheck(req, res, next)
+  }, genreRouter(genres))
   app.use('/api/auth', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else originCheck(req, res, next)

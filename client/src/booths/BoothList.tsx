@@ -13,6 +13,7 @@ import { useAuth } from '../auth/context'
 import ColourPreferences from './ColourPreferences'
 import BoothEditor from './BoothEditor'
 import PixivMenu from '../social/PixivMenu'
+import { useGenreText } from '../genres/context'
 
 function BoothHeader({ children }: { children?: ReactNode }) {
   return <Stack direction="row" sx={{ mb: 2, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
@@ -23,6 +24,7 @@ function BoothHeader({ children }: { children?: ReactNode }) {
 
 function BoothTable({ options, eventControl }: { options: BoothOptions; eventControl: ReactNode }) {
   const { user } = useAuth()
+  const genreText = useGenreText(true, options)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<'name' | 'location' | 'genre' | 'colour'>('location')
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc')
@@ -202,7 +204,7 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{booth.author_name || '—'}</Typography>
             </TableCell>
             <TableCell><Typography>{locationLabel(booth)}</Typography><Typography variant="caption" color="text.secondary">{booth.dayLabel}</Typography></TableCell>
-            <TableCell><Typography sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{booth.genre || '—'}</Typography><Typography variant="caption" color="text.secondary"
+            <TableCell><Typography sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{booth.genre ? genreText(booth.genre) : '—'}</Typography><Typography variant="caption" color="text.secondary"
               sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{booth.tags || '—'}</Typography></TableCell>
             <TableCell><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {booth.memo?.trim() ? booth.memo : '—'}
@@ -244,7 +246,7 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
           <Stack direction="row" sx={{ flexWrap: 'wrap', columnGap: 1, rowGap: 0, '& .MuiFormControlLabel-label': { whiteSpace: 'normal', overflowWrap: 'anywhere' }, '& .MuiFormControlLabel-root': { maxWidth: '100%' } }}>
             <FormControlLabel label="全选类别" control={<Checkbox checked={genres === null} indeterminate={genres !== null && !!genres.length}
               onChange={() => { resetPage(); setGenres(genres === null ? [] : null) }} />} />
-            {options.genres.map(genre => <FormControlLabel key={JSON.stringify(genre)} label={genre === null ? '未分类' : genre || '未分类（空文本）'}
+            {options.genres.map(genre => <FormControlLabel key={JSON.stringify(genre)} label={genre === null ? '未分类' : genre ? genreText(genre) : '未分类（空文本）'}
               control={<Checkbox checked={genres === null || genres.includes(genre)} onChange={() => toggle(genre, genres, options.genres, setGenres)} />} />)}
           </Stack>
         </> : <>

@@ -185,6 +185,8 @@ npm run db:init
 npm run dev
 ```
 
+本地前端使用 `http://localhost:24673`，后端使用 `24674`；修改 `server/.env` 中的 `PORT` 时需同步调整 Vite 代理地址。Docker 内部端口仍为 `3001`。
+
 可选 PDF OCR：Python 3.10–3.12，创建 `tools\booth-recognition\.venv`，用该环境安装同目录 `requirements.txt`，
 然后运行：
 
@@ -228,6 +230,8 @@ Map 设置中的「卫星底图」默认关闭。开启后，浏览器按当前�
 在其他页面可以直接使用 [`<OsmBasemap data={data} />`](./client/src/map/basemap/OsmBasemap.tsx)，父容器需提供可用高度。`data` 只需要 OSM 的 `bounds` 和 `features`（例如 `parseOsm(xml)` 的结果），不需要活动、摊位或用户数据。底图自带网格、卫星开关、平移、缩放和旋转。要叠加自己的内容，可通过 `attachLayer` 接入与底图共用视口的事件和绘制回调；`afterLevel` 逐层绘制，`afterFeatures` 在地物之上绘制。当前 Map 由 [ComiketMap](./client/src/map/ComiketMap.tsx) 接入 [ComiketMapLayer](./client/src/map/ComiketMapLayer.ts)，负责日目、场馆、PDF、摊位、类别颜色和路线规划。
 地图代码按功能分在 [basemap](./client/src/map/basemap)、[hall](./client/src/map/hall)、[booth](./client/src/map/booth)、[planner](./client/src/map/planner) 和 [settings](./client/src/map/settings)；设置面板与 PDF 加载、规划器颜色控件与保存逻辑分别独立。[ui](./client/src/map/ui) 提供地图面板、分区、折叠项和开关等共用组件。
 勾选设置面板中 `genre` 右侧的复选框启用类别上色，再点击 `genre` 打开类别筛选。
+右上角「⋮」中的 Genre 语言选项默认关闭，可在当前浏览器选择中、英、日文；筛选和统计仍使用原始类别标识。译名共享保存在数据库中，访问类别数据时后台检查所有活动的缺失译名，分批调用 DeepSeek 补齐三种语言；生成过程中显示原文，失败时显示错误并可重试。模型译名可能有误。
+运行 `npm run db:init` 应用迁移，并在本地 `server/.env` 或 Docker 根目录 `.env` 设置服务端专用 `DEEPSEEK_API_KEY`，重启服务。DeepSeek 请求使用 `deepseek-flash`、思考和联网搜索，仅发送类别名称和翻译背景，不发送用户信息或收藏；调用会产生费用，任何访问者启用并访问类别数据都可能触发。请求和响应正文会输出到服务端日志，API 密钥不会输出。失败后需等待 60 秒才能重试。
 展开 `routes` 可勾选并高亮 OSM 关系中的联络通路和待机列。联络通路用目的馆的主题色，待机列用名称首馆的主题色；高亮显示整条路线，不受楼层筛选影响。
 左侧可折叠的 `planner` 可在「東」和「西南」之间切换。`route` 默认开启，登录后读取当前用户、活动和日期保存的路线；尚无路线时自动计算。每个活动日保存一条路线，计算或编辑后自动保存起点、摊位顺序和途经点，关闭开关只隐藏路线。恢复时按保存的顺序重新计算路段；若摊位已失效或路段无法通行，会提示重新规划，不会自动覆盖原路线。`re-cal route` 经确认后按当前选中的一侧重新规划并覆盖该日路线。升级后运行 `npm run db:init` 应用路线存储迁移。
 规划只绘制待机列的入场段，并按步行距离贪心选择下一个当日收藏摊位。纳入导航网络的待机列路段只能沿入场方向通行，规划路线和手动导航都不能逆行。路线颜色从蓝色出发，沿步行距离连续走完一圈色相后回到蓝色；联络通路暂停渐变，与前后路段衔接处同色，摊位的虚线连接使用到达时的颜色。先绘制整条路线的白边，再绘制彩线。每段取最短路径，但不保证遍历顺序全局最优；无法纳入的收藏会提示数量。

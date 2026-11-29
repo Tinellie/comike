@@ -6,6 +6,7 @@ import { routeStatistics } from './statistics'
 import type { StatisticsGroup } from './statistics'
 import type { StatisticsOptions } from './StatisticsControls'
 import type { usePlannerColours } from './usePlannerColours'
+import { useGenreText } from '../../genres/context'
 
 interface Props {
   stops: readonly RouteListStop[]
@@ -37,11 +38,12 @@ function Counts({ group, showColours }: { group: StatisticsGroup; showColours: b
 function Group({ group, showColours, hallHeading = false, genre = false, nested = false }: {
   group: StatisticsGroup; showColours: boolean; hallHeading?: boolean; genre?: boolean; nested?: boolean
 }) {
+  const genreText = useGenreText(genre)
   return <Box sx={{ minWidth: 0, pl: nested ? 1 : 0, mt: nested ? 0.5 : 0 }}>
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 0.5,
       ...(genre && { border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 0.75, py: 0.25 }) }}>
       <Typography variant={hallHeading ? 'body2' : 'caption'}
-        sx={{ overflowWrap: 'anywhere', minWidth: 0, fontWeight: hallHeading ? 700 : undefined }}>{group.label}</Typography>
+        sx={{ overflowWrap: 'anywhere', minWidth: 0, fontWeight: hallHeading ? 700 : undefined }}>{group.genreName ? genreText(group.genreName) : group.label}</Typography>
       {!hallHeading && <Counts group={group} showColours={showColours} />}
     </Box>
     {group.children.map(child => <Group key={child.key} group={child} showColours={showColours} genre nested />)}

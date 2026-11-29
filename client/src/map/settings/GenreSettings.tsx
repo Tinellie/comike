@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Dispatch, MouseEvent, SetStateAction } from 'react'
 import { Box, Button, Checkbox, Chip, Popover, Typography } from '@mui/material'
 import type { MapBoothData } from '../../booths/api'
+import { useGenreText } from '../../genres/context'
 
 interface Props {
   boothData: MapBoothData | null
@@ -13,6 +14,7 @@ interface Props {
 
 export default function GenreSettings({ boothData, enabled, onEnabledChange, selected, setSelected }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const genreText = useGenreText(!!boothData, boothData)
   return <>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
       <Typography component={enabled ? 'button' : 'span'} variant="body2"
@@ -49,7 +51,7 @@ export default function GenreSettings({ boothData, enabled, onEnabledChange, sel
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
           {boothData.genres.map(genre => {
             const active = selected === null || selected.includes(genre.key)
-            return <Chip key={genre.key} size="small" label={`${genre.name || '未分类'}（${genre.count}）`}
+            return <Chip key={genre.key} size="small" label={`${genre.name ? genreText(genre.name) : '未分类'}（${genre.count}）`}
               title={genre.code ? `genre code: ${genre.code}` : '无 genre code'}
               aria-pressed={active} variant={active ? 'filled' : 'outlined'}
               icon={<Box component="span" sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: genre.color }} />}

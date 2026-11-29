@@ -6,6 +6,7 @@ import { savedStopKey } from './savedRoute'
 export interface StatisticsGroup {
   key: string
   label: string
+  genreName?: string
   total: number
   colours: { colour: string; count: number }[]
   children: StatisticsGroup[]
@@ -48,10 +49,10 @@ export function routeStatistics(stops: readonly RouteListStop[], favorites: read
     if (item) item.count++
     else group.colours.push({ colour, count: 1 })
   }
-  function getGroup(map: Map<string, StatisticsGroup>, key: string, label: string) {
+  function getGroup(map: Map<string, StatisticsGroup>, key: string, label: string, genreName?: string) {
     let group = map.get(key)
     if (!group) {
-      group = { key, label, total: 0, colours: [], children: [] }
+      group = { key, label, ...(genreName ? { genreName } : {}), total: 0, colours: [], children: [] }
       map.set(key, group)
     }
     return group
@@ -61,7 +62,7 @@ export function routeStatistics(stops: readonly RouteListStop[], favorites: read
     if (options.colours && !order.has(entry.colour.toUpperCase())) {
       return { groups: [], error: `颜色顺序中没有 ${entry.colour}` }
     }
-    let genreKey = '', genreLabel = ''
+    let genreKey = '', genreLabel = '', genreName: string | undefined
     if (options.genres) {
       const { matches } = entry
       if (!matches?.length) return { groups: [], error: '路线中的摊位未匹配到收藏数据' }
@@ -72,15 +73,16 @@ export function routeStatistics(stops: readonly RouteListStop[], favorites: read
       }
       genreKey = JSON.stringify([first.genreCode, first.genre])
       genreLabel = first.genre === null ? '未分类' : first.genre || '未分类（空文本）'
+      genreName = first.genre || undefined
     }
     const key = options.halls ? entry.hallGroup : options.genres ? genreKey : ''
     const label = options.halls ? entry.hallGroup : options.genres ? genreLabel : '合计'
-    const group = getGroup(groups, key, label)
+    const group = getGroup(groups, key, label, !options.halls && options.genres ? genreName : undefined)
     add(group, entry.colour)
     if (options.halls && options.genres) {
       let nested = children.get(key)
       if (!nested) { nested = new Map(); children.set(key, nested) }
-      add(getGroup(nested, genreKey, genreLabel), entry.colour)
+      add(getGroup(nested, genreKey, genreLabel, genreName), entry.colour)
     }
   }
   function sort(items: StatisticsGroup[]) {
