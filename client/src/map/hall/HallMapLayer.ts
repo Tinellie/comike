@@ -198,7 +198,7 @@ export class HallMapLayer {
       }
       if (occupancy && genreDisplay.enabled) {
         context.save()
-        context.globalAlpha = 0.3
+        context.globalAlpha = 0.4
         for (const group of occupancy.genreRegions(hall)) {
           if (genreDisplay.selected && !genreDisplay.selected.has(group.key)) continue
           context.fillStyle = group.color

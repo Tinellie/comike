@@ -154,6 +154,12 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
       return [{ boothId: '24001', hallGroup: '東123', island: 'ア', number: '01', suffix: 'a',
         colour: userId === 'first' ? '#FF0000' : '#0000FF', genre: 'test', genreCode: '01' }]
     },
+    async genreLocations(eventId, weekday, key) {
+      assert.equal(weekday, '土')
+      if (eventId === '999') throw new Error('test genre locations unavailable')
+      return eventId === '240' && key === 'genre-key'
+        ? [{ hallGroup: '東123', island: 'ア', number: '01', suffix: 'a' }] : null
+    },
   }
   const server = createApp({ checkDatabase: async () => {}, boothStore: store, mediaRoot: directory, authStore: auth }).listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -172,6 +178,19 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
   assert.deepEqual(await options.json(), { event: null, events: [], days: [], halls: [], genres: [], colours: [], warnings: [] })
   assert.equal(options.headers.get('cache-control'), 'private, no-store')
   assert.match(options.headers.get('vary') ?? '', /Cookie/)
+  await t.test('genre locations are public, strictly scoped and expose only booth coordinates', async () => {
+    const query = new URLSearchParams({ eventId: '240', weekday: '土', key: 'genre-key' })
+    const result = await fetch(`${base}/genre-locations?${query}`)
+    assert.equal(result.status, 200)
+    assert.equal(result.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await result.json(), { booths: [{ hallGroup: '東123', island: 'ア', number: '01', suffix: 'a' }] })
+    for (const extra of ['&userId=first', '&key=other', '&weekday=日']) {
+      assert.equal((await fetch(`${base}/genre-locations?${query}${extra}`)).status, 400)
+    }
+    assert.equal((await fetch(`${base}/genre-locations?eventId=240&weekday=x&key=genre-key`)).status, 400)
+    assert.equal((await fetch(`${base}/genre-locations?eventId=240&weekday=土&key=missing`)).status, 404)
+    assert.equal((await fetch(`${base}/genre-locations?eventId=999&weekday=土&key=genre-key`)).status, 503)
+  })
   for (const [path, status] of [
     ['', 400], ['?eventId=240&limit=101', 400], ['?eventId=240&days=月', 400],
     ['?eventId=241', 404], ['/options?eventId=241', 404], ['/options?eventId=999', 503],

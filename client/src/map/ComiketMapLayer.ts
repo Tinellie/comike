@@ -14,7 +14,9 @@ import type { PlannerSide, RoutePoint, RouteStep } from './planner/navigation'
 import type { Bounds } from './basemap/viewport'
 import type { HallRegistrationReport } from './hall/hallRegistration'
 import { boothHover, BoothOccupancy } from './booth/boothOccupancy'
-import type { MapBoothData } from '../booths/api'
+import type { GenreBoothLocation, MapBoothData } from '../booths/api'
+import { drawGenreMarker, genreFocusTarget } from './booth/genreFocus'
+import type { GenreMarker } from './booth/genreFocus'
 import type { PreviewBooth } from '../preview/data'
 import type { FavoriteHighlights } from './booth/favoriteHighlights'
 import { localPath } from './basemap/BasemapRenderer'
@@ -63,6 +65,7 @@ export class ComiketMapLayer {
   private readonly routeContext: CanvasRenderingContext2D
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   private routeFrame: number | null = null
+  private genreMarker: GenreMarker | null = null
   private readonly levelsByFeature = new Map<StyledFeature, number[]>()
   private readonly namedRoutePaths: { id: string; member: StyledFeature; area: boolean; color: string; fill: string }[]
   private selectedRoutes: ReadonlySet<string> = new Set()
@@ -93,11 +96,28 @@ export class ComiketMapLayer {
 
   setGenreDisplay(enabled: boolean, selected: string[] | null) {
     this.genreDisplay = { enabled, selected: selected ? new Set(selected) : null }
+    if (!enabled) this.clearGenreMarker()
     this.requestDraw()
   }
   setIslandKanaAnnotation(enabled: boolean) {
     this.annotateIslandKana = enabled
     this.requestDraw()
+  }
+
+  clearGenreMarker() {
+    this.genreMarker = null
+    this.updateRoutePulses()
+  }
+
+  focusGenre(locations: readonly GenreBoothLocation[], color: string, markFirst: boolean): string | null {
+    if (!this.view) throw new Error('地图尚未就绪')
+    const halls = this.halls.filter(hall => matchesLevels([hallMetadata(hall).level], this.selectedLevels)
+      && this.transforms.placements.some(placement => placement.hallIndex === hall.index))
+    const target = genreFocusTarget(halls, this.transforms, locations)
+    this.map.centerOn(target.center)
+    this.genreMarker = markFirst ? { corners: target.first, color, started: performance.now() } : null
+    this.updateRoutePulses()
+    return target.unmatched ? `${target.unmatched} 个该 Genre 摊位无法匹配地图，仅定位已匹配摊位` : null
   }
   private hover: { hallIndex: number; bbox: PreviewBooth['bbox'] } | null = null
   private pdfImages: ReadonlyMap<MapHall, HTMLImageElement> = new Map()
@@ -123,7 +143,7 @@ export class ComiketMapLayer {
       this.onPlannedRoute([])
     }
     this.plannedSegments = []
-    this.stopRoutePulses()
+    this.updateRoutePulses()
     this.plannedApproaches = []
     this.plannedBoothFlashes = []
     this.routeStart = this.routeEnd = null
@@ -365,6 +385,7 @@ export class ComiketMapLayer {
 
   setBoothData(data: MapBoothData | null) {
     if (this.boothData === data) return
+    this.clearGenreMarker()
     this.boothData = data
     this.occupancy = data ? new BoothOccupancy(data) : null
     this.requestDraw()
@@ -433,6 +454,7 @@ export class ComiketMapLayer {
 
   setHalls(halls: MapHall[], transforms: HallTransforms, display: HallDisplay, selected: number | null) {
     if (halls !== this.halls || transforms !== this.transforms) {
+      this.clearGenreMarker()
       this.navigation = null
       this.clearNavigation()
     }
@@ -457,6 +479,7 @@ export class ComiketMapLayer {
 
   setLevels(levels: number[]) {
     this.selectedLevels = new Set(levels)
+    this.clearGenreMarker()
     this.requestDraw()
   }
 
@@ -786,7 +809,7 @@ export class ComiketMapLayer {
   }
 
   private updateRoutePulses = () => {
-    if (this.reducedMotion.matches || !this.plannedSegments.length) {
+    if (!this.genreMarker && (this.reducedMotion.matches || !this.plannedSegments.length)) {
       this.stopRoutePulses()
     } else if (this.routeFrame === null) {
       this.routeFrame = requestAnimationFrame(this.drawRoutePulses)
@@ -798,11 +821,17 @@ export class ComiketMapLayer {
     const { routeContext: ctx, view, size, pixelRatio } = this
     if (!view) return
     const { metersPerUnit } = this
-    drawRoutePulses(ctx, view, size, pixelRatio, metersPerUnit, time, this.plannedSegments, this.plannedBoothFlashes)
+    drawRoutePulses(ctx, view, size, pixelRatio, metersPerUnit, time,
+      this.reducedMotion.matches ? [] : this.plannedSegments,
+      this.reducedMotion.matches ? [] : this.plannedBoothFlashes)
+    if (this.genreMarker && !drawGenreMarker(ctx, view, size, this.genreMarker, time, this.reducedMotion.matches)) {
+      this.genreMarker = null
+    }
     this.updateRoutePulses()
   }
 
   dispose() {
+    this.genreMarker = null
     this.reducedMotion.removeEventListener('change', this.updateRoutePulses)
     this.stopRoutePulses()
     if (this.hoverFrame !== null) cancelAnimationFrame(this.hoverFrame)

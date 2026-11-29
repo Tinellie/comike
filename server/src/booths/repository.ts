@@ -329,6 +329,22 @@ export class MysqlBoothRepository {
       vacancyReady: vacancyRegions.length > 0, genreReady: genres.length > 0 }
   }
 
+  async genreLocations(eventId: string, weekday: string, key: string) {
+    const [category] = await this.database.select({ name: mapGenres.genre, code: mapGenres.genre_code })
+      .from(mapGenres).where(and(eq(mapGenres.event_id, eventId), eq(mapGenres.weekday, weekday),
+        sql`binary ${mapGenres.genre_key} = ${key}`)).limit(1)
+    if (!category) return null
+    const [groups, dates] = await Promise.all([this.loadGroups(), this.dates(eventId)])
+    const rows = await this.database.select({
+      hall: booths.hall, island: booths.island_code, number: booths.booth_number, suffix: booths.booth_suffix,
+    }).from(booths).where(and(eq(booths.event_id, eventId), eq(booths.weekday, weekday),
+      category.name === null ? isNull(booths.genre) : sql`binary ${booths.genre} = ${category.name}`,
+      category.code === null ? isNull(booths.genre_code) : sql`binary ${booths.genre_code} = ${category.code}`,
+      inArray(booths.booth_suffix, ['a', 'b', 'ab'])))
+      .orderBy(...this.locationOrdering(groups, dates.days), booths.id)
+    return rows.map(({ hall, ...row }) => ({ ...row, hallGroup: hallGroup(groups, hall, row.island) }))
+  }
+
   async mapFavorites(eventId: string, weekday: string, userId: string) {
     const [groups, rows] = await Promise.all([
       this.loadGroups(),
@@ -371,4 +387,4 @@ export class MysqlBoothRepository {
   }
 }
 
-export type BoothStore = Pick<MysqlBoothRepository, 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapFavorites' | 'editFavorite' | 'editLink'>
+export type BoothStore = Pick<MysqlBoothRepository, 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapFavorites' | 'genreLocations' | 'editFavorite' | 'editLink'>

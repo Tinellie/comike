@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { favoriteHighlights } from '../../client/src/map/booth/favoriteHighlights.ts'
 import { parseHalls } from '../../client/src/map/hall/halls.ts'
 import type { MapFavorite } from '../../client/src/booths/api.ts'
+import { genreFocusTarget } from '../../client/src/map/booth/genreFocus.ts'
+import type { HallTransforms } from '../../client/src/map/hall/halls.ts'
 
 function fixture() {
   return parseHalls({ halls: [
@@ -82,4 +84,30 @@ test('ambiguous duplicate map locations are reported instead of painting an arbi
   const result = favoriteHighlights(halls, [favorite()])
   assert.equal(result.unmatched, 1)
   assert.equal(result.byHall.size, 0)
+})
+
+test('genre center averages booth centers, not merged areas, and preserves source order for the first reversed half', () => {
+  const halls = fixture()
+  const transforms: HallTransforms = { schemaVersion: 1, placements: [
+    { hallIndex: 0, name: '東123', anchor: { latitude: 0, longitude: 0 },
+      offset: halls[0]!.pivot, scale: 1, rotation: 0, aspectRatio: 1 },
+    { hallIndex: 1, name: '南12', anchor: { latitude: 0, longitude: 0 },
+      offset: { x: 100, y: 0 }, scale: 2, rotation: 90, aspectRatio: 1 },
+  ] }
+  const locations = [favorite(), favorite({ suffix: 'b' }), favorite({ number: '02', suffix: 'ab' }),
+    favorite({ hallGroup: '南12', island: 'a' }), favorite()]
+  const target = genreFocusTarget(halls, transforms, locations)
+  assert.ok(Math.abs(target.center.x - 37.5) < 1e-8)
+  assert.ok(Math.abs(target.center.y - 5) < 1e-8)
+  assert.ok(Math.abs(target.first[0].x - 10) < 1e-8)
+  assert.ok(Math.abs(target.first[2].x - 20) < 1e-8)
+  const visible = genreFocusTarget(halls.slice(0, 1), transforms, locations)
+  assert.ok(Math.abs(visible.center.x - 50 / 3) < 1e-8)
+  assert.ok(Math.abs(visible.center.y - 10) < 1e-8)
+  assert.equal(visible.unmatched, 0)
+  const partial = genreFocusTarget(halls, transforms, [...locations, favorite({ number: '99' })])
+  assert.equal(partial.unmatched, 1)
+  assert.deepEqual(partial.center, target.center)
+  assert.throws(() => genreFocusTarget(halls, transforms, []), /没有可定位/)
+  assert.throws(() => genreFocusTarget(halls.slice(1), transforms, [favorite()]), /没有可定位/)
 })

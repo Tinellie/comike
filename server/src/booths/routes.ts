@@ -79,6 +79,25 @@ export function boothRouter(store: BoothStore, mediaRoot: string,
       res.status(503).json({ message: '收藏摊位位置读取失败，请检查数据库和服务端日志后重试' })
     }
   })
+  router.get('/genre-locations', async (req, res) => {
+    const params = new URL(req.originalUrl, 'http://localhost').searchParams
+    const eventId = params.get('eventId') ?? '', weekday = params.get('weekday') ?? '', key = params.get('key') ?? ''
+    if ([...params.keys()].some(name => !['eventId', 'weekday', 'key'].includes(name) || params.getAll(name).length !== 1)
+      || !/^\d{1,32}$/.test(eventId) || !/^[月火水木金土日]$/.test(weekday)
+      || !key || Array.from(key).length > 300) {
+      console.warn('Rejected invalid genre location query')
+      res.status(400).json({ message: 'Genre 定位参数无效' })
+      return
+    }
+    try {
+      const booths = await store.genreLocations(eventId, weekday, key)
+      if (!booths) res.status(404).json({ message: '当前日目不存在该 Genre，请重新加载地图' })
+      else res.json({ booths })
+    } catch (error) {
+      console.error('Genre locations unavailable:', error)
+      res.status(503).json({ message: 'Genre 摊位位置读取失败，请检查数据库和服务端日志' })
+    }
+  })
   router.get('/map-data', async (req, res) => {
     const params = new URL(req.originalUrl, 'http://localhost').searchParams
     const eventId = params.get('eventId') ?? '', weekday = params.get('weekday') ?? ''

@@ -9,7 +9,8 @@ import { defaultHallDisplay } from './hall/HallMapLayer'
 import OsmBasemap from './basemap/OsmBasemap'
 import type { BasemapRenderer, BasemapLayer, MapPointer } from './basemap/BasemapRenderer'
 import { mapStyle, onewayTriangles } from './style'
-import type { MapBoothData, MapBoothLocation, MapFavorite } from '../booths/api'
+import type { GenreBoothLocation, MapBoothData, MapBoothLocation, MapFavorite } from '../booths/api'
+import { readBoothApi } from '../booths/api'
 import BoothHoverPreview from './booth/BoothHoverPreview'
 import type { BoothHoverHandle } from './booth/BoothHoverPreview'
 import { mapBoothKey } from './booth/boothLookup'
@@ -69,6 +70,12 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const [mapHover, setMapHover] = useState<{ hit: MapBoothHit; colour?: string } | null>(null)
   const [genreEnabled, setGenreEnabled] = useState(false)
   const [selectedGenres, setSelectedGenres] = useState<string[] | null>(null)
+  const [genreFocus, setGenreFocus] = useState<{
+    scope: string; data: MapBoothData | null; loading: boolean; error: string | null
+  } | null>(null)
+  const genreFocusScope = JSON.stringify([eventId, weekday, levels, isAdmin, genreEnabled])
+  const currentGenreFocus = genreFocus?.scope === genreFocusScope && genreFocus.data === boothData ? genreFocus : null
+  const genreFocusRequest = useRef<AbortController | null>(null)
   const genreState = useRef({ enabled: genreEnabled, selected: selectedGenres })
   const tooltipRef = useRef<BoothHoverHandle | null>(null)
   const [pdfVisible, setPdfVisible] = useState(false)
@@ -121,6 +128,10 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const favoriteState = useRef(favoriteHighlights)
   const previousFavoriteScope = useRef(favoriteScope)
   useEffect(() => { clickHandler.current = onBoothClick }, [onBoothClick])
+  useEffect(() => () => {
+    genreFocusRequest.current?.abort()
+    rendererRef.current?.clearGenreMarker()
+  }, [eventId, weekday, boothData, halls, transforms, levels, isAdmin, genreEnabled])
   useEffect(() => {
     routeUser.current = userId
     return () => { routeUser.current = undefined }
@@ -316,6 +327,38 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
       console.error('Manual genre icon saving failed:', reason)
       setColourMenu(menu => menu === pending ? { ...currentMenu,
         error: reason instanceof Error ? reason.message : 'Genre 头图保存失败' } : menu)
+    }
+  }
+
+  async function focusGenre(key: string | null) {
+    genreFocusRequest.current?.abort()
+    rendererRef.current?.clearGenreMarker()
+    if (key === null) {
+      genreFocusRequest.current = null
+      setGenreFocus(null)
+      return
+    }
+    const controller = new AbortController()
+    genreFocusRequest.current = controller
+    setGenreFocus({ scope: genreFocusScope, data: boothData, loading: true, error: null })
+    try {
+      const renderer = rendererRef.current
+      if (!renderer || !eventId || !weekday) throw new Error('地图活动或日目尚未就绪')
+      const params = new URLSearchParams({ eventId, weekday, key })
+      const result = await readBoothApi<{ booths: GenreBoothLocation[] }>(`/genre-locations?${params}`, controller.signal)
+      if (controller.signal.aborted || renderer !== rendererRef.current) return
+      const color = boothData?.genres.find(genre => genre.key === key)?.color
+      if (!color) throw new Error('Genre 数据已失效，请重新加载地图')
+      const warning = renderer.focusGenre(result.booths, color, isAdmin)
+      if (warning) console.warn('Genre navigation:', warning)
+      setGenreFocus({ scope: genreFocusScope, data: boothData, loading: false, error: warning })
+    } catch (reason) {
+      if (controller.signal.aborted) return
+      console.error('Genre navigation failed:', reason)
+      setGenreFocus({ scope: genreFocusScope, data: boothData,
+        loading: false, error: reason instanceof Error ? reason.message : 'Genre 定位失败' })
+    } finally {
+      if (controller.signal.aborted && genreFocusRequest.current === controller) setGenreFocus(null)
     }
   }
 
@@ -542,6 +585,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           pdfImages={pdfImages} pdfError={pdfError} clearPdfError={clearPdfError} retryPdf={retryPdf}
           routesVisible={routesVisible} setRoutesVisible={setRoutesVisible} genreEnabled={genreEnabled}
           setGenreEnabled={setGenreEnabled} selectedGenres={selectedGenres} setSelectedGenres={setSelectedGenres}
+          onFocusGenre={key => { void focusGenre(key) }} genreFocus={currentGenreFocus}
           levels={levels} setLevels={setLevels} selectedRoutes={selectedRoutes} setSelectedRoutes={setSelectedRoutes}
           hoverLabel={hoverLabel} />
         <Box sx={{

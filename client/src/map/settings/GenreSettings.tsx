@@ -12,9 +12,11 @@ interface Props {
   onEnabledChange: (enabled: boolean) => void
   selected: string[] | null
   setSelected: Dispatch<SetStateAction<string[] | null>>
+  onFocusGenre: (key: string | null) => void
+  focus: { loading: boolean; error: string | null } | null
 }
 
-export default function GenreSettings({ boothData, enabled, onEnabledChange, selected, setSelected }: Props) {
+export default function GenreSettings({ boothData, enabled, onEnabledChange, selected, setSelected, onFocusGenre, focus }: Props) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const genreText = useGenreText(!!boothData, boothData)
   const icons = useGenreIcons(boothData?.genres.map(genre => genre.key) ?? [],
@@ -51,6 +53,8 @@ export default function GenreSettings({ boothData, enabled, onEnabledChange, sel
         <IconButton size="small" aria-label="关闭 genre 筛选" onClick={() => { setAnchor(null); anchor?.focus() }}>×</IconButton>
       </Box>
       {icons.loading && <LinearProgress aria-label="加载 Genre 头图" sx={{ mb: 1 }} />}
+      {focus?.loading && <LinearProgress aria-label="定位 Genre" sx={{ mb: 1 }} />}
+      {focus?.error && <Alert severity="warning" sx={{ mb: 1 }}>{focus.error}</Alert>}
       {icons.error && <Alert severity="warning" sx={{ mb: 1 }}
         action={<Button size="small" onClick={icons.retry}>重试</Button>}>{icons.error}</Alert>}
       {!boothData?.genreReady ? (
@@ -74,8 +78,11 @@ export default function GenreSettings({ boothData, enabled, onEnabledChange, sel
                 '&:hover': { bgcolor: alpha(genre.color, active ? 0.28 : 0.12) },
                 '& .MuiChip-icon': { ml: 0.5, mr: -0.5, opacity: active ? 1 : 0.55 },
               }}
-              onClick={() => setSelected(previous => previous === null ? [genre.key]
-                : previous.includes(genre.key) ? previous.filter(key => key !== genre.key) : [...previous, genre.key])} />
+              onClick={() => {
+                setSelected(previous => previous === null ? [genre.key]
+                  : previous.includes(genre.key) ? previous.filter(key => key !== genre.key) : [...previous, genre.key])
+                onFocusGenre(selected === null || !active ? genre.key : null)
+              }} />
           })}
         </Box>
       </>}

@@ -71,6 +71,8 @@ export interface MapFavorite {
   genreCode: string | null
 }
 
+export type GenreBoothLocation = Pick<MapFavorite, 'hallGroup' | 'island' | 'number' | 'suffix'>
+
 export interface BoothPage {
   items: BoothListItem[]
   total: number

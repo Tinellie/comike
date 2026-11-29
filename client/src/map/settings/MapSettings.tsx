@@ -29,6 +29,8 @@ interface Props {
   setGenreEnabled: Dispatch<SetStateAction<boolean>>
   selectedGenres: string[] | null
   setSelectedGenres: Dispatch<SetStateAction<string[] | null>>
+  onFocusGenre: (key: string | null) => void
+  genreFocus: { loading: boolean; error: string | null } | null
   levels: number[]
   setLevels: Dispatch<SetStateAction<number[]>>
   selectedRoutes: ReadonlySet<string>
@@ -39,7 +41,7 @@ interface Props {
 export default function MapSettings({ days, weekday, onDayChange, halls, data, boothData, controls,
   pdfVisible, setPdfVisible, pdfImages, pdfError, clearPdfError, retryPdf, routesVisible, setRoutesVisible,
   genreEnabled, setGenreEnabled, selectedGenres, setSelectedGenres, levels, setLevels,
-  selectedRoutes, setSelectedRoutes, hoverLabel }: Props) {
+  selectedRoutes, setSelectedRoutes, hoverLabel, onFocusGenre, genreFocus }: Props) {
   return (
     <MapPanel sx={{
       position: 'absolute', right: 16, top: 58, pt: 2.5, px: 2, pb: 2,
@@ -57,7 +59,7 @@ export default function MapSettings({ days, weekday, onDayChange, halls, data, b
       <MapSection separated>{controls}</MapSection>
       <MapSection separated>
         <GenreSettings boothData={boothData} enabled={genreEnabled} onEnabledChange={setGenreEnabled}
-          selected={selectedGenres} setSelected={setSelectedGenres} />
+          selected={selectedGenres} setSelected={setSelectedGenres} onFocusGenre={onFocusGenre} focus={genreFocus} />
         <MapFilters namedRoutes={data.namedRoutes} levels={levels} setLevels={setLevels}
           selectedRoutes={selectedRoutes} setSelectedRoutes={setSelectedRoutes} hoverLabel={hoverLabel} />
       </MapSection>
