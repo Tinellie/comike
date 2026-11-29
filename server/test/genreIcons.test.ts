@@ -11,6 +11,8 @@ import { genreTableCandidates } from '../src/genreIcons/selection.js'
 import type { GenreIconEvent, IconBooth } from '../src/genreIcons/selection.js'
 import { GenreIconService } from '../src/genreIcons/service.js'
 import type { GenreIconStore } from '../src/genreIcons/service.js'
+import { MemoryAuthStore } from './authFixture.js'
+import { tokenHash } from '../src/auth/routes.js'
 
 function booth(id: string, suffix: string, genre = 'one', number = '01', weekday = '土'): IconBooth {
   return { id, event_id: '1', comiket: 100, weekday, hall: '東', island_code: 'A',
@@ -21,8 +23,10 @@ class Store implements GenreIconStore {
   events: GenreIconEvent[] = []
   candidates = new Map<string, IconBooth[]>()
   scans = 0
+  booths = new Map<string, IconBooth>()
   async genreIconEvents() { return this.events }
   async genreIconCandidates() { this.scans++; return this.candidates }
+  async genreIconBooth(id: string) { return this.booths.get(id) ?? null }
 }
 
 test('genre candidates use whole-table order, same-genre b before a, combined ab, and cross-day identity', () => {
@@ -115,4 +119,119 @@ test('icon API permits public same-origin loading, rejects unknown fields and cr
   assert.deepEqual(await ok.json(), { icons: [{ key, url: null }] })
   await writeFile(join(root, 'genre-icons', 'index.json'), '[{"image":"../unsafe"}]')
   assert.equal((await post({ keys: [key] })).status, 503)
+})
+
+test('manual image selection survives restart, all-genre refresh and newer events; missing sources revert to automatic selection', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'comike-manual-icons-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'booths', 'c100'), { recursive: true })
+  await mkdir(join(root, 'booths', 'c101'), { recursive: true })
+  for (const name of ['11_1.png', '40_1.png', '40_2.png', '20_1.png']) {
+    await writeFile(join(root, 'booths', 'c100', name), name)
+  }
+  await writeFile(join(root, 'booths', 'c101', '30_1.png'), 'new event automatic source')
+  const one = genreKey('one', '1'), two = genreKey('two', '1'), store = new Store()
+  store.events = [{ key: one, eventId: '1', comiket: 100 }, { key: two, eventId: '1', comiket: 100 }]
+  store.candidates.set(one, [booth('11', 'b')])
+  store.candidates.set(two, [booth('20', 'ab', 'two')])
+  store.booths.set('40', { ...booth('40', 'a', 'one', '09'), images: '["40_1.png","40_2.png"]' })
+  const service = new GenreIconService(store, root)
+  await service.load([one, two])
+  assert.match((await service.selectBooth('40')).icons[0]!.url, /c100\/40_1\.png/)
+  assert.match((await service.selectBooth('40', 2)).icons[0]!.url, /c100\/40_2\.png/)
+  store.events[0] = { key: one, eventId: '2', comiket: 101 }
+  store.candidates.set(one, [{ ...booth('30', 'b'), event_id: '2', comiket: 101 }])
+  const restarted = new GenreIconService(store, root)
+  const icons = (await restarted.load([one, two], true)).icons
+  assert.match(icons[0]!.url!, /c100\/40_2\.png/)
+  assert.match(icons[1]!.url!, /c100\/20_1\.png/)
+  await unlink(join(root, 'booths', 'c100', '40_2.png'))
+  assert.match((await restarted.load([one])).icons[0]!.url!, /c101\/30_1\.png/)
+})
+
+test('automatic generation and administrator selections cannot overwrite each other out of order', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'comike-manual-icons-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'booths', 'c100'), { recursive: true })
+  for (const id of ['11', '40', '41']) await writeFile(join(root, 'booths', 'c100', `${id}_1.png`), id)
+  const store = new Store(), key = genreKey('one', '1')
+  store.events = [{ key, eventId: '1', comiket: 100 }]
+  store.candidates.set(key, [booth('11', 'b')])
+  store.booths.set('40', booth('40', 'a'))
+  store.booths.set('41', booth('41', 'ab'))
+  let start!: () => void, release!: () => void
+  const started = new Promise<void>(resolve => { start = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  store.genreIconCandidates = async () => { start(); await gate; return store.candidates }
+  const service = new GenreIconService(store, root)
+  const generating = service.load([key])
+  await started
+  const selecting = service.selectBooth('40')
+  release()
+  await Promise.all([generating, selecting])
+  assert.match((await service.load([key])).icons[0]!.url!, /40_1\.png/)
+  await Promise.all([service.selectBooth('41'), service.load([key], true)])
+  assert.match((await new GenreIconService(store, root).load([key])).icons[0]!.url!, /41_1\.png/)
+})
+
+test('manual icon API requires an active administrator and same origin, validates image index, and never substitutes another image', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'comike-manual-icons-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'booths', 'c100'), { recursive: true })
+  await writeFile(join(root, 'booths', 'c100', '40_1.png'), 'selected image')
+  await writeFile(join(root, 'booths', 'c100', '40_2.png'), 'selected second image')
+  await writeFile(join(root, 'booths', 'c100', '42_2.png'), 'not a substitute')
+  await writeFile(join(root, 'booths', 'c100', '43_1.png'), 'first is not a substitute for missing second')
+  const store = new Store(), key = genreKey('one', '1'), auth = new MemoryAuthStore()
+  store.events = [{ key, eventId: '1', comiket: 100 }]
+  store.booths.set('40', { ...booth('40', 'a'), images: '["40_1.png","40_2.png"]' })
+  store.booths.set('41', { ...booth('41', 'a'), images: '[]' })
+  store.booths.set('42', { ...booth('42', 'b'), images: '["42_1.png","42_2.png"]' })
+  store.booths.set('43', { ...booth('43', 'b'), images: '["43_1.png","43_2.png"]' })
+  for (const [name, token, isAdmin, expired] of [
+    ['admin', 'a', true, false], ['reader', 'b', false, false], ['expired', 'c', true, true],
+  ] as const) {
+    auth.users.set(name, { id: name, username: name, passwordHash: '', isAdmin })
+    auth.sessions.set(tokenHash(token.repeat(64)), { userId: name,
+      expiresAt: new Date(Date.now() + (expired ? -60_000 : 60_000)) })
+  }
+  const service = new GenreIconService(store, root)
+  const server = createApp({ checkDatabase: async () => {}, genreIcons: service, authStore: auth }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/genre-icons`
+  const put = (id: string, token?: string, body: unknown = {}, headers = {}) => fetch(`${base}/${id}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json',
+      ...(token ? { Cookie: `comike_session=${token.repeat(64)}` } : {}), ...headers }, body: JSON.stringify(body),
+  })
+  assert.equal((await put('40')).status, 401)
+  assert.equal((await put('40', 'c')).status, 401)
+  assert.equal((await put('40', 'b')).status, 403)
+  assert.equal((await put('40', 'b', { imageIndex: 2 })).status, 403)
+  assert.equal((await put('40', 'a', {}, { Origin: 'https://evil.invalid' })).status, 403)
+  assert.equal((await put('40', 'a', {}, { 'Sec-Fetch-Site': 'cross-site' })).status, 403)
+  for (const body of [null, [], { key }, { url: '/injected.png' },
+    { imageIndex: 0 }, { imageIndex: 3 }, { imageIndex: '2' }, { imageIndex: null }]) {
+    assert.equal((await put('40', 'a', body)).status, 400)
+  }
+  assert.equal((await put('bad', 'a')).status, 400)
+  assert.equal((await put('40?refresh=true', 'a')).status, 400)
+  assert.equal((await put('999', 'a')).status, 404)
+  assert.equal((await put('41', 'a')).status, 409)
+  assert.equal((await put('42', 'a')).status, 409)
+  assert.equal((await put('42', 'a', { imageIndex: 2 })).status, 200)
+  const saved = await put('40', 'a')
+  assert.equal(saved.status, 200)
+  assert.equal(saved.headers.get('cache-control'), 'no-store')
+  assert.match((await saved.json()).icons[0].url, /40_1\.png/)
+  assert.match((await service.load([key])).icons[0]!.url!, /40_1\.png/)
+  const second = await put('40', 'a', { imageIndex: 2 })
+  assert.equal(second.status, 200)
+  assert.match((await second.json()).icons[0].url, /40_2\.png/)
+  assert.equal((await put('41', 'a', { imageIndex: 2 })).status, 409)
+  assert.equal((await put('43', 'a', { imageIndex: 2 })).status, 409)
+  assert.match((await service.load([key], true)).icons[0]!.url!, /40_2\.png/)
+  auth.sessionUser = async () => { throw new Error('test authentication database unavailable') }
+  assert.equal((await put('40', 'a')).status, 503)
+  assert.match((await service.load([key])).icons[0]!.url!, /40_2\.png/)
 })

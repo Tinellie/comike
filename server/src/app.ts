@@ -70,7 +70,10 @@ export function createApp({
   app.use(express.json())
   const auth = createAuth(authStore, secureCookie)
   const originCheck = sameOrigin(hallEditorOrigin)
-  if (genreIcons) app.use('/api/genre-icons', originCheck, genreIconRouter(genreIcons))
+  if (genreIcons) app.use('/api/genre-icons', (req, res, next) => {
+    if (req.method === 'PUT') auth.requireAdmin(req, res, next)
+    else next()
+  }, originCheck, genreIconRouter(genreIcons))
   if (boothTranslations) app.use('/api/booth-translations', auth.requireUser, originCheck,
     textRouter(boothTranslations, auth.userFor))
   if (genres) app.use('/api/genres', (req, res, next) => {

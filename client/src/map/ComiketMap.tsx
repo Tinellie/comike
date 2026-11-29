@@ -26,6 +26,8 @@ import type { RouteSaveError } from './planner/PlannerPanel'
 import RecalculateDialog from './planner/RecalculateDialog'
 import FavoriteColourMenu from './booth/FavoriteColourMenu'
 import { useLocationSettings } from '../locations/context'
+import { useAuth } from '../auth/context'
+import { setBoothGenreIcon } from '../genres/iconApi'
 
 const comiketStyle = {
   feature: mapStyle,
@@ -56,6 +58,8 @@ interface ComiketMapProps {
 
 export default function ComiketMap({ data, halls, transforms, onError, onBoothClick, days, weekday, onDayChange, boothData, favoriteHighlights, favorites, favoriteScope, eventId, favoritesReady, onRecolourFavorite, userId, loadBooth, loadBoothDetails }: ComiketMapProps) {
   const { annotateKana } = useLocationSettings()
+  const { user } = useAuth()
+  const isAdmin = Boolean(user?.isAdmin)
   const annotationState = useRef(annotateKana)
   const routeCanvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<ComiketMapLayer | null>(null)
@@ -91,7 +95,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const routeKeyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const [inspectedStop, setInspectedStop] = useState<RouteListStop | null>(null)
   const [colourMenu, setColourMenu] = useState<{
-    scope: string; boothId: string; left: number; top: number; saving?: boolean; error?: string
+    scope: string; boothId?: string; left: number; top: number; saving?: boolean; error?: string
+    loading?: boolean; imageCount?: number
   } | null>(null)
   const currentMenu = colourMenu?.scope === favoriteScope ? colourMenu : null
   const menuFavorite = favorites.find(favorite => favorite.boothId === currentMenu?.boothId)
@@ -263,16 +268,29 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
       && favorite.number.padStart(2, '0') === hit.number.padStart(2, '0'))
     const favorite = matches.find(item => item.suffix === (suffix ?? hit.suffix))
       ?? (suffix === undefined ? matches.find(item => item.suffix === 'ab') : undefined)
-    if (!favorite) return
+    if (!favorite && !isAdmin) return
     event.preventDefault()
     inspectStop(null)
     rendererRef.current?.setPointer(null)
     setMapHover(null)
-    setColourMenu({ scope: favoriteScope, boothId: favorite.boothId, left: event.clientX, top: event.clientY })
+    const pending = { scope: favoriteScope, boothId: favorite?.boothId,
+      left: event.clientX, top: event.clientY, loading: isAdmin }
+    setColourMenu(pending)
+    if (isAdmin) void loadBoothDetails(hit).then(result => {
+      const booth = result.circles.find(circle => circle.booth_suffix === (suffix ?? hit.suffix))
+        ?? result.circles.find(circle => circle.booth_suffix === 'ab')
+      if (!booth) throw new Error('此位置没有社团记录')
+      setColourMenu(menu => menu === pending ? { ...pending, loading: false,
+        boothId: booth.id, imageCount: booth.images.length } : menu)
+    }).catch((reason: unknown) => {
+      console.error('Context menu booth lookup failed:', reason)
+      setColourMenu(menu => menu === pending ? { ...pending, loading: false,
+        error: reason instanceof Error ? reason.message : '摊位读取失败' } : menu)
+    })
   }
 
   async function chooseFavouriteColour(colour: string) {
-    if (!currentMenu || currentMenu.saving) return
+    if (!currentMenu?.boothId || currentMenu.saving || currentMenu.loading) return
     const pending = { ...currentMenu, saving: true, error: undefined }
     setColourMenu(pending)
     try {
@@ -282,6 +300,22 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
       console.error('Map favorite colour saving failed:', reason)
       setColourMenu(menu => menu === pending ? { ...currentMenu,
         error: reason instanceof Error ? reason.message : '收藏颜色保存失败' } : menu)
+    }
+
+  }
+
+  async function chooseGenreIcon(imageIndex: 1 | 2) {
+    if (!isAdmin || !currentMenu?.boothId || (currentMenu.imageCount ?? 0) < imageIndex
+      || currentMenu.saving || currentMenu.loading) return
+    const pending = { ...currentMenu, saving: true, error: undefined }
+    setColourMenu(pending)
+    try {
+      await setBoothGenreIcon(currentMenu.boothId, imageIndex)
+      setColourMenu(menu => menu === pending ? null : menu)
+    } catch (reason) {
+      console.error('Manual genre icon saving failed:', reason)
+      setColourMenu(menu => menu === pending ? { ...currentMenu,
+        error: reason instanceof Error ? reason.message : 'Genre 头图保存失败' } : menu)
     }
   }
 
@@ -498,8 +532,10 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
-        {currentMenu && menuFavorite && <FavoriteColourMenu position={currentMenu} selected={menuFavorite.colour}
+        {currentMenu && (menuFavorite || isAdmin) && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
           config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}
+          onSetGenreIcon={isAdmin ? imageIndex => { void chooseGenreIcon(imageIndex) } : undefined}
+          imageCount={currentMenu.imageCount}
           onSelect={colour => { void chooseFavouriteColour(colour) }} />}
         <MapSettings days={days} weekday={weekday} onDayChange={onDayChange} halls={halls} data={data}
           boothData={boothData} controls={controls} pdfVisible={pdfVisible} setPdfVisible={setPdfVisible}

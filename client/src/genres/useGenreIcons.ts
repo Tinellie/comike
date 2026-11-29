@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { genreIconsChanged, readGenreIconResponse } from './iconApi'
+import type { GenreIconSource } from './iconApi'
 
-interface Icon { key: string; url: string | null }
-interface Result { key: string; keys: string; icons: Icon[]; error: string | null }
+interface Result { key: string; keys: string; icons: GenreIconSource[]; error: string | null }
 
 export function useGenreIcons(keys: string[], active: boolean) {
   const keysKey = JSON.stringify(keys)
@@ -23,6 +24,11 @@ export function useGenreIcons(keys: string[], active: boolean) {
     return next
   }), [setFailedUrls])
   useEffect(() => {
+    const reload = () => setRevision(value => value + 1)
+    window.addEventListener(genreIconsChanged, reload)
+    return () => window.removeEventListener(genreIconsChanged, reload)
+  }, [setRevision])
+  useEffect(() => {
     if (!active || JSON.parse(keysKey).length === 0) return
     const controller = new AbortController()
     const refresh = force.current
@@ -32,17 +38,11 @@ export function useGenreIcons(keys: string[], active: boolean) {
       body: JSON.stringify({ keys: JSON.parse(keysKey), refresh }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
     }).then(async response => {
-      const body: unknown = await response.json()
-      if (!response.ok) throw new Error(body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
-        ? body.message : `Genre 头图读取失败（HTTP ${response.status}）`)
-      if (!body || typeof body !== 'object' || !('icons' in body) || !Array.isArray(body.icons)
-        || !body.icons.every((icon: unknown): icon is Icon => !!icon && typeof icon === 'object'
-          && 'key' in icon && typeof icon.key === 'string' && 'url' in icon
-          && (icon.url === null || typeof icon.url === 'string'))
-        || JSON.stringify(body.icons.map(icon => icon.key)) !== keysKey) throw new Error('Genre 头图响应无效')
+      const icons = await readGenreIconResponse(response)
+      if (JSON.stringify(icons.map(icon => icon.key)) !== keysKey) throw new Error('Genre 头图响应无效')
       if (controller.signal.aborted) return
-      setResult({ key, keys: keysKey, icons: body.icons,
-        error: body.icons.some(icon => icon.url === null) ? '部分 Genre 暂无可用图片' : null })
+      setResult({ key, keys: keysKey, icons,
+        error: icons.some(icon => icon.url === null) ? '部分 Genre 暂无可用图片' : null })
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return
       console.error('Genre icons failed:', reason)

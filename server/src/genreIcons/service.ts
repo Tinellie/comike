@@ -1,14 +1,24 @@
 import { randomUUID } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { boothImageNames } from '../booths/images.js'
+import { genreKey } from '../booths/genres.js'
 import type { GenreIconEvent, IconBooth } from './selection.js'
 
 export interface GenreIconStore {
   genreIconEvents(): Promise<GenreIconEvent[]>
   genreIconCandidates(events: GenreIconEvent[]): Promise<Map<string, IconBooth[]>>
+  genreIconBooth(id: string): Promise<IconBooth | null>
 }
-interface CachedIcon extends GenreIconEvent { boothId: string | null; image: string | null; mtime: number | null }
+interface CachedIcon extends GenreIconEvent {
+  boothId: string | null; image: string | null; mtime: number | null; manual?: boolean
+}
+
+export class GenreIconSelectionError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
+}
 
 function missingFile(error: unknown) {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT'
@@ -19,7 +29,8 @@ function validIcon(value: unknown): value is CachedIcon {
     || Array.from(value.key).length > 300
     || !('eventId' in value) || typeof value.eventId !== 'string' || !/^\d{1,32}$/.test(value.eventId)
     || !('comiket' in value) || typeof value.comiket !== 'number' || !Number.isInteger(value.comiket) || value.comiket < 1
-    || !('boothId' in value) || !('image' in value) || !('mtime' in value)) return false
+    || !('boothId' in value) || !('image' in value) || !('mtime' in value)
+    || ('manual' in value && typeof value.manual !== 'boolean')) return false
   if (value.boothId === null && value.image === null && value.mtime === null) return true
   return typeof value.boothId === 'string' && /^\d{1,32}$/.test(value.boothId)
     && typeof value.image === 'string' && /^\d+_[1-9]\d*\.(png|jpe?g|gif|webp)$/i.test(value.image)
@@ -28,6 +39,7 @@ function validIcon(value: unknown): value is CachedIcon {
 
 export class GenreIconService {
   private task: Promise<Map<string, CachedIcon>> | null = null
+  private writes: Promise<void> = Promise.resolve()
   private readonly store: GenreIconStore
   private readonly mediaRoot: string
   constructor(store: GenreIconStore, mediaRoot: string) { this.store = store; this.mediaRoot = mediaRoot }
@@ -50,10 +62,29 @@ export class GenreIconService {
     return new Map(value.map(icon => [icon.key, icon]))
   }
 
-  private async generate(events: GenreIconEvent[]) {
+  private write<T>(action: () => Promise<T>): Promise<T> {
+    const pending = this.writes.then(action)
+    // Keep later writes running; callers still receive pending's rejection.
+    this.writes = pending.then(() => {}, () => {})
+    return pending
+  }
+
+  private async generate(events: GenreIconEvent[], previous: Map<string, CachedIcon>) {
     const candidates = await this.store.genreIconCandidates(events)
     const icons = new Map<string, CachedIcon>()
     for (const event of events) {
+      const manual = previous.get(event.key)
+      if (manual?.manual && manual.image) {
+        try {
+          const source = await stat(this.imagePath({ comiket: manual.comiket, image: manual.image }))
+          if (!source.isFile()) throw new Error('手动 Genre 头图路径不是文件')
+          icons.set(event.key, { ...manual, mtime: source.mtimeMs })
+          continue
+        } catch (error) {
+          if (!missingFile(error)) throw error
+          console.warn('Manual genre icon image missing; reverting to automatic selection:', event.key, manual.image)
+        }
+      }
       let icon: CachedIcon = { ...event, boothId: null, image: null, mtime: null }
       for (const booth of candidates.get(event.key) ?? []) {
         const image = boothImageNames(booth)[0]
@@ -71,6 +102,12 @@ export class GenreIconService {
       if (icon.image === null) console.warn('Genre has no available icon image:', event.key)
       icons.set(event.key, icon)
     }
+    await this.persist(icons)
+    console.info('Genre icon cache generated:', icons.size)
+    return icons
+  }
+
+  private async persist(icons: Map<string, CachedIcon>) {
     await mkdir(this.directory, { recursive: true })
     const temporary = join(this.directory, `${randomUUID()}.tmp`)
     try {
@@ -82,8 +119,30 @@ export class GenreIconService {
       }
       throw error
     }
-    console.info('Genre icon cache generated:', icons.size)
-    return icons
+  }
+
+  async selectBooth(id: string, imageIndex: 1 | 2 = 1) {
+    return this.write(async () => {
+      const booth = await this.store.genreIconBooth(id)
+      if (!booth) throw new GenreIconSelectionError(404, '该 booth 不存在')
+      const label = imageIndex === 1 ? '第一张' : '第二张'
+      const image = boothImageNames(booth)[imageIndex - 1]
+      if (!image) throw new GenreIconSelectionError(409, `该 booth 没有${label}头图`)
+      let source: Stats
+      try { source = await stat(this.imagePath({ comiket: booth.comiket, image })) }
+      catch (error) {
+        if (!missingFile(error)) throw error
+        throw new GenreIconSelectionError(409, `该 booth 的${label}头图文件不存在`)
+      }
+      if (!source.isFile()) throw new GenreIconSelectionError(409, `该 booth 的${label}头图不是有效图片文件`)
+      const key = genreKey(booth.genre, booth.genre_code)
+      const icons = await this.cached()
+      icons.set(key, { key, eventId: booth.event_id, comiket: booth.comiket,
+        boothId: booth.id, image, mtime: source.mtimeMs, manual: true })
+      await this.persist(icons)
+      console.info('Manual genre icon selected:', key, booth.id, image)
+      return { icons: [{ key, url: `/api/booths/images/c${booth.comiket}/${image}?v=${source.mtimeMs}` }] }
+    })
   }
 
   async load(keys: string[], refresh = false) {
@@ -93,7 +152,8 @@ export class GenreIconService {
     let regenerate = refresh
     for (const key of keys) {
       const icon = icons.get(key), event = latest.get(key)
-      if (!icon || icon.image === null || !event || icon.eventId !== event.eventId || icon.comiket !== event.comiket) {
+      if (!icon || icon.image === null || !event
+        || (!icon.manual && (icon.eventId !== event.eventId || icon.comiket !== event.comiket))) {
         regenerate = true
         continue
       }
@@ -106,7 +166,8 @@ export class GenreIconService {
       }
     }
     if (regenerate) {
-      if (!this.task) this.task = this.generate(events).finally(() => { this.task = null })
+      if (!this.task) this.task = this.write(async () => this.generate(events, await this.cached()))
+        .finally(() => { this.task = null })
       icons = await this.task
     }
     return { icons: keys.map(key => {

@@ -14,6 +14,12 @@ import type { GenreIconEvent, IconBooth } from '../genreIcons/selection.js'
 type Database = Pick<NonNullable<typeof db>, 'select' | 'selectDistinct' | 'transaction'>
 type Day = ReturnType<typeof eventDays>['days'][number]
 
+const genreIconColumns = {
+  id: booths.id, event_id: booths.event_id, comiket: booths.comiket, weekday: booths.weekday,
+  hall: booths.hall, island_code: booths.island_code, booth_number: booths.booth_number,
+  booth_suffix: booths.booth_suffix, genre: booths.genre, genre_code: booths.genre_code, images: booths.images,
+}
+
 function database() {
   if (!db) throw new Error('DATABASE_URL is not configured')
   return db
@@ -155,11 +161,7 @@ export class MysqlBoothRepository {
     const candidates = new Map<string, IconBooth[]>()
     for (const eventId of new Set(events.map(event => event.eventId))) {
       const { days } = await this.dates(eventId)
-      const rows = await this.database.select({
-        id: booths.id, event_id: booths.event_id, comiket: booths.comiket, weekday: booths.weekday,
-        hall: booths.hall, island_code: booths.island_code, booth_number: booths.booth_number,
-        booth_suffix: booths.booth_suffix, genre: booths.genre, genre_code: booths.genre_code, images: booths.images,
-      }).from(booths).where(eq(booths.event_id, eventId))
+      const rows = await this.database.select(genreIconColumns).from(booths).where(eq(booths.event_id, eventId))
         .orderBy(...this.locationOrdering(groups, days).slice(0, -1), booths.id)
       const tables = genreTableCandidates(rows)
       for (const event of events.filter(event => event.eventId === eventId)) {
@@ -167,6 +169,11 @@ export class MysqlBoothRepository {
       }
     }
     return candidates
+  }
+
+  async genreIconBooth(id: string): Promise<IconBooth | null> {
+    const [row] = await this.database.select(genreIconColumns).from(booths).where(eq(booths.id, id)).limit(1)
+    return row ?? null
   }
 
   async list(query: BoothQuery, userId?: string) {
