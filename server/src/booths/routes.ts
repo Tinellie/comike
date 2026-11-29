@@ -98,6 +98,22 @@ export function boothRouter(store: BoothStore, mediaRoot: string,
       res.status(503).json({ message: 'Genre 摊位位置读取失败，请检查数据库和服务端日志' })
     }
   })
+  router.get('/map-images', async (req, res) => {
+    const params = new URL(req.originalUrl, 'http://localhost').searchParams
+    const eventId = params.get('eventId') ?? '', weekday = params.get('weekday') ?? ''
+    if ([...params.keys()].some(key => !['eventId', 'weekday'].includes(key) || params.getAll(key).length !== 1)
+      || !/^\d{1,32}$/.test(eventId) || !/^[月火水木金土日]$/.test(weekday)) {
+      console.warn('Rejected invalid map images query')
+      res.status(400).json({ message: '摊位图片参数无效' })
+      return
+    }
+    try {
+      res.json({ booths: await store.mapImages(eventId, weekday) })
+    } catch (error) {
+      console.error('Map booth images unavailable:', error)
+      res.status(503).json({ message: '摊位图片信息读取失败，请检查数据库和服务端日志' })
+    }
+  })
   router.get('/map-data', async (req, res) => {
     const params = new URL(req.originalUrl, 'http://localhost').searchParams
     const eventId = params.get('eventId') ?? '', weekday = params.get('weekday') ?? ''

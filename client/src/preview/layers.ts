@@ -32,6 +32,7 @@ export interface DrawingScene {
   numberRotation?: (booth: PreviewBooth) => number
   numberColor?: string
   numberBackground?: boolean
+  numberBooths?: readonly PreviewBooth[]
   paths?: PathSegment[] | null
   facings?: ReadonlyMap<string, BoothFacing> | null
 }
@@ -78,7 +79,7 @@ export class NumberLayer implements CanvasLayer {
     if (!options.numbers || (options.halfBooths && page.halfBooths !== null)) return
     context.textAlign = 'center'
     context.textBaseline = 'middle'
-    for (const booth of page.booths) {
+    for (const booth of scene.numberBooths ?? page.booths) {
       const { x, y, width, height } = booth.bbox
       const sideways = booth.rotation % 180 !== 0
       const labelWidth = sideways ? height : width

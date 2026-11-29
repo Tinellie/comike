@@ -147,6 +147,12 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
       assert.equal(weekday, '土')
       return { merged: { 'メ': ['10', '11'] }, vacancies: { 'メ': ['12a', '12b'] }, ...emptyMapRegions }
     },
+    async mapImages(eventId, weekday) {
+      assert.equal(weekday, '土')
+      if (eventId === '999') throw new Error('test map images unavailable')
+      return [{ hallGroup: '東123', island: 'ア', number: '01', suffix: 'ab',
+        imageUrls: ['/api/booths/images/c109/24001_1.png', '/api/booths/images/c109/24001_2.png'] }]
+    },
     async mapFavorites(eventId, weekday, userId) {
       mapScopes.push(userId)
       assert.equal(weekday, '土')
@@ -178,6 +184,19 @@ test('booth HTTP routes validate requests and expose only fixed image paths', as
   assert.deepEqual(await options.json(), { event: null, events: [], days: [], halls: [], genres: [], colours: [], warnings: [] })
   assert.equal(options.headers.get('cache-control'), 'private, no-store')
   assert.match(options.headers.get('vary') ?? '', /Cookie/)
+  await t.test('map images are public, strictly scoped and expose only locations and image URLs', async () => {
+    const query = new URLSearchParams({ eventId: '240', weekday: '土' })
+    const result = await fetch(`${base}/map-images?${query}`)
+    assert.equal(result.status, 200)
+    assert.equal(result.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await result.json(), { booths: [{ hallGroup: '東123', island: 'ア', number: '01', suffix: 'ab',
+      imageUrls: ['/api/booths/images/c109/24001_1.png', '/api/booths/images/c109/24001_2.png'] }] })
+    for (const extra of ['&userId=first', '&eventId=other', '&weekday=日']) {
+      assert.equal((await fetch(`${base}/map-images?${query}${extra}`)).status, 400)
+    }
+    assert.equal((await fetch(`${base}/map-images?eventId=240&weekday=x`)).status, 400)
+    assert.equal((await fetch(`${base}/map-images?eventId=999&weekday=土`)).status, 503)
+  })
   await t.test('genre locations are public, strictly scoped and expose only booth coordinates', async () => {
     const query = new URLSearchParams({ eventId: '240', weekday: '土', key: 'genre-key' })
     const result = await fetch(`${base}/genre-locations?${query}`)

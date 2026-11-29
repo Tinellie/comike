@@ -4,6 +4,8 @@ import { favoriteHighlights } from '../../client/src/map/booth/favoriteHighlight
 import { parseHalls } from '../../client/src/map/hall/halls.ts'
 import type { MapFavorite } from '../../client/src/booths/api.ts'
 import { genreFocusTarget } from '../../client/src/map/booth/genreFocus.ts'
+import { boothImageRotation, imageCellSize, mapBoothImageCells } from '../../client/src/map/booth/boothImages.ts'
+import { rotatePoint } from '../../client/src/map/basemap/viewport.ts'
 import type { HallTransforms } from '../../client/src/map/hall/halls.ts'
 
 function fixture() {
@@ -110,4 +112,48 @@ test('genre center averages booth centers, not merged areas, and preserves sourc
   assert.deepEqual(partial.center, target.center)
   assert.throws(() => genreFocusTarget(halls, transforms, []), /没有可定位/)
   assert.throws(() => genreFocusTarget(halls.slice(1), transforms, [favorite()]), /没有可定位/)
+})
+
+test('booth images use exact reversed and vertical halves, repeat single ab images and split unresolved ab tables', () => {
+  const halls = fixture(), before = structuredClone(halls)
+  const mapped = mapBoothImageCells(halls, [
+    { ...favorite(), imageUrls: ['first'] },
+    { ...favorite({ suffix: 'b' }), imageUrls: ['second'] },
+    { ...favorite({ number: '02', suffix: 'ab' }), imageUrls: ['third', 'fourth'] },
+    { ...favorite({ number: '03', suffix: 'ab' }), imageUrls: ['single'] },
+    { ...favorite({ hallGroup: '南12', island: 'a', suffix: 'ab' }), imageUrls: [] },
+    { ...favorite({ hallGroup: '東7' }), imageUrls: ['hidden-hall'] },
+  ])
+  assert.equal(mapped.unmatched, 0)
+  const first = mapped.cells.get(0)!.get('b1')!
+  assert.deepEqual(first.map(cell => [cell.suffix, cell.bbox.x, cell.url]), [['b', 0, 'second'], ['a', 10, 'first']])
+  assert.deepEqual(mapped.cells.get(0)!.get('b2')!.map(cell => [cell.bbox.y, cell.url]), [[0, 'third'], [10, 'fourth']])
+  assert.deepEqual(mapped.cells.get(0)!.get('b3')!.map(cell => [cell.bbox.x, cell.bbox.width, cell.url]),
+    [[40, 10, 'single'], [50, 10, 'single']])
+  assert.ok(mapped.cells.get(1)!.get('b4')!.every(cell => cell.url === null))
+  assert.deepEqual(halls, before)
+  assert.equal(mapBoothImageCells(halls, [{ ...favorite({ number: '03' }), imageUrls: ['unknown-half'] }]).unmatched, 1)
+  assert.throws(() => mapBoothImageCells(halls, [
+    { ...favorite(), imageUrls: ['first'] }, { ...favorite(), imageUrls: ['duplicate'] },
+  ]), /位置重复/)
+})
+
+test('image threshold uses CSS pixels across rotation, anisotropy and canvas transform rounding', () => {
+  const bbox = { x: 0, y: 0, width: 10, height: 20 }
+  const angle = 34 * Math.PI / 180
+  const matrix = { a: 4.799999995994247 * Math.cos(angle), b: 4.799999995994247 * Math.sin(angle),
+    c: -4.799999995994247 * Math.sin(angle), d: 4.799999995994247 * Math.cos(angle) }
+  assert.equal(imageCellSize(matrix, bbox, 2).eligible, true)
+  const smaller = { a: 4.78, b: 0, c: 0, d: 4.78 }
+  assert.equal(imageCellSize(smaller, bbox, 2).eligible, false)
+  assert.equal(imageCellSize({ a: 4.8, b: 0, c: 0, d: 2 }, bbox, 2).eligible, false)
+  assert.equal(imageCellSize({ a: 2.4, b: 0, c: 0, d: 2.4 }, bbox, 1).eligible, true)
+})
+
+test('booth images point their top edge toward the booth front and retain orientation for unknown facings', () => {
+  for (const direction of [{ x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }]) {
+    const top = rotatePoint({ x: 0, y: -1 }, boothImageRotation(direction))
+    assert.ok(Math.hypot(top.x - direction.x, top.y - direction.y) < 1e-9)
+  }
+  assert.deepEqual(rotatePoint({ x: 0, y: -1 }, boothImageRotation(null)), { x: 0, y: -1 })
 })

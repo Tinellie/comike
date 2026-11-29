@@ -73,6 +73,8 @@ export interface MapFavorite {
 
 export type GenreBoothLocation = Pick<MapFavorite, 'hallGroup' | 'island' | 'number' | 'suffix'>
 
+export interface MapBoothImage extends GenreBoothLocation { imageUrls: string[] }
+
 export interface BoothPage {
   items: BoothListItem[]
   total: number

@@ -12,6 +12,7 @@ import type { PreviewBooth } from '../../preview/data'
 import { inverseTransform } from '../../preview/pdfPreview'
 import type { FavoriteHighlight } from '../booth/favoriteHighlights'
 import { drawIslandAnnotations } from '../../locations/canvas'
+import type { BoothImages } from '../booth/boothImages'
 
 const hallMeta = object(JSON.parse(hallMetaSource))
 if (!Array.isArray(hallMeta.halls)) throw new Error('Hall marker 元数据列表无效')
@@ -114,10 +115,29 @@ export class HallMapLayer {
   drawFavorites(
     context: CanvasRenderingContext2D, hall: MapHall, placement: HallPlacement,
     origin: Point, highlights: readonly FavoriteHighlight[],
+    imageRectangles: readonly PreviewBooth['bbox'][] = [],
   ) {
     const [a, b, c, d, e, f] = hallMatrix(hall, placement)
     context.save()
     context.transform(a, b, c, d, e - origin.x, f - origin.y)
+    if (imageRectangles.length) {
+      const inverse = context.getTransform().inverse()
+      const corners = [{ x: 0, y: 0 }, { x: context.canvas.width, y: 0 },
+        { x: context.canvas.width, y: context.canvas.height }, { x: 0, y: context.canvas.height }]
+        .map(point => inverse.transformPoint(point))
+      const outsideImages = new Path2D()
+      outsideImages.moveTo(corners[0].x, corners[0].y)
+      for (const corner of corners.slice(1)) outsideImages.lineTo(corner.x, corner.y)
+      outsideImages.closePath()
+      outsideImages.addPath(this.path(imageRectangles))
+      context.clip(outsideImages, 'evenodd')
+    }
+    this.fillFavorites(context, highlights)
+    context.restore()
+  }
+
+  private fillFavorites(context: CanvasRenderingContext2D, highlights: readonly FavoriteHighlight[]) {
+    context.save()
     context.globalAlpha = 0.7
     for (const highlight of highlights) {
       context.fillStyle = highlight.colour
@@ -133,6 +153,8 @@ export class HallMapLayer {
     pdfImage: HTMLImageElement | undefined = undefined,
     genreDisplay: { enabled: boolean; selected: ReadonlySet<string> | null } = { enabled: false, selected: null },
     annotateIslandKana = false,
+    boothImages: BoothImages | null = null, pixelRatio = 1,
+    favorites: readonly FavoriteHighlight[] = [],
   ) {
     if (!display.visible || !hall.page.hallOutline) return
     const markerColor = hallMarkerColor(hall)
@@ -189,6 +211,7 @@ export class HallMapLayer {
       background: false, boxes: display.boxes, numbers: display.numbers, halfBooths: false,
       islands: display.islands, groups: false, gaps: false, blockFrames: false, selectedIsland: null,
     }
+    let numberBooths: readonly PreviewBooth[] | undefined
     if (display.boxes && !filtered) {
       context.fillStyle = 'rgba(128, 128, 128, 0.18)'
       for (const block of page.blocks ?? []) {
@@ -213,6 +236,13 @@ export class HallMapLayer {
           context.fill(this.path(regions))
         }
       }
+      numberBooths = boothImages?.draw(context, hall, page, pixelRatio, rectangles => {
+        if (!favorites.length) return
+        context.save()
+        context.clip(this.path(rectangles))
+        this.fillFavorites(context, favorites)
+        context.restore()
+      })
       if (hover) {
         context.fillStyle = 'rgba(255, 193, 7, 0.6)'
         context.fillRect(hover.x, hover.y, hover.width, hover.height)
@@ -234,7 +264,7 @@ export class HallMapLayer {
       layer.draw(context, { page, image: this.image, options, drawText,
         outlineColor: filtered ? filteredOutline : '#444444',
         numberColor: '#444444', numberBackground: false,
-        numberRotation: () => textRotation })
+        numberRotation: () => textRotation, numberBooths })
       context.restore()
     }
     const drawMarker = (text: string, center: Point, fontSize: number, rotation = 0, island = false) => {

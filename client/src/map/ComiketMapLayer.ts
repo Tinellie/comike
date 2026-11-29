@@ -14,7 +14,8 @@ import type { PlannerSide, RoutePoint, RouteStep } from './planner/navigation'
 import type { Bounds } from './basemap/viewport'
 import type { HallRegistrationReport } from './hall/hallRegistration'
 import { boothHover, BoothOccupancy } from './booth/boothOccupancy'
-import type { GenreBoothLocation, MapBoothData } from '../booths/api'
+import type { GenreBoothLocation, MapBoothData, MapBoothImage } from '../booths/api'
+import { BoothImages } from './booth/boothImages'
 import { drawGenreMarker, genreFocusTarget } from './booth/genreFocus'
 import type { GenreMarker } from './booth/genreFocus'
 import type { PreviewBooth } from '../preview/data'
@@ -90,6 +91,9 @@ export class ComiketMapLayer {
   private hoverFrame: number | null = null
   private occupancy: BoothOccupancy | null = null
   private boothData: MapBoothData | null = null
+  private boothImages: BoothImages | null = null
+  private imageRows: readonly MapBoothImage[] | null = null
+  private imageError: ((message: string) => void) | null = null
   private favoriteHighlights: FavoriteHighlights | null = null
   private readonly boothColours = new Map<PreviewBooth['bbox'], string>()
   private genreDisplay: { enabled: boolean; selected: ReadonlySet<string> | null } = { enabled: false, selected: null }
@@ -101,6 +105,16 @@ export class ComiketMapLayer {
   }
   setIslandKanaAnnotation(enabled: boolean) {
     this.annotateIslandKana = enabled
+    this.requestDraw()
+  }
+
+  setBoothImages(rows: readonly MapBoothImage[] | null, reportError: (message: string) => void) {
+    if (rows === this.imageRows && reportError === this.imageError) return
+    this.boothImages?.dispose()
+    this.imageRows = rows
+    this.imageError = reportError
+    this.boothImages = rows ? new BoothImages(rows, () => this.requestDraw(), reportError) : null
+    this.boothImages?.setHalls(this.halls)
     this.requestDraw()
   }
 
@@ -453,6 +467,7 @@ export class ComiketMapLayer {
   }
 
   setHalls(halls: MapHall[], transforms: HallTransforms, display: HallDisplay, selected: number | null) {
+    if (halls !== this.halls) this.boothImages?.setHalls(halls)
     if (halls !== this.halls || transforms !== this.transforms) {
       this.clearGenreMarker()
       this.navigation = null
@@ -584,6 +599,7 @@ export class ComiketMapLayer {
   private requestDraw() { this.map.requestDraw() }
 
   prepare({ context: ctx, view, pixelRatio: dpr, overlaps }: BasemapFrame): BasemapPass {
+    this.boothImages?.beginFrame()
     this.updateHover(false)
     const hallItems = this.transforms.placements.flatMap(placement => {
       const hall = this.halls.find(h => h.index === placement.hallIndex)
@@ -618,7 +634,8 @@ export class ComiketMapLayer {
         this.hallLayer.draw(ctx, hall, placement, this.origin, this.hallDisplay,
           hall.index === this.selectedHall, view.rotation ?? 0, filtered, true, this.occupancy,
           (inspected ?? this.hover)?.hallIndex === hall.index ? (inspected ?? this.hover)!.bbox : null,
-          this.pdfImages.get(hall), this.genreDisplay, this.annotateIslandKana)
+          this.pdfImages.get(hall), this.genreDisplay, this.annotateIslandKana, this.boothImages, dpr,
+          this.favoriteHighlights?.byHall.get(hall.index))
         if (this.routesVisible && !filtered) {
           const projected = this.projectedPerimeter(hall, placement)
           if (projected) {
@@ -643,7 +660,10 @@ export class ComiketMapLayer {
       label: item => levelSelected(item) && 'hallLabel' in item.style && item.style.hallLabel
         ? hallLabel(item.feature.tags, occupiedCodes.get(item.style.level)) : null,
       afterLevel,
-      afterFeatures: () => this.drawOverlays(ctx, view.scale, hallItems, highlighted, stairArrows),
+      afterFeatures: () => {
+        this.boothImages?.endFrame()
+        this.drawOverlays(ctx, view.scale, hallItems, highlighted, stairArrows)
+      },
     }
   }
 
@@ -671,7 +691,9 @@ export class ComiketMapLayer {
     if (this.hallDisplay.visible && this.favoriteHighlights) {
       for (const { hall, placement, filtered } of hallItems) {
         const highlights = this.favoriteHighlights.byHall.get(hall.index)
-        if (!filtered && highlights?.length) this.hallLayer.drawFavorites(ctx, hall, placement, this.origin, highlights)
+        if (!filtered && highlights?.length) {
+          this.hallLayer.drawFavorites(ctx, hall, placement, this.origin, highlights, this.boothImages?.imageRectangles(hall))
+        }
       }
     }
     if (highlighted.length) {
@@ -831,6 +853,7 @@ export class ComiketMapLayer {
   }
 
   dispose() {
+    this.boothImages?.dispose()
     this.genreMarker = null
     this.reducedMotion.removeEventListener('change', this.updateRoutePulses)
     this.stopRoutePulses()

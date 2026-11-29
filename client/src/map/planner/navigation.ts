@@ -1,4 +1,4 @@
-import { inferBoothFacingsFromPaths } from '../../preview/boothFacing'
+import { hallFacings } from '../booth/boothFacings'
 import type { PreviewBooth } from '../../preview/data'
 import { projectOntoSegment, outsideHallKey, projectHallPerimeter } from '../hall/hallPerimeter'
 import { hallMatrix } from '../hall/halls'
@@ -433,23 +433,4 @@ function crossesBoundary(a: Point, b: Point, polygon: Point[]) {
     const t = (x * ey - y * ex) / det, u = (x * dy - y * dx) / det
     return t > 1e-8 && t < 1 - 1e-8 && u >= 0 && u <= 1
   })
-}
-
-const facings = new WeakMap<MapHall, ReturnType<typeof inferBoothFacingsFromPaths>>()
-function hallFacings(hall: MapHall) {
-  let facing = facings.get(hall)
-  if (!facing) {
-    const outline = hall.page.hallOutline
-    const method = hall.name === '\u897f12' && outline && outline.polygon.length > 4 ? 'layout_notch'
-      : hall.name === '\u535712' && outline?.polygon.length === 4 ? 'nonwhite_bbox' : 'closed_frame'
-    facing = inferBoothFacingsFromPaths({
-      ...hall.page,
-      hallOutline: outline && { ...outline, method },
-      venue: { label: hall.name, rawText: null, recognitionScore: null, status: 'not_run', issues: [] },
-    }, hall.pathGraph?.edges.filter(edge => edge.kind === 'indoor').map(edge => [
-      hall.pathGraph!.nodes[edge.from], hall.pathGraph!.nodes[edge.to],
-    ]) ?? [])
-    facings.set(hall, facing)
-  }
-  return facing
 }

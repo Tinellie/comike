@@ -23,6 +23,11 @@ interface Props {
   pdfError: string | null
   clearPdfError: () => void
   retryPdf: () => void
+  boothImagesEnabled: boolean
+  setBoothImagesEnabled: Dispatch<SetStateAction<boolean>>
+  boothImagesLoading: boolean
+  boothImagesError: string | null
+  retryBoothImages: () => void
   routesVisible: boolean
   setRoutesVisible: Dispatch<SetStateAction<boolean>>
   genreEnabled: boolean
@@ -40,6 +45,7 @@ interface Props {
 
 export default function MapSettings({ days, weekday, onDayChange, halls, data, boothData, controls,
   pdfVisible, setPdfVisible, pdfImages, pdfError, clearPdfError, retryPdf, routesVisible, setRoutesVisible,
+  boothImagesEnabled, setBoothImagesEnabled, boothImagesLoading, boothImagesError, retryBoothImages,
   genreEnabled, setGenreEnabled, selectedGenres, setSelectedGenres, levels, setLevels,
   selectedRoutes, setSelectedRoutes, hoverLabel, onFocusGenre, genreFocus }: Props) {
   return (
@@ -54,6 +60,8 @@ export default function MapSettings({ days, weekday, onDayChange, halls, data, b
         <MapLayersSettings halls={halls} pdfVisible={pdfVisible}
           onPdfChange={checked => { setPdfVisible(checked); clearPdfError() }}
           pdfImages={pdfImages} pdfError={pdfError} retryPdf={retryPdf}
+          boothImagesEnabled={boothImagesEnabled} onBoothImagesChange={setBoothImagesEnabled}
+          boothImagesLoading={boothImagesLoading} boothImagesError={boothImagesError} retryBoothImages={retryBoothImages}
           routesVisible={routesVisible} onRoutesChange={setRoutesVisible} />
       </MapSection>
       <MapSection separated>{controls}</MapSection>

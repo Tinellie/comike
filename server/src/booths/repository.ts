@@ -329,6 +329,22 @@ export class MysqlBoothRepository {
       vacancyReady: vacancyRegions.length > 0, genreReady: genres.length > 0 }
   }
 
+  async mapImages(eventId: string, weekday: string) {
+    const [groups, rows] = await Promise.all([
+      this.loadGroups(),
+      this.database.select({
+        id: booths.id, comiket: booths.comiket, images: booths.images, hall: booths.hall,
+        island: booths.island_code, number: booths.booth_number, suffix: booths.booth_suffix,
+      }).from(booths).where(and(eq(booths.event_id, eventId), eq(booths.weekday, weekday),
+        inArray(booths.booth_suffix, ['a', 'b', 'ab']))).orderBy(booths.id),
+    ])
+    return rows.map(row => ({
+      hallGroup: hallGroup(groups, row.hall, row.island), island: row.island, number: row.number, suffix: row.suffix,
+      imageUrls: boothImageNames(row).slice(0, row.suffix === 'ab' ? 2 : 1)
+        .map(name => `/api/booths/images/c${row.comiket}/${name}`),
+    }))
+  }
+
   async genreLocations(eventId: string, weekday: string, key: string) {
     const [category] = await this.database.select({ name: mapGenres.genre, code: mapGenres.genre_code })
       .from(mapGenres).where(and(eq(mapGenres.event_id, eventId), eq(mapGenres.weekday, weekday),
@@ -387,4 +403,4 @@ export class MysqlBoothRepository {
   }
 }
 
-export type BoothStore = Pick<MysqlBoothRepository, 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapFavorites' | 'genreLocations' | 'editFavorite' | 'editLink'>
+export type BoothStore = Pick<MysqlBoothRepository, 'options' | 'days' | 'list' | 'detail' | 'atLocation' | 'mapData' | 'mapImages' | 'mapFavorites' | 'genreLocations' | 'editFavorite' | 'editLink'>

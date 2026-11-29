@@ -20,6 +20,7 @@ import RouteList from './planner/RouteList'
 import { readSavedRoute, routeFromStops, saveRoute } from './planner/savedRoute'
 import type { SavedRoute } from './planner/savedRoute'
 import { usePdfImages } from './settings/usePdfImages'
+import { useMapBoothImages } from './settings/useMapBoothImages'
 import MapSettings from './settings/MapSettings'
 import { invalidCoefficient, usePlannerColours } from './planner/usePlannerColours'
 import PlannerPanel from './planner/PlannerPanel'
@@ -79,6 +80,9 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const genreState = useRef({ enabled: genreEnabled, selected: selectedGenres })
   const tooltipRef = useRef<BoothHoverHandle | null>(null)
   const [pdfVisible, setPdfVisible] = useState(false)
+  const [boothImagesEnabled, setBoothImagesEnabled] = useState(false)
+  const boothImages = useMapBoothImages(eventId, weekday, boothImagesEnabled)
+  const boothImageState = useRef({ rows: boothImages.rows, reportError: boothImages.reportError })
   const [routesVisible, setRoutesVisible] = useState(false)
   const routesState = useRef(routesVisible)
   const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
@@ -396,6 +400,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   }, [pdfVisible, pdfImages])
 
   useEffect(() => {
+    boothImageState.current = { rows: boothImages.rows, reportError: boothImages.reportError }
+    rendererRef.current?.setBoothImages(boothImages.rows, boothImages.reportError)
+  }, [boothImages.rows, boothImages.reportError])
+
+  useEffect(() => {
     boothState.current = boothData
     rendererRef.current?.setBoothData(boothData)
   }, [boothData])
@@ -511,6 +520,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     renderer.setHalls(state.halls, state.transforms, defaultHallDisplay, null)
     renderer.setLevels(levelsState.current)
     renderer.setBoothData(boothState.current)
+    renderer.setBoothImages(boothImageState.current.rows, boothImageState.current.reportError)
     renderer.setFavoriteHighlights(favoriteState.current)
     renderer.setGenreDisplay(genreState.current.enabled, genreState.current.selected)
     renderer.setIslandKanaAnnotation(annotationState.current)
@@ -583,6 +593,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
         <MapSettings days={days} weekday={weekday} onDayChange={onDayChange} halls={halls} data={data}
           boothData={boothData} controls={controls} pdfVisible={pdfVisible} setPdfVisible={setPdfVisible}
           pdfImages={pdfImages} pdfError={pdfError} clearPdfError={clearPdfError} retryPdf={retryPdf}
+          boothImagesEnabled={boothImagesEnabled} setBoothImagesEnabled={setBoothImagesEnabled}
+          boothImagesLoading={boothImages.loading} boothImagesError={boothImages.error} retryBoothImages={boothImages.retry}
           routesVisible={routesVisible} setRoutesVisible={setRoutesVisible} genreEnabled={genreEnabled}
           setGenreEnabled={setGenreEnabled} selectedGenres={selectedGenres} setSelectedGenres={setSelectedGenres}
           onFocusGenre={key => { void focusGenre(key) }} genreFocus={currentGenreFocus}
