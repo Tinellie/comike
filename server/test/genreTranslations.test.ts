@@ -8,6 +8,7 @@ import type { GenreStore } from '../src/genres/service.js'
 import { translateGenres } from '../src/genres/translation.js'
 import type { Translation } from '../src/genres/translation.js'
 import { routeStatistics } from '../../client/src/map/planner/statistics.ts'
+import { isLanguage, storedLanguage, translationLanguage } from '../../client/src/genres/language.ts'
 
 function response(data: unknown, status = 'completed') {
   return new Response(JSON.stringify({ status, output: [
@@ -15,15 +16,37 @@ function response(data: unknown, status = 'completed') {
   ] }), { headers: { 'Content-Type': 'application/json' } })
 }
 
+test('language defaults to Japanese and migrates the removed enable checkbox without activating disabled translations', () => {
+  assert.equal(storedLanguage(null), 'ja')
+  assert.equal(storedLanguage({ language: 'zh' }), 'zh')
+  assert.equal(storedLanguage({ enabled: false, language: 'en' }), 'ja')
+  assert.equal(storedLanguage({ enabled: true, language: 'mixed' }), 'mixed')
+  assert.throws(() => storedLanguage({ language: 'unsupported' }), /Invalid genre language settings/)
+})
+
+test('mixed genre language selects translations by the original script, not punctuation or Latin words', () => {
+  for (const source of ['TYPE-MOON', 'コスプレ', 'ウマムスメ', 'ｱｲﾄﾞﾙ', 'ゲーム (Other) 123']) {
+    assert.equal(translationLanguage(source, 'mixed'), 'en', source)
+  }
+  for (const source of ['ウマ娘', 'ゲーム(その他)', 'FC(小説)', '艦これ', '創作', '𠮷', 'ゔ', 'ひらがな']) {
+    assert.equal(translationLanguage(source, 'mixed'), 'zh', source)
+  }
+  assert.equal(translationLanguage('コスプレ', 'zh'), 'zh')
+  assert.equal(translationLanguage('創作', 'en'), 'en')
+  assert.equal(translationLanguage('創作', 'ja'), 'ja')
+  assert.equal(isLanguage('mixed'), true)
+  assert.equal(isLanguage('unsupported'), false)
+})
+
 test('DeepSeek request uses only genre names and validates complete multilingual JSON', async () => {
   let payload: Record<string, unknown> | undefined
   const request: typeof fetch = async (_url, init) => {
     assert.equal(_url, 'https://api.deepseek.com/responses')
     payload = JSON.parse(String(init?.body))
-    return response({ translations: [{ source: '創作', zh: '原创', en: 'Original', ja: '創作' }] })
+    return response({ translations: [{ source: '創作', zh: '原创', en: 'Original' }] })
   }
   const result = await translateGenres(['創作'], 'test-key', request)
-  assert.deepEqual(result.map(row => [row.language, row.translation]), [['zh', '原创'], ['en', 'Original'], ['ja', '創作']])
+  assert.deepEqual(result.map(row => [row.language, row.translation]), [['zh', '原创'], ['en', 'Original']])
   assert.equal(payload?.model, 'deepseek-flash')
   assert.deepEqual(payload?.reasoning, { effort: 'high' })
   assert.deepEqual(payload?.tools, [{ type: 'deepseek_web_search' }])
@@ -40,7 +63,7 @@ test('DeepSeek request uses only genre names and validates complete multilingual
   await assert.rejects(translateGenres(['創作'], 'test-key', async () => response({}, 'incomplete')))
   await assert.rejects(translateGenres(['創作'], 'test-key', async () => new Response(JSON.stringify({
     status: 'completed', output: [{ type: 'web_search_call', status: 'completed' }],
-  }))), /未返回最终译名/)
+  }))), /未返回最终译文/)
   await assert.rejects(translateGenres(['創作'], 'test-key', async () => new Response('', { status: 503 })), /503/)
 })
 

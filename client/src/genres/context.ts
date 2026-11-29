@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect } from 'react'
+import type { Language } from './language'
 
-export type Language = 'zh' | 'en' | 'ja'
+export type { Language } from './language'
 export interface GenreContextValue {
   enabled: boolean
   language: Language
-  setEnabled: (enabled: boolean) => void
   setLanguage: (language: Language) => void
   text: (name: string) => string
   register: () => () => void

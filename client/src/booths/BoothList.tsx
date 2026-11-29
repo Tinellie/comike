@@ -14,6 +14,7 @@ import ColourPreferences from './ColourPreferences'
 import BoothEditor from './BoothEditor'
 import PixivMenu from '../social/PixivMenu'
 import { useGenreText } from '../genres/context'
+import BoothTags from './BoothTags'
 
 function BoothHeader({ children }: { children?: ReactNode }) {
   return <Stack direction="row" sx={{ mb: 2, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
@@ -204,8 +205,8 @@ function BoothTable({ options, eventControl }: { options: BoothOptions; eventCon
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{booth.author_name || '—'}</Typography>
             </TableCell>
             <TableCell><Typography>{locationLabel(booth)}</Typography><Typography variant="caption" color="text.secondary">{booth.dayLabel}</Typography></TableCell>
-            <TableCell><Typography sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{booth.genre ? genreText(booth.genre) : '—'}</Typography><Typography variant="caption" color="text.secondary"
-              sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{booth.tags || '—'}</Typography></TableCell>
+            <TableCell><Typography sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{booth.genre ? genreText(booth.genre) : '—'}</Typography>
+              <BoothTags booth={booth} /></TableCell>
             <TableCell><Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {booth.memo?.trim() ? booth.memo : '—'}
             </Typography></TableCell>

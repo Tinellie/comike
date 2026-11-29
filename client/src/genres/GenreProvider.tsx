@@ -2,27 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { GenreContext } from './context'
 import type { Language } from './context'
+import { storedLanguage, translationLanguage } from './language'
+import type { TranslationLanguage } from './language'
 
 const storageKey = 'comike.genreLanguage'
-interface Settings { enabled: boolean; language: Language }
-interface Translation { source: string; language: Language; translation: string }
+interface Settings { language: Language }
+interface Translation { source: string; language: TranslationLanguage; translation: string }
 interface Result { translations: Translation[]; status: 'idle' | 'running' | 'complete' | 'failed'; message?: string }
-
-function isLanguage(value: unknown): value is Language {
-  return value === 'zh' || value === 'en' || value === 'ja'
-}
 
 function readSettings(): Settings {
   try {
     const saved = localStorage.getItem(storageKey)
-    if (saved) {
-      const value: unknown = JSON.parse(saved)
-      if (value && typeof value === 'object' && 'enabled' in value && typeof value.enabled === 'boolean'
-        && 'language' in value && isLanguage(value.language)) return { enabled: value.enabled, language: value.language }
-      throw new Error('Invalid genre language settings')
-    }
+    return { language: storedLanguage(saved ? JSON.parse(saved) : null) }
   } catch (error) { console.error('Genre settings could not be read:', error) }
-  return { enabled: false, language: 'ja' }
+  return { language: 'ja' }
 }
 
 async function request(path: string, signal: AbortSignal, method = 'GET'): Promise<Result> {
@@ -56,7 +49,7 @@ export default function GenreProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => { setError(null); setRevision(value => value + 1) }, [])
 
   useEffect(() => {
-    if (!settings.enabled || !active) return
+    if (settings.language === 'ja' || !active) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     async function poll() {
@@ -75,15 +68,16 @@ export default function GenreProvider({ children }: { children: ReactNode }) {
     }
     void request('/translate', controller.signal, 'POST').then(poll).catch(fail)
     return () => { controller.abort(); if (timer) clearTimeout(timer) }
-  }, [settings.enabled, settings.language, active, revision])
+  }, [settings.language, active, revision])
 
-  const translated = useMemo(() => new Map(translations.filter(row => row.language === settings.language)
+  const translated = useMemo(() => new Map(translations.filter(row =>
+    row.language === translationLanguage(row.source, settings.language))
     .map(row => [row.source, row.translation])), [translations, settings.language])
-  const text = useCallback((name: string) => settings.enabled ? translated.get(name) ?? name : name,
-    [settings.enabled, translated])
+  const text = useCallback((name: string) => settings.language === 'ja' ? name : translated.get(name) ?? name,
+    [settings.language, translated])
   const value = useMemo(() => ({
-    ...settings, setEnabled: (enabled: boolean) => update({ ...settings, enabled }),
-    setLanguage: (language: Language) => update({ ...settings, language }),
+    ...settings, enabled: settings.language !== 'ja',
+    setLanguage: (language: Language) => update({ language }),
     text, register, status, error, retry,
   }), [settings, update, text, register, status, error, retry])
   return <GenreContext.Provider value={value}>{children}</GenreContext.Provider>

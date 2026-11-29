@@ -6,6 +6,7 @@ import { BoothImages, BoothLinks } from './BoothMedia'
 import { useAuth } from '../auth/context'
 import SocialImages from '../social/SocialImages'
 import { useGenreText } from '../genres/context'
+import { useTextTranslations } from './useTextTranslations'
 
 export default function BoothDetail({ booth, initialDetail, vacancy, alternatives, onSelect, onClose }: {
   booth: BoothSummary | null
@@ -37,6 +38,8 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
   const loaded = detail && detail.data.id === id && detail.userId === userId ? detail.data : null
   const current = loaded ?? (initialDetail?.id === id ? initialDetail : null)
   const genreText = useGenreText(!!current, current)
+  const translations = useTextTranslations(current?.id, loaded?.colour,
+    { tags: current?.tags ?? null, circle_appeal: current?.circle_appeal ?? null }, !!booth)
   return <Drawer anchor="right" open={!!booth || !!vacancy} onClose={onClose} slotProps={{ paper: { sx: { width: 760, maxWidth: '100vw' } } }}>
     {vacancy && !booth && <Stack spacing={2} sx={{ p: 3 }}>
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -69,6 +72,8 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
         {alternatives.map(circle => <MenuItem key={circle.id} value={circle.id}>{circle.circle_name}</MenuItem>)}
       </TextField>}
       {error && <Alert severity="error" action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
+      {translations.error && <Alert severity="warning"
+        action={<Button onClick={translations.retry}>重试</Button>}>{translations.error}</Alert>}
       {!loaded && !error && <LinearProgress aria-label="加载社团详情" />}
       <BoothImages booth={current ?? booth} large />
       <BoothLinks booth={current ?? booth} />
@@ -90,8 +95,8 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
             <Box component="dt">{label}</Box><Box component="dd">{value || '—'}</Box>
           </Box>)}
           {[
-            ['補足説明', current.circle_appeal],
-            ['タグ', current.tags], ['Memo', loaded?.memo],
+            ['補足説明', translations.text('circle_appeal', current.circle_appeal)],
+            ['タグ', translations.text('tags', current.tags)], ['Memo', loaded?.memo],
           ].map(([label, value]) => <Box key={label} sx={{
             gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '100px minmax(0, 1fr)', columnGap: 1.5,
             mt: label === '補足説明' ? 2 : 0,

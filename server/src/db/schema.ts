@@ -148,6 +148,13 @@ export const genreTranslations = mysqlTable('genre_translations', {
   translation: varchar('translation', { length: 255 }).notNull(),
 }, table => [primaryKey({ columns: [table.name_hash, table.language] })])
 
+export const boothTextTranslations = mysqlTable('booth_text_translations', {
+  source_hash: char('source_hash', { length: 64 }).notNull(),
+  field: varchar('field', { length: 16 }).notNull(),
+  language: char('language', { length: 2 }).notNull(),
+  translation: longtext('translation').notNull(),
+}, table => [primaryKey({ columns: [table.source_hash, table.field, table.language] })])
+
 export const mapGenreRegions = mysqlTable('map_genre_regions', {
   event_id: varchar('event_id', { length: 32 }).notNull(),
   weekday: char('weekday', { length: 1 }).notNull(),

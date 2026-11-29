@@ -26,6 +26,8 @@ import { MysqlTwitterStore } from './social/twitter/repository.js'
 import { RettiwtSource } from './social/twitter/source.js'
 import { TwitterService } from './social/twitter/service.js'
 import { GenreService, MysqlGenreStore } from './genres/service.js'
+import { TextService } from './boothTranslations/service.js'
+import { MysqlTextStore } from './boothTranslations/repository.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -67,6 +69,7 @@ const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
 }), new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
 const app = createApp({
+  boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
   pixiv, twitter,
   colourStore: new MysqlColourStore(),
