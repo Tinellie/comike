@@ -9,7 +9,7 @@ import { tokenHash } from '../src/auth/routes.js'
 import { ColourOrderConflictError, MysqlColourStore } from '../src/colours/repository.js'
 import type { ColourStore } from '../src/colours/repository.js'
 import { db, pool } from '../src/db/index.js'
-import { userColourPriorities, userFavorites, users } from '../src/db/schema.js'
+import { booths, userColourPriorities, userFavorites, users } from '../src/db/schema.js'
 import { MysqlFavoritesStore } from '../src/favorites/repository.js'
 import { MemoryAuthStore } from './authFixture.js'
 
@@ -134,6 +134,44 @@ test('MySQL colour preferences persist per numeric user, synchronize imports and
       assert.deepEqual(await store.list(firstId), appended)
       await favorites.replace(firstId, [{ boothId: 'colour-test-returned', colour: '#FF0000', memo: '' }])
       assert.deepEqual(await store.list(firstId), appended)
+      const handle = (index: number) => `tf_${firstId.replaceAll('-', '').slice(0, 9)}${index}`
+      const boothId = (index: number) => `tf_${firstId.replaceAll('-', '').slice(0, 24)}_${index}`
+      await tx.insert(booths).values(Array.from({ length: 5 }, (_, index) => ({
+        id: boothId(index), event_id: `tf_event_${index === 1 ? 'other' : 'current'}`,
+        comiket: 9999, circle_name: 'synthetic Twitter import booth', weekday: '土',
+        hall: '東', island_code: 'ア', booth_number: '01', booth_suffix: 'a',
+        twitter_id: index === 4 ? null : index < 2 ? ` ${handle(0).toUpperCase()} ` : handle(index - 1),
+        images: '[]', source_url: 'https://example.invalid/', last_crawled_at: '2026-01-01 00:00:00',
+      })))
+      await tx.insert(userFavorites).values([
+        { user_id: first!.id, booth_id: boothId(0), colour: null, memo: 'keep memo-only note' },
+        { user_id: first!.id, booth_id: boothId(2), colour: '#00B54A', memo: 'keep existing colour and note' },
+        { user_id: second!.id, booth_id: boothId(1), colour: '#0000FF', memo: 'other user note' },
+      ])
+      assert.equal(await favorites.addTwitterFollowing(firstId, [handle(0).toUpperCase(), handle(1), handle(0)]), 2)
+      const imported = await tx.select().from(userFavorites).where(eq(userFavorites.user_id, first!.id))
+      assert.deepEqual(imported.find(entry => entry.booth_id === boothId(0)),
+        { user_id: first!.id, booth_id: boothId(0), colour: '#808080', memo: 'keep memo-only note' })
+      assert.deepEqual(imported.find(entry => entry.booth_id === boothId(1)),
+        { user_id: first!.id, booth_id: boothId(1), colour: '#808080', memo: '' })
+      assert.deepEqual(imported.find(entry => entry.booth_id === boothId(2)),
+        { user_id: first!.id, booth_id: boothId(2), colour: '#00B54A', memo: 'keep existing colour and note' })
+      assert.ok(!imported.some(entry => [boothId(3), boothId(4)].includes(entry.booth_id)))
+      assert.equal(await favorites.count(firstId), 4)
+      const withGrey = [...appended, { colour: '#808080', priority: 3, coefficient: 1 }]
+      assert.deepEqual(await store.list(firstId), withGrey, 'Append new grey after all previous colours')
+      assert.equal(await favorites.addTwitterFollowing(firstId, [handle(0), handle(1)]), 0)
+      assert.deepEqual(await store.list(firstId), withGrey)
+      await store.setCoefficient(firstId, '#808080', 0.25)
+      const reordered = await store.reorder(firstId, ['#808080', ...appended.map(entry => entry.colour)])
+      assert.equal(await favorites.addTwitterFollowing(firstId, [handle(2)]), 1)
+      assert.deepEqual(await store.list(firstId), reordered, 'Reuse existing grey without moving it or resetting its coefficient')
+      assert.equal(await favorites.addTwitterFollowing(firstId, []), 0)
+      await assert.rejects(favorites.addTwitterFollowing(firstId, ['invalid@name']), /用户名无效/)
+      await assert.rejects(favorites.addTwitterFollowing(randomUUID(), [handle(0)]), /no longer exists/)
+      const other = await tx.select().from(userFavorites).where(eq(userFavorites.user_id, second!.id))
+      assert.deepEqual(other.find(entry => entry.booth_id === boothId(1)),
+        { user_id: second!.id, booth_id: boothId(1), colour: '#0000FF', memo: 'other user note' })
       await assert.rejects(store.list(randomUUID()), /no longer exists/)
       await tx.delete(users).where(eq(users.id, firstId))
       assert.deepEqual(await tx.select().from(userColourPriorities).where(eq(userColourPriorities.user_id, first!.id)), [])

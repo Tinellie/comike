@@ -12,6 +12,10 @@ export interface TwitterSource {
   large?(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   close?(): Promise<void>
 }
+export interface TwitterFollowingSource {
+  following(username: string, signal: AbortSignal, progress?: (page: number, count: number, total: number) => void): Promise<string[]>
+  close?(): Promise<void>
+}
 export class TwitterAccessError extends Error {}
 interface TwitterMediaTweet {
   id: string
@@ -21,8 +25,9 @@ interface TwitterMediaTweet {
   raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string }[] } } }
 }
 export interface TwitterClient {
-  details(username: string): Promise<{ id: string } | undefined>
+  details(username: string): Promise<{ id: string; followingsCount?: number } | undefined>
   media(id: string, count: number, cursor?: string): Promise<{ list: TwitterMediaTweet[]; next: string }>
+  following?(id: string, count: number, cursor?: string): Promise<{ list: { id: string; userName: string }[]; next: string }>
 }
 
 function compareImages(a: TwitterImage, b: TwitterImage): number {
@@ -57,7 +62,7 @@ function withProxy<T>(proxy: ProxyAgent | undefined, request: () => Promise<T>):
   return requestProxy.run(proxy, request)
 }
 
-export class RettiwtSource implements TwitterSource {
+export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
   private readonly proxy: ProxyAgent | undefined
   private readonly client: TwitterClient | undefined
   private readonly request: typeof fetch
@@ -112,6 +117,40 @@ export class RettiwtSource implements TwitterSource {
     const user = await this.api(signal, client => client.details(username))
     if (!user || !validPixivId(user.id)) throw new Error('Twitter 用户不存在或未返回数字 ID')
     return user.id
+  }
+  async following(username: string, signal: AbortSignal, progress?: (page: number, count: number, total: number) => void) {
+    if (!/^[a-zA-Z0-9_]{1,15}$/.test(username)) throw new Error('Twitter 用户名无效')
+    if (this.client && !this.client.following) throw new TwitterAccessError('Twitter 数据源不支持关注列表')
+    const user = await this.api(signal, client => client.details(username))
+    if (!user || typeof user.id !== 'string' || !validPixivId(user.id)) throw new Error('Twitter 用户不存在或未返回数字 ID')
+    const total = user.followingsCount
+    if (total === undefined || !Number.isSafeInteger(total) || total < 0) throw new Error('Twitter 关注总数无效，无法确认列表完整性')
+    const users = new Map<string, string>()
+    const cursors = new Set<string>()
+    let cursor: string | undefined
+    let page = 0
+    for (;;) {
+      const result = await this.api(signal, client => {
+        if (!client.following) throw new Error('Twitter 数据源不支持关注列表')
+        return client.following(user.id, 100, cursor)
+      })
+      if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 关注列表格式无效')
+      for (const entry of result.list) {
+        if (!entry || typeof entry.id !== 'string' || !validPixivId(entry.id)
+          || typeof entry.userName !== 'string' || !/^[a-zA-Z0-9_]{1,15}$/.test(entry.userName)) {
+          throw new Error('Twitter 关注账号格式无效')
+        }
+        users.set(entry.id, entry.userName.toLowerCase())
+      }
+      progress?.(++page, users.size, total)
+      if (!result.list.length || !result.next) {
+        if (users.size !== total) console.warn(`Twitter 关注列表数量与公开总数不同（已读取 ${users.size} / ${total}），使用已读取的账号导入`)
+        return [...new Set(users.values())]
+      }
+      if (cursors.has(result.next)) throw new Error('Twitter 关注分页无进展，未保存收藏')
+      cursors.add(result.next)
+      cursor = result.next
+    }
   }
   async latest(id: string, signal: AbortSignal) {
     if (!validPixivId(id)) throw new Error('Twitter 数字 ID 无效')

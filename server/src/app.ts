@@ -12,7 +12,8 @@ import type { BoothStore } from './booths/repository.js'
 import type { AuthStore } from './auth/repository.js'
 import { createAuth, sameOrigin } from './auth/routes.js'
 import type { FavoritesService } from './favorites/service.js'
-import { favoritesRouter } from './favorites/routes.js'
+import { favoritesRouter, twitterFavoritesRouter } from './favorites/routes.js'
+import type { TwitterFavoritesService } from './favorites/twitter.js'
 import type { ColourStore } from './colours/repository.js'
 import { coloursRouter } from './colours/routes.js'
 import type { MapRouteStore } from './mapRoutes/repository.js'
@@ -49,6 +50,7 @@ export interface AppOptions {
   boothStore?: BoothStore
   mediaRoot?: string
   favorites?: FavoritesService
+  twitterFavorites?: TwitterFavoritesService
   colourStore?: ColourStore
   mapRouteStore?: MapRouteStore
   pixiv?: PixivService
@@ -63,7 +65,7 @@ export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -93,6 +95,7 @@ export function createApp({
     else originCheck(req, res, next)
   }, auth.router)
   app.use('/api/import', auth.requireUser, originCheck)
+  if (twitterFavorites) app.use('/api/import/twitter', twitterFavoritesRouter(twitterFavorites, auth.userFor))
   if (favorites) app.use('/api/import', favoritesRouter(favorites, auth.userFor))
   app.use('/api/colours', auth.requireUser, originCheck)
   if (colourStore) app.use('/api/colours', coloursRouter(colourStore, auth.userFor))

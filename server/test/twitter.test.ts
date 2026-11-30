@@ -87,6 +87,65 @@ test('Twitter previews request large photos and video covers without changing th
   await assert.rejects(oversized.large('https://pbs.twimg.com/media/photo.jpg', signal), /20 MiB/)
 })
 
+test('Twitter following reads all cursor pages and deduplicates numeric users', async () => {
+  const calls: (string | undefined)[] = []
+  const progress: number[][] = []
+  const client: TwitterClient = {
+    async details(username) { assert.equal(username, 'my_account'); return { id: '11', followingsCount: 3 } },
+    async media() { throw new Error('Following import must not fetch media') },
+    async following(id, count, cursor) {
+      assert.equal(id, '11'); assert.equal(count, 100); calls.push(cursor)
+      if (!cursor) return { list: [{ id: '21', userName: 'Artist_A' }, { id: '22', userName: 'artist_b' }], next: 'second' }
+      if (cursor === 'second') return { list: [{ id: '22', userName: 'ARTIST_B' }, { id: '23', userName: 'Artist_C' }], next: 'end' }
+      return { list: [], next: 'changing-empty-cursor' }
+    },
+  }
+  const source = new RettiwtSource({}, client)
+  const signal = new AbortController().signal
+  assert.deepEqual(await source.following('my_account', signal, (...values) => progress.push(values)),
+    ['artist_a', 'artist_b', 'artist_c'])
+  assert.deepEqual(calls, [undefined, 'second', 'end'])
+  assert.deepEqual(progress, [[1, 2, 3], [2, 3, 3], [3, 3, 3]])
+
+  let pages = 0
+  client.details = async () => ({ id: '11', followingsCount: 101 })
+  client.following = async () => {
+    pages++
+    return { list: [{ id: String(1000 + pages), userName: `artist_${pages}` }], next: pages < 101 ? `page-${pages}` : '' }
+  }
+  assert.equal((await source.following('my_account', signal)).length, 101)
+  assert.equal(pages, 101, 'Do not inherit the 100-page media cutoff')
+})
+
+test('Twitter following accepts count mismatches but rejects malformed, looping, inaccessible and aborted lists', async () => {
+  const client: TwitterClient = {
+    async details() { return { id: '11', followingsCount: 2 } },
+    async media() { throw new Error('Unused') },
+    async following() { return { list: [{ id: '21', userName: 'artist' }], next: '' } },
+  }
+  const source = new RettiwtSource({}, client)
+  const signal = new AbortController().signal
+  assert.deepEqual(await source.following('owner', signal), ['artist'])
+  client.following = async () => ({ list: [], next: 'not-an-end' })
+  assert.deepEqual(await source.following('owner', signal), [])
+  client.following = async () => ({ list: [{ id: '21', userName: 'artist' }], next: 'same' })
+  await assert.rejects(source.following('owner', signal), /无进展/)
+  client.following = async () => ({ list: [{ id: '21', userName: 'invalid@name' }], next: '' })
+  await assert.rejects(source.following('owner', signal), /账号格式/)
+  client.details = async () => ({ id: '11' })
+  await assert.rejects(source.following('owner', signal), /关注总数/)
+  client.details = async () => ({ id: '11', followingsCount: 0 })
+  client.following = async () => ({ list: [], next: '' })
+  assert.deepEqual(await source.following('owner', signal), [])
+  client.following = async () => { throw { status: 429, config: { secret: 'must-not-log' } } }
+  await assert.rejects(source.following('owner', signal),
+    error => error instanceof TwitterAccessError && error.message.includes('429') && !error.message.includes('must-not-log'))
+  await assert.rejects(new RettiwtSource().following('owner', signal), /TWITTER_API_KEY/)
+  const controller = new AbortController()
+  controller.abort(new Error('test following cancellation'))
+  await assert.rejects(source.following('owner', controller.signal), /test following cancellation/)
+})
+
 test('Rettiwt resolves permanent IDs, paginates media and downloads only thumb photos/video covers', async () => {
   const cursors: (string | undefined)[] = []
   const tweet = (id: string, owner = '11') => ({

@@ -15,6 +15,7 @@ import { MapOrganization } from './booths/organization.js'
 import { MysqlAuthStore } from './auth/repository.js'
 import { FavoritesService } from './favorites/service.js'
 import { MysqlFavoritesStore } from './favorites/repository.js'
+import { TwitterFavoritesService } from './favorites/twitter.js'
 import { favoritesUrl } from './favorites/parser.js'
 import { MysqlColourStore } from './colours/repository.js'
 import { MysqlMapRouteStore } from './mapRoutes/repository.js'
@@ -71,9 +72,12 @@ const pixivSource = new PixivAppSource(pixivAppOptions())
 const twitterCompletion = new TwitterCompletionService(boothStore, pixivSource)
 const pixiv = new PixivService(new MysqlPixivStore(), pixivSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')))
-const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource({
+const twitterOptions = {
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
-}), new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
+}
+const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource(twitterOptions),
+  new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
+const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource(twitterOptions))
 const app = createApp({
   genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
@@ -81,7 +85,7 @@ const app = createApp({
   pixiv, twitter, twitterCompletion,
   colourStore: new MysqlColourStore(),
   mapRouteStore: new MysqlMapRouteStore(),
-  favorites,
+  favorites, twitterFavorites,
   authStore: new MysqlAuthStore(),
   secureCookie: process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true',
   trustProxy: process.env.TRUST_PROXY === 'true',
@@ -113,7 +117,7 @@ function shutdown() {
   timeout.unref()
 
   void (async () => {
-    await Promise.all([crawler.close(), favorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close()])
+    await Promise.all([crawler.close(), favorites.close(), twitterFavorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close()])
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     })
