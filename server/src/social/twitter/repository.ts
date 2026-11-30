@@ -1,16 +1,43 @@
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '../../db/index.js'
-import { booths, imagesTwitter, userFavorites, users } from '../../db/schema.js'
+import { booths, imagesTwitter, socialImageLists, userFavorites, users } from '../../db/schema.js'
 import type { TwitterImage } from './source.js'
 
 export interface TwitterBooth { id: string; username: string | null; numberId: string | null; updatedAt: Date | null }
+export type ShinagakiIndicator = 'history' | 'latest'
 export interface TwitterStore {
   booth(id: string): Promise<TwitterBooth | null>
+  isFavorite(userId: string, boothId: string): Promise<boolean>
   favorites(userId: string, missingOnly: boolean): Promise<string[]>
+  shinagakiFavorites(userId: string): Promise<string[]>
+  shinagakiIndicators(userId: string): Promise<Record<string, ShinagakiIndicator>>
   resolve(username: string, numberId: string): Promise<void>
   images(numberId: string): Promise<string[]>
   replace(numberId: string, images: TwitterImage[]): Promise<void>
   complete(numberId: string, images: TwitterImage[], date: Date): Promise<void>
+}
+export function uniqueTwitterAccounts(rows: { id: string; username: string; numberId: string | null }[]) {
+  const parents = rows.map((_, index) => index)
+  const usernames = new Map<string, number>(), numbers = new Map<string, number>()
+  const root = (index: number): number => {
+    while (parents[index] !== index) index = parents[index]!
+    return index
+  }
+  rows.forEach((row, index) => {
+    const username = row.username.toLowerCase()
+    const matches = [usernames.get(username), row.numberId ? numbers.get(row.numberId) : undefined]
+    for (const match of matches) if (match !== undefined) parents[root(index)] = root(match)
+    usernames.set(username, index)
+    if (row.numberId) numbers.set(row.numberId, index)
+  })
+  const selected = new Set<number>()
+  return rows.flatMap((row, index) => {
+    const group = root(index)
+    if (selected.has(group)) return []
+    selected.add(group)
+    return [row.id]
+  })
 }
 export class MysqlTwitterStore implements TwitterStore {
   private get database() {
@@ -23,6 +50,12 @@ export class MysqlTwitterStore implements TwitterStore {
     }).from(booths).where(eq(booths.id, id)).limit(1)
     return row ?? null
   }
+  async isFavorite(userId: string, boothId: string) {
+    const rows = await this.database.select({ id: userFavorites.booth_id }).from(userFavorites)
+      .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+      .where(and(eq(users.id, userId), eq(userFavorites.booth_id, boothId), isNotNull(userFavorites.colour))).limit(1)
+    return rows.length > 0
+  }
   async favorites(userId: string, missingOnly: boolean) {
     const rows = await this.database.select({ id: sql<string>`min(${booths.id})` }).from(userFavorites)
       .innerJoin(users, eq(users.internal_id, userFavorites.user_id)).innerJoin(booths, eq(booths.id, userFavorites.booth_id))
@@ -30,6 +63,46 @@ export class MysqlTwitterStore implements TwitterStore {
         missingOnly ? isNull(booths.twitter_images_updated_at) : undefined))
       .groupBy(sql`coalesce(${booths.twitter_number_id}, lower(${booths.twitter_id}))`).orderBy(sql`min(${booths.twitter_id})`)
     return rows.map(row => row.id)
+  }
+  async shinagakiFavorites(userId: string) {
+    const rows = await this.database.select({ id: booths.id, username: booths.twitter_id, numberId: booths.twitter_number_id })
+      .from(userFavorites).innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+      .innerJoin(booths, eq(booths.id, userFavorites.booth_id))
+      .where(and(eq(users.id, userId), isNotNull(userFavorites.colour),
+        sql`${booths.twitter_id} is not null and ${booths.twitter_id} <> ''`))
+      .orderBy(asc(booths.id))
+    return uniqueTwitterAccounts(rows.flatMap(row => row.username ? [{ ...row, username: row.username }] : []))
+  }
+  async shinagakiIndicators(userId: string) {
+    const history = alias(socialImageLists, 'shinagaki_history')
+    const legacy = alias(socialImageLists, 'shinagaki_legacy')
+    const latest = alias(socialImageLists, 'shinagaki_latest')
+    const historyCount = sql<number>`coalesce(json_length(${history.images}), json_length(${legacy.images}), 0)`
+    const latestCount = sql<number>`coalesce(json_length(${latest.images}), 0)`
+    const rows = await this.database.select({
+      id: booths.id, username: booths.twitter_id, numberId: booths.twitter_number_id,
+      history: historyCount, latest: latestCount,
+    }).from(userFavorites)
+      .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+      .innerJoin(booths, eq(booths.id, userFavorites.booth_id))
+      .leftJoin(history, and(eq(history.artist_id, booths.twitter_number_id), eq(history.provider, 'shinagaki-v2')))
+      .leftJoin(legacy, and(eq(legacy.artist_id, booths.twitter_number_id), eq(legacy.provider, 'shinagaki')))
+      .leftJoin(latest, and(eq(latest.artist_id, booths.twitter_number_id), eq(latest.provider, 'shinagaki-new')))
+      .where(and(eq(users.id, userId), isNotNull(userFavorites.colour)))
+    const byUsername = new Map<string, ShinagakiIndicator>()
+    for (const row of rows) {
+      if (!row.username) continue
+      const username = row.username.toLowerCase()
+      if (row.latest > 0) byUsername.set(username, 'latest')
+      else if (row.history > 0 && !byUsername.has(username)) byUsername.set(username, 'history')
+    }
+    const result: Record<string, ShinagakiIndicator> = {}
+    for (const row of rows) {
+      const indicator = row.latest > 0 ? 'latest' : row.history > 0 ? 'history'
+        : !row.numberId && row.username ? byUsername.get(row.username.toLowerCase()) : undefined
+      if (indicator) result[row.id] = indicator
+    }
+    return result
   }
   async resolve(username: string, numberId: string) {
     await this.database.update(booths).set({ twitter_number_id: numberId })

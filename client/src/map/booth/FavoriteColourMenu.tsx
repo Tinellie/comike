@@ -7,31 +7,37 @@ interface Props {
   config: { colours: ColourPriority[]; error?: string } | null
   onClose: () => void
   onRetry: () => void
-  onSelect: (colour: string) => void
+  onSelect: (colour: string | null) => void
+  disabled?: boolean
   onSetGenreIcon?: (imageIndex: 1 | 2) => void
   imageCount?: number
 }
 
 export default function FavoriteColourMenu({ position, selected, config, onClose, onRetry, onSelect,
-  onSetGenreIcon, imageCount = 0 }: Props) {
+  disabled = false, onSetGenreIcon, imageCount = 0 }: Props) {
   return <Popover open anchorReference="anchorPosition" anchorPosition={position}
     onClose={() => { if (!position.saving) onClose() }}>
     <Box role="dialog" aria-label={onSetGenreIcon ? '摊位操作' : '收藏颜色'}
       aria-busy={position.saving || position.loading} sx={{ p: 1 }}>
       {position.loading && <LinearProgress aria-label="读取摊位" />}
-      {selected && !config && <LinearProgress aria-label="加载颜色配置" />}
-      {selected && config?.error && <Alert severity="error" action={<Button size="small" onClick={onRetry}>重试</Button>}>
+      {!config && <LinearProgress aria-label="加载颜色配置" />}
+      {config?.error && <Alert severity="error" action={<Button size="small" onClick={onRetry}>重试</Button>}>
         {config.error}
       </Alert>}
-      {selected && config && !config.error && <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, maxWidth: 248 }}>
-        {[...new Set([...config.colours.map(entry => entry.colour), selected])].map(colour =>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, maxWidth: 248 }}>
+        {[...new Set([...(config && !config.error ? config.colours.map(entry => entry.colour) : []), ...(selected ? [selected] : [])])].map(colour =>
           <IconButton key={colour} size="small" aria-label={colour} aria-pressed={selected === colour}
-            disabled={position.saving || position.loading} onClick={() => onSelect(colour)}>
+            disabled={disabled || position.saving || position.loading} onClick={() => onSelect(colour)}>
             <Box sx={{ width: 18, height: 18, borderRadius: '50%', bgcolor: colour,
               outline: selected === colour ? '2px solid' : '1px solid', outlineOffset: 2,
               outlineColor: selected === colour ? 'text.primary' : 'divider' }} />
           </IconButton>)}
-      </Box>}
+        <IconButton size="small" aria-label="取消收藏" title="取消收藏" aria-pressed={!selected}
+          disabled={disabled || position.saving || position.loading} onClick={() => onSelect(null)}>
+          <Box sx={{ width: 18, height: 18, borderRadius: '50%', outline: !selected ? '2px solid' : '1px solid',
+            outlineOffset: 2, outlineColor: !selected ? 'text.primary' : 'divider' }} />
+        </IconButton>
+      </Box>
       {onSetGenreIcon && <MenuList disablePadding sx={{ mt: selected ? 0.5 : 0 }}>
         {([1, 2] as const).map(imageIndex => <MenuItem key={imageIndex}
           disabled={position.saving || position.loading || imageCount < imageIndex}

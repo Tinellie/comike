@@ -1,4 +1,4 @@
-import type { MapFavorite, MapRectangle } from '../../booths/api'
+import type { BoothDetail, MapFavorite, MapRectangle } from '../../booths/api'
 import type { PreviewBooth } from '../../preview/data'
 import type { MapHall } from '../hall/halls'
 import { locateBooths } from './boothLocations'
@@ -13,6 +13,19 @@ export interface FavoriteHighlights {
   stops: readonly { hallIndex: number; booth: PreviewBooth; bbox: MapRectangle; colours: string[] }[]
   unmatched: number
   unmatchedByColour: ReadonlyMap<string, number>
+}
+
+export function updateMapFavorite(
+  favorites: MapFavorite[], booth: Pick<BoothDetail, 'id' | 'hallGroup' | 'island_code' | 'booth_number' | 'booth_suffix' | 'genre' | 'genre_code'>,
+  colour: string | null,
+): MapFavorite[] {
+  if (colour === null) return favorites.filter(item => item.boothId !== booth.id)
+  const item: MapFavorite = {
+    boothId: booth.id, hallGroup: booth.hallGroup, island: booth.island_code, number: booth.booth_number,
+    suffix: booth.booth_suffix, colour, genre: booth.genre, genreCode: booth.genre_code,
+  }
+  return favorites.some(entry => entry.boothId === booth.id)
+    ? favorites.map(entry => entry.boothId === booth.id ? item : entry) : [...favorites, item]
 }
 
 export function favoriteHighlights(halls: readonly MapHall[], favorites: readonly MapFavorite[]): FavoriteHighlights {

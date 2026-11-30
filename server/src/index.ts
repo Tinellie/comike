@@ -27,6 +27,8 @@ import { PixivService } from './social/pixiv/service.js'
 import { MysqlTwitterStore } from './social/twitter/repository.js'
 import { RettiwtSource } from './social/twitter/source.js'
 import { TwitterService } from './social/twitter/service.js'
+import { ShinagakiService } from './social/twitter/shinagaki.js'
+import { MysqlImageListStore } from './social/imageLists.js'
 import { GenreService, MysqlGenreStore } from './genres/service.js'
 import { TextService } from './boothTranslations/service.js'
 import { MysqlTextStore } from './boothTranslations/repository.js'
@@ -75,8 +77,11 @@ const pixiv = new PixivService(new MysqlPixivStore(), pixivSource,
 const twitterOptions = {
   apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
 }
-const twitter = new TwitterService(new MysqlTwitterStore(), new RettiwtSource(twitterOptions),
-  new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'))
+const twitterStore = new MysqlTwitterStore()
+const twitterSource = new RettiwtSource(twitterOptions)
+const twitter = new TwitterService(twitterStore, twitterSource,
+  new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'), undefined, undefined,
+  new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore()))
 const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource(twitterOptions))
 const app = createApp({
   genreIcons: new GenreIconService(boothStore, mediaRoot),

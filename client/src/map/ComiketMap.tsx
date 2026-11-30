@@ -9,7 +9,7 @@ import { defaultHallDisplay } from './hall/HallMapLayer'
 import OsmBasemap from './basemap/OsmBasemap'
 import type { BasemapRenderer, BasemapLayer, MapPointer } from './basemap/BasemapRenderer'
 import { mapStyle, onewayTriangles } from './style'
-import type { GenreBoothLocation, MapBoothData, MapBoothLocation, MapFavorite } from '../booths/api'
+import type { BoothDetail, GenreBoothLocation, MapBoothData, MapBoothLocation, MapFavorite } from '../booths/api'
 import { readBoothApi } from '../booths/api'
 import BoothHoverPreview from './booth/BoothHoverPreview'
 import type { BoothHoverHandle } from './booth/BoothHoverPreview'
@@ -52,7 +52,7 @@ interface ComiketMapProps {
   favoriteScope: string
   eventId?: string
   favoritesReady: boolean
-  onRecolourFavorite: (boothId: string, colour: string) => Promise<void>
+  onRecolourFavorite: (booth: BoothDetail, colour: string | null) => Promise<void>
   userId?: string
   loadBooth: (hit: MapBoothHit) => Promise<MapBoothLocation>
   loadBoothDetails: (hit: MapBoothHit) => Promise<MapBoothLocation>
@@ -106,11 +106,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const routeKeyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const [inspectedStop, setInspectedStop] = useState<RouteListStop | null>(null)
   const [colourMenu, setColourMenu] = useState<{
-    scope: string; boothId?: string; left: number; top: number; saving?: boolean; error?: string
+    scope: string; booth?: BoothDetail; left: number; top: number; saving?: boolean; error?: string
     loading?: boolean; imageCount?: number
   } | null>(null)
   const currentMenu = colourMenu?.scope === favoriteScope ? colourMenu : null
-  const menuFavorite = favorites.find(favorite => favorite.boothId === currentMenu?.boothId)
+  const menuFavorite = favorites.find(favorite => favorite.boothId === currentMenu?.booth?.id)
   const hoverHit = mapHover?.hit
   const hoveredRouteStop = hoverHit && (routeStops.find(stop => stop.kind === 'booth' && stop.suffix === hoverHit.suffix
     && mapBoothKey(stop.hit) === mapBoothKey(hoverHit))
@@ -278,25 +278,18 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
 
   function openColourMenu(event: MouseEvent, hit: MapBoothHit, suffix?: RouteListBooth['suffix']) {
     if (!userId) return
-    const matches = favorites.filter(favorite => favorite.hallGroup === hit.hallGroup
-      && favorite.island.normalize('NFKC') === hit.island.normalize('NFKC')
-      && favorite.number.padStart(2, '0') === hit.number.padStart(2, '0'))
-    const favorite = matches.find(item => item.suffix === (suffix ?? hit.suffix))
-      ?? (suffix === undefined ? matches.find(item => item.suffix === 'ab') : undefined)
-    if (!favorite && !isAdmin) return
     event.preventDefault()
     inspectStop(null)
     rendererRef.current?.setPointer(null)
     setMapHover(null)
-    const pending = { scope: favoriteScope, boothId: favorite?.boothId,
-      left: event.clientX, top: event.clientY, loading: isAdmin }
+    const pending = { scope: favoriteScope, left: event.clientX, top: event.clientY, loading: true }
     setColourMenu(pending)
-    if (isAdmin) void loadBoothDetails(hit).then(result => {
+    void loadBoothDetails(hit).then(result => {
       const booth = result.circles.find(circle => circle.booth_suffix === (suffix ?? hit.suffix))
         ?? result.circles.find(circle => circle.booth_suffix === 'ab')
       if (!booth) throw new Error('此位置没有社团记录')
       setColourMenu(menu => menu === pending ? { ...pending, loading: false,
-        boothId: booth.id, imageCount: booth.images.length } : menu)
+        booth, imageCount: booth.images.length } : menu)
     }).catch((reason: unknown) => {
       console.error('Context menu booth lookup failed:', reason)
       setColourMenu(menu => menu === pending ? { ...pending, loading: false,
@@ -304,12 +297,12 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     })
   }
 
-  async function chooseFavouriteColour(colour: string) {
-    if (!currentMenu?.boothId || currentMenu.saving || currentMenu.loading) return
+  async function chooseFavouriteColour(colour: string | null) {
+    if (!currentMenu?.booth || currentMenu.saving || currentMenu.loading || !favoritesReady) return
     const pending = { ...currentMenu, saving: true, error: undefined }
     setColourMenu(pending)
     try {
-      await onRecolourFavorite(currentMenu.boothId, colour)
+      await onRecolourFavorite(currentMenu.booth, colour)
       setColourMenu(menu => menu === pending ? null : menu)
     } catch (reason) {
       console.error('Map favorite colour saving failed:', reason)
@@ -320,12 +313,12 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   }
 
   async function chooseGenreIcon(imageIndex: 1 | 2) {
-    if (!isAdmin || !currentMenu?.boothId || (currentMenu.imageCount ?? 0) < imageIndex
+    if (!isAdmin || !currentMenu?.booth || (currentMenu.imageCount ?? 0) < imageIndex
       || currentMenu.saving || currentMenu.loading) return
     const pending = { ...currentMenu, saving: true, error: undefined }
     setColourMenu(pending)
     try {
-      await setBoothGenreIcon(currentMenu.boothId, imageIndex)
+      await setBoothGenreIcon(currentMenu.booth.id, imageIndex)
       setColourMenu(menu => menu === pending ? null : menu)
     } catch (reason) {
       console.error('Manual genre icon saving failed:', reason)
@@ -585,8 +578,9 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
-        {currentMenu && (menuFavorite || isAdmin) && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
+        {currentMenu && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
           config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}
+          disabled={!favoritesReady || !currentMenu.booth}
           onSetGenreIcon={isAdmin ? imageIndex => { void chooseGenreIcon(imageIndex) } : undefined}
           imageCount={currentMenu.imageCount}
           onSelect={colour => { void chooseFavouriteColour(colour) }} />}

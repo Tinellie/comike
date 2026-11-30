@@ -12,7 +12,9 @@ import { BoothImages, BoothLinks } from './BoothMedia'
 import { useAuth } from '../auth/context'
 import ColourPreferences from './ColourPreferences'
 import BoothEditor from './BoothEditor'
+import BoothContextMenu from './BoothContextMenu'
 import PixivMenu from '../social/PixivMenu'
+import ShinagakiBatchButton from '../social/ShinagakiBatchButton'
 import { useGenreText } from '../genres/context'
 import BoothTags from './BoothTags'
 import LocationText from '../locations/LocationText'
@@ -52,6 +54,7 @@ function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChang
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<BoothSummary | null>(null)
   const [editor, setEditor] = useState<{ booth: BoothListItem; anchor: HTMLElement } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ booth: BoothListItem; left: number; top: number } | null>(null)
   const sentinel = useRef<HTMLDivElement | null>(null)
   const request = useRef<AbortController | null>(null)
   const inFlight = useRef(false)
@@ -160,7 +163,7 @@ function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChang
           if (value.trim() !== search.trim()) resetPage()
           setSearch(value)
         }} />
-      {user && <PixivMenu />}
+      {user && <><ShinagakiBatchButton key={user.id} /><PixivMenu /></>}
     </BoothHeader>
     {completion.error && <Alert severity="error" sx={{ mb: 1.5 }} action={
       <Button size="small" onClick={() => completion.retry(items)}>重试</Button>
@@ -217,6 +220,11 @@ function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChang
         </TableRow></TableHead>
         <TableBody>
           {items.map(booth => <TableRow key={booth.id} hover tabIndex={0} aria-label={`查看 ${booth.circle_name} 详情`}
+            onContextMenu={event => {
+              if (!user) return
+              event.preventDefault()
+              setContextMenu({ booth, left: event.clientX, top: event.clientY })
+            }}
             onClick={() => setSelected(booth)} onKeyDown={event => {
               if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                 event.preventDefault(); setSelected(booth)
@@ -314,6 +322,12 @@ function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChang
         if (patch.colour) setAvailableColours(previous => palette.filter(colour => previous.includes(colour) || colour === patch.colour))
       }}
       onClose={() => setEditor(null)} />}
+    {contextMenu && user && <BoothContextMenu key={`${user.id}:${contextMenu.booth.id}`} booth={contextMenu.booth}
+      position={contextMenu} isAdmin={user.isAdmin} onClose={() => setContextMenu(null)}
+      onChange={(colour, palette) => {
+        setItems(previous => previous.map(item => item.id === contextMenu.booth.id ? { ...item, colour } : item))
+        if (colour) setAvailableColours(previous => palette.filter(value => previous.includes(value) || value === colour))
+      }} />}
     <BoothDetail key={selected?.id ?? 'closed'} booth={selected} onClose={() => setSelected(null)} />
   </>
 }

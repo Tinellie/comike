@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { favoriteHighlights } from '../../client/src/map/booth/favoriteHighlights.ts'
+import { favoriteHighlights, updateMapFavorite } from '../../client/src/map/booth/favoriteHighlights.ts'
 import { parseHalls } from '../../client/src/map/hall/halls.ts'
 import type { MapFavorite } from '../../client/src/booths/api.ts'
 import { genreFocusTarget } from '../../client/src/map/booth/genreFocus.ts'
@@ -37,6 +37,21 @@ function favorite(patch: Partial<MapFavorite> = {}): MapFavorite {
   return { boothId: '24001', hallGroup: '東123', island: 'A', number: '01', suffix: 'a', colour: '#FF0000',
     genre: null, genreCode: null, ...patch }
 }
+
+test('map favorite changes add, recolour without reordering, and remove only the selected booth', () => {
+  const booth = { id: '24002', hallGroup: '東123', island_code: 'A', booth_number: '01',
+    booth_suffix: 'b', genre: 'game', genre_code: '1' }
+  const first = favorite()
+  const added = updateMapFavorite([first], booth, '#0000FF')
+  assert.deepEqual(added, [first, favorite({ boothId: '24002', suffix: 'b', colour: '#0000FF', genre: 'game', genreCode: '1' })])
+  const after = favorite({ boothId: '24003', number: '02' })
+  const recoloured = updateMapFavorite([...added, after], booth, '#00B54A')
+  assert.deepEqual(recoloured.map(item => item.boothId), ['24001', '24002', '24003'])
+  assert.equal(recoloured[1]!.colour, '#00B54A')
+  assert.deepEqual(updateMapFavorite(recoloured, booth, null), [first, after])
+  assert.equal(favoriteHighlights(fixture(), added).stops.length, 2)
+  assert.equal(favoriteHighlights(fixture(), updateMapFavorite(added, booth, null)).stops.length, 1)
+})
 
 test('favorites map to exact reversed, vertical and full ab geometry without modifying map cells', () => {
   const halls = fixture()

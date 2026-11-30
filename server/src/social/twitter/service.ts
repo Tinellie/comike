@@ -8,6 +8,7 @@ import type { TwitterImage, TwitterSource } from './source.js'
 import { LiveImages } from '../liveImages.js'
 import { ImageLists, MysqlImageListStore } from '../imageLists.js'
 import type { ImageListStore, ListImage } from '../imageLists.js'
+import type { ShinagakiService } from './shinagaki.js'
 
 const idle = (): PixivJobStatus => ({ status: 'idle', total: 0, completed: 0, updated: 0, skipped: 0, failed: 0, message: null })
 function twitterImages(images: ListImage[]): TwitterImage[] {
@@ -26,10 +27,13 @@ export class TwitterService {
   private readonly now: () => Date
   private readonly live: LiveImages
   private readonly lists: ImageLists
+  readonly shinagaki: ShinagakiService | undefined
   constructor(
     store: TwitterStore, source: TwitterSource, storage: PixivStorage, now = () => new Date(), lists: ImageListStore = new MysqlImageListStore(),
+    shinagaki?: ShinagakiService,
   ) {
     this.store = store; this.source = source; this.storage = storage; this.now = now
+    this.shinagaki = shinagaki
     this.lists = new ImageLists('twitter', lists, async id => (await source.latest(id, this.controller.signal))
       .map(image => ({ ...image, publishedAt: image.publishedAt.toISOString() })), now)
     this.live = new LiveImages('twitter', storage, (url, signal) => source.download(url, signal), this.controller.signal, now)
@@ -151,6 +155,7 @@ export class TwitterService {
   }
   async close() {
     this.controller.abort()
+    await this.shinagaki?.close()
     await Promise.all([...this.jobs.values()].map(job => job.task))
     await this.lists.close()
     await this.live.close()

@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Box, IconButton, Tooltip } from '@mui/material'
+import { Badge, Box, IconButton, Tooltip } from '@mui/material'
 import type { BoothSummary } from './api'
+import { useShinagaki } from '../social/shinagakiContext'
 
 function BoothImage({ url, name, large }: { url: string; name: string; large: boolean }) {
   const [failed, setFailed] = useState(false)
@@ -22,6 +23,7 @@ export function BoothImages({ booth, large = false }: { booth: BoothSummary; lar
 export type BoothLinkField = 'circle_id' | 'pixiv_id' | 'twitter_id'
 
 export function BoothLinks({ booth, onEdit }: { booth: BoothSummary; onEdit?: (field: BoothLinkField) => void }) {
+  const { indicators } = useShinagaki()
   const links = [
     { key: 'circlems', field: 'circle_id' as const, label: 'Circle.ms', href: booth.circle_id ? `https://portal.circle.ms/Circle/Index/${encodeURIComponent(booth.circle_id)}` : null },
     { key: 'pixiv', field: 'pixiv_id' as const, label: 'Pixiv', href: booth.pixiv_id ? `https://www.pixiv.net/users/${encodeURIComponent(booth.pixiv_id)}` : null },
@@ -29,12 +31,17 @@ export function BoothLinks({ booth, onEdit }: { booth: BoothSummary; onEdit?: (f
   ]
   return <Box sx={{ display: 'flex', gap: 0.75 }} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
     {links.map(link => {
+      const indicator = link.key === 'twitter' && link.href && !onEdit ? indicators[booth.id] : undefined
+      const label = indicator ? `${link.label}（${indicator === 'latest' ? '最新品书' : '历史品书'}）` : link.label
       const icon = <Box component="img" src={`/icons/${link.key}.png`} alt="" sx={{ width: '100%', height: '100%', display: 'block', objectFit: 'cover', ...(link.href || onEdit ? {} : { filter: 'grayscale(1)', opacity: 0.25 }) }} />
       const sx = { width: 36, height: 36, p: 0, flexShrink: 0, borderRadius: 2, overflow: 'hidden', bgcolor: 'action.hover' }
-      return <Tooltip key={link.key} title={onEdit ? `编辑 ${link.label} ID` : link.href ? link.label : `${link.label}：未提供`}>
+      return <Tooltip key={link.key} title={onEdit ? `编辑 ${link.label} ID` : link.href ? label : `${link.label}：未提供`}>
+        <Badge variant="dot" overlap="circular" color={indicator === 'latest' ? 'error' : 'primary'} invisible={!indicator}
+          sx={{ '& .MuiBadge-badge': { width: 10, height: 10, borderRadius: '50%', boxShadow: '0 0 0 2px white' } }}>
         {onEdit ? <IconButton aria-label={`编辑 ${link.label} ID`} onClick={() => onEdit(link.field)} sx={sx}>{icon}</IconButton> : link.href
-          ? <IconButton component="a" href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} sx={sx}>{icon}</IconButton>
+          ? <IconButton component="a" href={link.href} target="_blank" rel="noopener noreferrer" aria-label={label} sx={sx}>{icon}</IconButton>
           : <Box component="span" sx={{ display: 'inline-flex' }}><IconButton disabled aria-label={`${link.label}（未提供）`} sx={sx}>{icon}</IconButton></Box>}
+        </Badge>
       </Tooltip>
     })}
   </Box>

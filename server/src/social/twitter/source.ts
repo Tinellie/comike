@@ -5,11 +5,14 @@ import { imageExtension } from '../../crawler/images.js'
 import { validPixivId } from '../pixiv/source.js'
 
 export interface TwitterImage { id: string; url: string; tweetId: string; publishedAt: Date; mediaIndex: number }
+export type ShinagakiPeriod = 'c108' | 'latest'
+export const C108_SHINAGAKI_END = '2026-08-16T15:00:00Z'
 export interface TwitterSource {
   resolve(username: string, signal: AbortSignal): Promise<string>
   latest(id: string, signal: AbortSignal): Promise<TwitterImage[]>
   download(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   large?(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
+  shinagaki?(username: string, id: string, signal: AbortSignal, period?: ShinagakiPeriod): Promise<TwitterImage[]>
   close?(): Promise<void>
 }
 export interface TwitterFollowingSource {
@@ -22,12 +25,14 @@ interface TwitterMediaTweet {
   createdAt: string
   tweetBy: { id: string }
   retweetedTweet?: unknown
-  raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string }[] } } }
+  raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string; type?: string }[] } } }
 }
+interface TwitterTimelineTweet extends TwitterMediaTweet { fullText: string; replyTo?: string | null }
 export interface TwitterClient {
   details(username: string): Promise<{ id: string; followingsCount?: number } | undefined>
   media(id: string, count: number, cursor?: string): Promise<{ list: TwitterMediaTweet[]; next: string }>
   following?(id: string, count: number, cursor?: string): Promise<{ list: { id: string; userName: string }[]; next: string }>
+  timeline?(id: string, count: number, cursor?: string): Promise<{ list: TwitterTimelineTweet[]; next: string }>
 }
 
 function compareImages(a: TwitterImage, b: TwitterImage): number {
@@ -78,13 +83,19 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       if (!['http:', 'https:'].includes(proxyUrl.protocol)) throw new Error('TWITTER_PROXY_URL 必须使用 HTTP/HTTPS')
       this.proxy = new ProxyAgent(proxyUrl.href)
     }
-    this.client = client ?? (options.apiKey ? new Rettiwt({
+    const rettiwt = options.apiKey ? new Rettiwt({
       apiKey: normalizeTwitterApiKey(options.apiKey), timeout: 60_000, logging: false, proxy: proxyUrl?.href ?? null,
       // Preserve diagnostics internally; api() only exposes allowlisted error information.
       errorHandler: { handle(error: unknown) { throw error } },
-    }).user : undefined)
+    }) : undefined
+    this.client = client ?? (rettiwt ? {
+      details: name => rettiwt.user.details(name),
+      media: (id, count, cursor) => rettiwt.user.media(id, count, cursor),
+      following: (id, count, cursor) => rettiwt.user.following(id, count, cursor),
+      timeline: (id, count, cursor) => rettiwt.user.timeline(id, count, cursor),
+    } : undefined)
   }
-  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>): Promise<T> {
+  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'timeline'): Promise<T> {
     signal.throwIfAborted()
     if (!this.client) throw new TwitterAccessError('Twitter 采集需要配置 TWITTER_API_KEY（Rettiwt 用户认证密钥）')
     try {
@@ -100,6 +111,9 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       if (status === 401) throw new TwitterAccessError('Twitter 认证被拒绝（HTTP 401），请检查 TWITTER_API_KEY 的 Cookie 格式、登录会话及 Rettiwt 接口兼容性')
       if (status === 403) throw new TwitterAccessError('Twitter 访问被拒绝（HTTP 403），请检查账号权限和访问限制')
       if (status === 429) throw new TwitterAccessError('Twitter 请求受到限流（HTTP 429），请稍后重试')
+      if (status === 404 && operation === 'timeline') {
+        throw new TwitterAccessError('Twitter 账号时间线暂不可用（HTTP 404），可能是账号访问限制或接口兼容性问题；本轮检测已停止，请稍后重试')
+      }
       const code = details?.code ?? errorRecord(details?.cause)?.code
       if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) {
         throw new Error(`Twitter 网络请求失败（${code}），请检查 TWITTER_PROXY_URL；不会继承 Windows 系统代理或 PIXIV_PROXY_URL`)
@@ -189,6 +203,66 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       cursors.add(result.next); cursor = result.next
     }
     throw new Error('Twitter 媒体分页超过安全上限')
+  }
+  async shinagaki(username: string, id: string, signal: AbortSignal, period: ShinagakiPeriod = 'c108') {
+    if (!/^[a-zA-Z0-9_]{1,15}$/.test(username) || !validPixivId(id)) throw new Error('Twitter 账号无效')
+    const start = new Date(period === 'c108' ? '2026-02-15T15:00:00Z' : '2026-09-30T15:00:00Z')
+    const cutoff = new Date(period === 'c108' ? C108_SHINAGAKI_END : '2026-12-31T15:00:00Z')
+    const seen = new Set<string>(), cursors = new Set<string>()
+    let tweets: TwitterTimelineTweet[] = []
+    const compareTweets = (a: TwitterTimelineTweet, b: TwitterTimelineTweet) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      || (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1)
+    let cursor: string | undefined
+    let previousBeforeStart = false
+    for (let page = 0; page < 100; page++) {
+      const last = tweets[29]
+      let beforeStart = true, beyondLast = !!last, chronologicalCount = 0
+      const result = await this.api(signal, client => {
+        if (!client.timeline) throw new Error('Twitter 数据源不支持账号时间线')
+        return client.timeline(id, 20, cursor)
+      }, 'timeline')
+      if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 推文列表格式无效')
+      for (const tweet of result.list) {
+        const publishedAt = new Date(tweet.createdAt)
+        if (!validPixivId(tweet.id) || !Number.isFinite(publishedAt.getTime()) || typeof tweet.fullText !== 'string'
+          || !tweet.tweetBy || typeof tweet.tweetBy.id !== 'string') throw new Error('Twitter 推文格式无效')
+        if (seen.has(tweet.id)) continue
+        seen.add(tweet.id)
+        if (tweet.tweetBy.id !== id || tweet.retweetedTweet) continue
+        chronologicalCount++
+        if (publishedAt >= start) beforeStart = false
+        if (last && compareTweets(tweet, last) <= 0) beyondLast = false
+        if (tweet.replyTo || publishedAt < start || publishedAt >= cutoff) continue
+        const media = tweet.raw?.legacy?.extended_entities?.media
+        if (media === undefined) continue
+        if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
+        if (!media.length) continue
+        tweets.push(tweet)
+      }
+      tweets = tweets.sort(compareTweets).slice(0, 30)
+      // Confirm the boundary on a following page: the first item may be an old pinned post.
+      beforeStart = chronologicalCount > 0 && beforeStart
+      if (!result.list.length || !result.next || (chronologicalCount > 0 && beyondLast)
+        || (beforeStart && previousBeforeStart)) break
+      previousBeforeStart = beforeStart
+      if (cursors.has(result.next)) throw new Error('Twitter 推文分页无进展')
+      cursors.add(result.next); cursor = result.next
+      if (page === 99) throw new Error('Twitter 推文分页超过安全上限')
+    }
+    for (const tweet of tweets) {
+      if (!tweet.fullText.includes('品書')) continue
+      const media = tweet.raw?.legacy?.extended_entities?.media
+      if (media === undefined) continue
+      if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
+      const photos = media.filter(item => item.type === 'photo')
+      if (!photos.length) continue
+      return photos.map((item, mediaIndex) => {
+        if (!validPixivId(item.id_str)) throw new Error('Twitter 媒体 ID 无效')
+        return { id: item.id_str, url: this.thumbnail(item.media_url_https).href, tweetId: tweet.id,
+          publishedAt: new Date(tweet.createdAt), mediaIndex }
+      })
+    }
+    return []
   }
   private thumbnail(value: string) {
     const url = new URL(value)
