@@ -5,6 +5,7 @@ import type { BoothDetail as Detail, BoothSummary, MapVacancy } from './api'
 import { BoothImages, BoothLinks } from './BoothMedia'
 import { useAuth } from '../auth/context'
 import SocialImages from '../social/SocialImages'
+import ShinagakiImages from '../social/ShinagakiImages'
 import { useGenreText } from '../genres/context'
 import { useTextTranslations } from './useTextTranslations'
 import LocationText from '../locations/LocationText'
@@ -109,6 +110,7 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
           </Box>)}
         </Box>
         <Button component="a" href={current.source_url} target="_blank" rel="noopener noreferrer">查看 Web Catalog 原页面</Button>
+        {userId && loaded?.colour && current.twitter_id && <ShinagakiImages key={`shinagaki:${current.id}:${current.twitter_id}`} boothId={current.id} />}
         {current.twitter_id && <SocialImages key={`twitter:${current.id}:${current.twitter_id}`} provider="twitter" boothId={current.id} />}
         {current.pixiv_id && <SocialImages key={`pixiv:${current.id}:${current.pixiv_id}`} provider="pixiv" boothId={current.id} />}
       </>}

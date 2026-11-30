@@ -6,6 +6,7 @@ import type { TwitterImage } from './source.js'
 export interface TwitterBooth { id: string; username: string | null; numberId: string | null; updatedAt: Date | null }
 export interface TwitterStore {
   booth(id: string): Promise<TwitterBooth | null>
+  isFavorite(userId: string, boothId: string): Promise<boolean>
   favorites(userId: string, missingOnly: boolean): Promise<string[]>
   resolve(username: string, numberId: string): Promise<void>
   images(numberId: string): Promise<string[]>
@@ -22,6 +23,12 @@ export class MysqlTwitterStore implements TwitterStore {
       id: booths.id, username: booths.twitter_id, numberId: booths.twitter_number_id, updatedAt: booths.twitter_images_updated_at,
     }).from(booths).where(eq(booths.id, id)).limit(1)
     return row ?? null
+  }
+  async isFavorite(userId: string, boothId: string) {
+    const rows = await this.database.select({ id: userFavorites.booth_id }).from(userFavorites)
+      .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+      .where(and(eq(users.id, userId), eq(userFavorites.booth_id, boothId), isNotNull(userFavorites.colour))).limit(1)
+    return rows.length > 0
   }
   async favorites(userId: string, missingOnly: boolean) {
     const rows = await this.database.select({ id: sql<string>`min(${booths.id})` }).from(userFavorites)

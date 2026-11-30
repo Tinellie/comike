@@ -4,7 +4,7 @@ import { socialImageLists } from '../db/schema.js'
 import { validPixivId } from './pixiv/source.js'
 
 export const IMAGE_LIST_INTERVAL = 10 * 60_000
-export type ImageProvider = 'pixiv' | 'twitter'
+export type ImageProvider = 'pixiv' | 'twitter' | 'shinagaki' | 'shinagaki-v2'
 export interface ListImage {
   id: string
   url: string
@@ -19,7 +19,7 @@ export interface ImageListStore {
 }
 
 function decodeImages(provider: ImageProvider, value: unknown): ListImage[] {
-  if (!Array.isArray(value) || value.length > 10) throw new Error(`${provider} 图片列表无效`)
+  if (!Array.isArray(value) || ((provider === 'pixiv' || provider === 'twitter') && value.length > 10)) throw new Error(`${provider} 图片列表无效`)
   const images = value.map((image: unknown): ListImage => {
     if (!image || typeof image !== 'object' || !('id' in image) || typeof image.id !== 'string'
       || !validPixivId(image.id) || !('url' in image) || typeof image.url !== 'string') throw new Error(`${provider} 图片列表条目无效`)

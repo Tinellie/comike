@@ -160,6 +160,8 @@ Twitter 使用 `rettiwt-api` 的 `user.details(username)` 将用户名解析为�
 失败不替换旧索引或检查时间；HTTP 401 / 403 / 429 停止 Twitter 批量任务并显示错误。
 Circle.ms 采集若更换 Twitter 用户名，会重置数字 ID 及检查时间；同名（大小写无关）则保留。
 
+打开已收藏社团详情时自动检查其 Twitter 品書：测试阶段检查日本时间 2026 年 2 月 16 日至 8 月 16 日（含）内最近最多 30 条含媒体的原创推文，不包括回复和转推；保存最新匹配“品書”且含照片的推文的全部照片。X 搜索结果受账号权限和平台索引限制，可能不完整。结果按账号缓存 10 分钟，图片与普通 Twitter 图片分开保存在 `storage/shinagaki/[twitter_number_id]/`，索引存于 `social_image_lists`。未找到新匹配或采集失败时保留已保存图片。
+
 本地在 `server/.env`、Docker 在根 `.env` 中配置：
 
 ```dotenv

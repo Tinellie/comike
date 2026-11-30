@@ -5,10 +5,10 @@ import { newestFirst, validPixivId } from './source.js'
 
 export interface StoredPixivImage { id: string; name: string; modifiedAt: Date }
 export class PixivStorage {
-  constructor(mediaRoot: string, provider: 'pixiv' | 'twitter' = 'pixiv') {
+  constructor(mediaRoot: string, provider: 'pixiv' | 'twitter' | 'shinagaki' = 'pixiv') {
     this.root = join(mediaRoot, provider); this.provider = provider
   }
-  private readonly provider: 'pixiv' | 'twitter'
+  private readonly provider: 'pixiv' | 'twitter' | 'shinagaki'
   private readonly root: string
 
   directory(pixivId: string) {

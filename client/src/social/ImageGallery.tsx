@@ -43,8 +43,8 @@ function ImagePreview({ image, label, previewUrl }: { image: SocialImage; label:
   </Box>
 }
 
-export default function ImageGallery({ images, label, reserveSpace, previewBaseUrl }: {
-  images: SocialImage[]; label: string; reserveSpace: boolean; previewBaseUrl?: string | undefined
+export default function ImageGallery({ images, label, reserveSpace, previewBaseUrl, large = false }: {
+  images: SocialImage[]; label: string; reserveSpace: boolean; previewBaseUrl?: string | undefined; large?: boolean
 }) {
   const [selected, setSelected] = useState<SocialImage | null>(null)
   const [loaded, setLoaded] = useState<Record<string, boolean>>({})
@@ -53,15 +53,25 @@ export default function ImageGallery({ images, label, reserveSpace, previewBaseU
   return <>
     {!expanded && images.some(image => failed[image.url]) && <Alert severity="error"
       action={<Button onClick={() => setFailed({})}>重试</Button>}>图片加载失败</Alert>}
-    <Box aria-label={label} aria-hidden={!expanded} inert={!expanded}
-      sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 1, height: expanded ? 'auto' : 0, overflow: expanded ? undefined : 'hidden' }}>
-      {Array.from({ length: 10 }, (_, index) => {
+    <Box role="region" aria-label={label} aria-hidden={!expanded} inert={!expanded} tabIndex={large && expanded ? 0 : undefined}
+      sx={{
+        display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 1, height: expanded ? 'auto' : 0,
+        ...(large ? {
+          maxHeight: 328, overflowX: 'hidden', overflowY: expanded ? 'auto' : 'hidden',
+        } : {
+          overflow: expanded ? undefined : 'hidden',
+        }),
+      }}>
+      {Array.from({ length: large ? images.length : 10 }, (_, index) => {
         const image = images[index]
         return image ? <ButtonBase key={image.id} aria-label={`展开 ${label} ${image.id}`}
           onClick={() => {
             if (failed[image.url]) { setFailed(value => ({ ...value, [image.url]: false })); setLoaded(value => ({ ...value, [image.url]: false })) }
             else if (loaded[image.url]) setSelected(image)
-          }} sx={{ aspectRatio: '1', minWidth: 0, borderRadius: 0.5, overflow: 'hidden', position: 'relative' }}>
+          }} sx={{
+            aspectRatio: '1', gridColumn: large ? 'span 2' : undefined,
+            minWidth: 0, borderRadius: 0.5, overflow: 'hidden', position: 'relative',
+          }}>
           {failed[image.url] ? <Typography variant="caption" color="error">加载失败，点击重试</Typography> : <>
             {!loaded[image.url] && <CircularProgress size={24} aria-label={`加载 ${label} ${image.id}`} sx={{ position: 'absolute' }} />}
             <Box component="img" src={image.url} alt={`${label} ${image.id}`}

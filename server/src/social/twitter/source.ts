@@ -10,6 +10,7 @@ export interface TwitterSource {
   latest(id: string, signal: AbortSignal): Promise<TwitterImage[]>
   download(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   large?(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
+  shinagaki?(username: string, id: string, signal: AbortSignal): Promise<TwitterImage[]>
   close?(): Promise<void>
 }
 export interface TwitterFollowingSource {
@@ -22,12 +23,17 @@ interface TwitterMediaTweet {
   createdAt: string
   tweetBy: { id: string }
   retweetedTweet?: unknown
-  raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string }[] } } }
+  raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string; type?: string }[] } } }
 }
+interface TwitterSearchTweet extends TwitterMediaTweet { fullText: string; replyTo?: string | null }
 export interface TwitterClient {
   details(username: string): Promise<{ id: string; followingsCount?: number } | undefined>
   media(id: string, count: number, cursor?: string): Promise<{ list: TwitterMediaTweet[]; next: string }>
   following?(id: string, count: number, cursor?: string): Promise<{ list: { id: string; userName: string }[]; next: string }>
+  search?(filter: {
+    fromUsers: string[]; startDate: Date; endDate: Date; top: boolean
+    includeWords: string[]; excludeWords: string[]; onlyOriginal: boolean
+  }, count: number, cursor?: string): Promise<{ list: TwitterSearchTweet[]; next: string }>
 }
 
 function compareImages(a: TwitterImage, b: TwitterImage): number {
@@ -78,11 +84,17 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       if (!['http:', 'https:'].includes(proxyUrl.protocol)) throw new Error('TWITTER_PROXY_URL 必须使用 HTTP/HTTPS')
       this.proxy = new ProxyAgent(proxyUrl.href)
     }
-    this.client = client ?? (options.apiKey ? new Rettiwt({
+    const rettiwt = options.apiKey ? new Rettiwt({
       apiKey: normalizeTwitterApiKey(options.apiKey), timeout: 60_000, logging: false, proxy: proxyUrl?.href ?? null,
       // Preserve diagnostics internally; api() only exposes allowlisted error information.
       errorHandler: { handle(error: unknown) { throw error } },
-    }).user : undefined)
+    }) : undefined
+    this.client = client ?? (rettiwt ? {
+      details: name => rettiwt.user.details(name),
+      media: (id, count, cursor) => rettiwt.user.media(id, count, cursor),
+      following: (id, count, cursor) => rettiwt.user.following(id, count, cursor),
+      search: (filter, count, cursor) => rettiwt.tweet.search(filter, count, cursor),
+    } : undefined)
   }
   private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>): Promise<T> {
     signal.throwIfAborted()
@@ -189,6 +201,57 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       cursors.add(result.next); cursor = result.next
     }
     throw new Error('Twitter 媒体分页超过安全上限')
+  }
+  async shinagaki(username: string, id: string, signal: AbortSignal) {
+    if (!/^[a-zA-Z0-9_]{1,15}$/.test(username) || !validPixivId(id)) throw new Error('Twitter 账号无效')
+    const start = new Date('2026-02-15T15:00:00Z')
+    const cutoff = new Date('2026-08-16T15:00:00Z')
+    const seen = new Set<string>(), cursors = new Set<string>()
+    const tweets: TwitterSearchTweet[] = []
+    let cursor: string | undefined
+    for (let page = 0; page < 100; page++) {
+      const result = await this.api(signal, client => {
+        if (!client.search) throw new Error('Twitter 数据源不支持推文搜索')
+        return client.search({
+          fromUsers: [username], startDate: start, endDate: cutoff, top: false,
+          includeWords: ['filter:media'], excludeWords: ['filter:retweets'], onlyOriginal: true,
+        }, 30, cursor)
+      })
+      if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 推文列表格式无效')
+      for (const tweet of result.list) {
+        const publishedAt = new Date(tweet.createdAt)
+        if (!validPixivId(tweet.id) || !Number.isFinite(publishedAt.getTime()) || typeof tweet.fullText !== 'string'
+          || !tweet.tweetBy || typeof tweet.tweetBy.id !== 'string') throw new Error('Twitter 推文格式无效')
+        if (tweet.tweetBy.id !== id || tweet.retweetedTweet || tweet.replyTo || publishedAt < start || publishedAt >= cutoff || seen.has(tweet.id)) continue
+        const media = tweet.raw?.legacy?.extended_entities?.media
+        if (media === undefined) continue
+        if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
+        if (!media.length) continue
+        seen.add(tweet.id)
+        tweets.push(tweet)
+        if (tweets.length === 30) break
+      }
+      if (tweets.length === 30 || !result.list.length || !result.next) break
+      if (cursors.has(result.next)) throw new Error('Twitter 推文分页无进展')
+      cursors.add(result.next); cursor = result.next
+      if (page === 99) throw new Error('Twitter 推文分页超过安全上限')
+    }
+    tweets.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      || (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1))
+    for (const tweet of tweets) {
+      if (!tweet.fullText.includes('品書')) continue
+      const media = tweet.raw?.legacy?.extended_entities?.media
+      if (media === undefined) continue
+      if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
+      const photos = media.filter(item => item.type === 'photo')
+      if (!photos.length) continue
+      return photos.map((item, mediaIndex) => {
+        if (!validPixivId(item.id_str)) throw new Error('Twitter 媒体 ID 无效')
+        return { id: item.id_str, url: this.thumbnail(item.media_url_https).href, tweetId: tweet.id,
+          publishedAt: new Date(tweet.createdAt), mediaIndex }
+      })
+    }
+    return []
   }
   private thumbnail(value: string) {
     const url = new URL(value)
