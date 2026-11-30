@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { AddressInfo } from 'node:net'
 import { get } from 'node:http'
+import express from 'express'
+import type { Response } from 'express'
 import { createAdminApp as createApp } from './authFixture.js'
 import { createApp as createPublicApp } from '../src/app.js'
 
@@ -61,6 +63,10 @@ test('Map PDF originals remain public without exposing other preview assets', as
 })
 
 test('aborted map and preview downloads do not crash the server or modify sent headers', async t => {
+  const cancelled: unknown[][] = [], warnings: unknown[][] = [], errors: unknown[][] = []
+  t.mock.method(console, 'info', (...args: unknown[]) => cancelled.push(args))
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args))
+  t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args))
   const directory = await mkdtemp(join(tmpdir(), 'comike-abort-test-'))
   const payload = Buffer.alloc(8 * 1024 * 1024, 32)
   for (const name of ['osm-map.osm', 'final.json', 'hall-transforms.json', 'result.json']) {
@@ -99,6 +105,37 @@ test('aborted map and preview downloads do not crash the server or modify sent h
   const response = await fetch(`${base}/api/map/osm-map.osm`)
   assert.equal(response.status, 200)
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), payload)
+  assert.ok(cancelled.length > 0)
+  assert.ok(cancelled.every(args => args.length === 1 && args[0] === 'Request cancelled by client'))
+  assert.deepEqual(warnings, [])
+  assert.deepEqual(errors, [])
+})
+
+test('closed connections log known cancellations without stacks but preserve unexpected errors', async t => {
+  const cancelled: unknown[][] = [], warnings: unknown[][] = []
+  t.mock.method(console, 'info', (...args: unknown[]) => cancelled.push(args))
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args))
+  let failure: Error = new Error('fixture')
+  t.mock.method(express.response, 'sendFile', function (this: Response, ...args: unknown[]) {
+    this.destroy()
+    const callback = args.at(-1)
+    if (typeof callback !== 'function') throw new Error('Missing sendFile callback')
+    callback(failure)
+    return this
+  })
+  const server = createPublicApp({ checkDatabase: async () => {}, osmFile: join(tmpdir(), 'fixture.osm') }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const unexpected = new Error('unexpected fixture error')
+  for (const error of [Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }),
+    new DOMException('This operation was aborted', 'AbortError'), unexpected]) {
+    failure = error
+    await assert.rejects(fetch(`${base}/api/map/osm-map.osm`))
+  }
+  assert.deepEqual(cancelled, [['Request cancelled by client'], ['Request cancelled by client']])
+  assert.deepEqual(warnings, [['Request connection closed:', unexpected]])
+  assert.equal((await fetch(`${base}/api/health`)).status, 200)
 })
 
 test('Express APIs and SPA deep links', async (t) => {

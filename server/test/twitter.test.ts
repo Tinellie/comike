@@ -70,8 +70,9 @@ async function finished(service: TwitterService) {
   throw new Error('Twitter job did not finish')
 }
 
-test('品書 search filters media, replies and retweets within six months and caps eligible posts at 30', async () => {
-  const tweet = (id: string, text: string, date = '2026-08-16T14:59:59Z', type = 'photo') => ({
+test('品書 timeline filters dates, media, replies and retweets and caps the latest eligible posts at 30', async () => {
+  const tweet = (id: string, text: string,
+    date = new Date(Date.parse('2026-08-16T14:59:59Z') - Number(id) * 1000).toISOString(), type = 'photo') => ({
     id, fullText: text, createdAt: date, tweetBy: { id: '11' },
     raw: { legacy: { extended_entities: { media: [
       { id_str: `${id}1`, media_url_https: `https://pbs.twimg.com/media/${id}1.jpg`, type },
@@ -81,15 +82,9 @@ test('品書 search filters media, replies and retweets within six months and ca
   const client: TwitterClient = {
     async details() { return { id: '11' } },
     async media() { throw new Error('not used') },
-    async search(filter, count, cursor) {
-      assert.equal(filter.endDate.toISOString(), '2026-08-16T15:00:00.000Z')
-      assert.equal(filter.startDate.toISOString(), '2026-02-15T15:00:00.000Z')
-      assert.deepEqual(filter.fromUsers, ['artist'])
-      assert.deepEqual(filter.includeWords, ['filter:media'])
-      assert.deepEqual(filter.excludeWords, ['filter:retweets'])
-      assert.equal(filter.onlyOriginal, true)
-      assert.equal(filter.top, false)
-      assert.equal(count, 30)
+    async timeline(id, count, cursor) {
+      assert.equal(id, '11')
+      assert.equal(count, 20)
       if (!cursor) return { list: [
         tweet('1', '品書', '2026-08-16T15:00:00Z'),
         tweet('2', '品書', '2026-02-15T14:59:59Z'),
@@ -104,15 +99,15 @@ test('品書 search filters media, replies and retweets within six months and ca
   const source = new RettiwtSource({}, client)
   const signal = new AbortController().signal
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['131', '132'])
-  client.search = async () => ({
+  client.timeline = async () => ({
     list: [...Array.from({ length: 30 }, (_, i) => tweet(String(i + 1), 'other')), tweet('31', '品書')], next: '',
   })
   assert.deepEqual(await source.shinagaki('artist', '11', signal), [])
-  client.search = async () => ({
+  client.timeline = async () => ({
     list: [...Array.from({ length: 29 }, (_, i) => tweet(String(i + 1), 'other')), tweet('30', '品書')], next: '',
   })
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['301', '302'])
-  client.search = async () => ({
+  client.timeline = async () => ({
     list: [
       ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 1), '品書'), replyTo: '99' })),
       ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 31), '品書'), raw: { legacy: {} } })),
@@ -121,9 +116,7 @@ test('品書 search filters media, replies and retweets within six months and ca
     ], next: '',
   })
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['621', '622'])
-  client.search = async filter => {
-    assert.equal(filter.startDate.toISOString(), '2026-09-30T15:00:00.000Z')
-    assert.equal(filter.endDate.toISOString(), '2026-12-31T15:00:00.000Z')
+  client.timeline = async () => {
     return { list: [
       tweet('71', '品書', '2026-09-30T14:59:59Z'),
       tweet('72', '品書', '2026-09-30T15:00:00Z'),
@@ -132,11 +125,94 @@ test('品書 search filters media, replies and retweets within six months and ca
     ], next: '' }
   }
   assert.deepEqual((await source.shinagaki('artist', '11', signal, 'latest')).map(image => image.id), ['731', '732'])
-  client.search = async () => ({ list: [tweet('1', 'other')], next: 'same' })
+  client.timeline = async () => ({ list: [tweet('1', 'other')], next: 'same' })
   await assert.rejects(source.shinagaki('artist', '11', signal), /分页无进展/)
 })
 
-test('品書 search rules invalidate old cached checks without discarding saved photos', async t => {
+test('品書 timeline skips newer pages and confirms old pinned posts and date boundaries before stopping', async () => {
+  const tweet = (id: string, createdAt: string, fullText = '品書') => ({
+    id, fullText, createdAt, tweetBy: { id: '11' },
+    raw: { legacy: { extended_entities: { media: [
+      { id_str: `${id}1`, media_url_https: `https://pbs.twimg.com/media/${id}.jpg`, type: 'photo' },
+    ] } } },
+  })
+  const pages = [
+    [tweet('1', '2026-01-01T00:00:00Z')],
+    [tweet('2', '2026-12-01T00:00:00Z')],
+    [tweet('3', '2026-08-08T00:00:00Z'), tweet('4', '2026-03-01T00:00:00Z')],
+    [tweet('5', '2026-02-15T14:59:59Z')],
+    [tweet('6', '2026-01-02T00:00:00Z')],
+  ]
+  let calls = 0
+  const source = new RettiwtSource({}, {
+    async details() { return { id: '11' } },
+    async media() { throw new Error('Must read the account timeline, not media or search') },
+    async timeline(id, count, cursor) {
+      assert.equal(id, '11'); assert.equal(count, 20)
+      assert.equal(cursor, calls ? String(calls) : undefined)
+      const list = pages[calls++]
+      assert.ok(list, 'Stop after confirming that the timeline predates the requested range')
+      return { list, next: String(calls) }
+    },
+  })
+  assert.deepEqual((await source.shinagaki('artist', '11', new AbortController().signal)).map(image => image.id), ['31'])
+  assert.equal(calls, 5)
+})
+
+test('品書 timeline sorts pinned media across pages before applying the 30-post limit', async t => {
+  for (const match of [30, 31]) await t.test(`matching post ${match}`, async () => {
+    const tweet = (index: number) => ({
+      id: String(100 - index), createdAt: new Date(Date.UTC(2026, 7, 16, 14) - index * 1000).toISOString(),
+      fullText: index === match ? '品書' : 'other', tweetBy: { id: '11' },
+      raw: { legacy: { extended_entities: { media: [
+        { id_str: String(100 - index), media_url_https: `https://pbs.twimg.com/media/${index}.jpg`, type: 'photo' },
+      ] } } },
+    })
+    let calls = 0
+    const source = new RettiwtSource({}, {
+      async details() { return { id: '11' } },
+      async media() { throw new Error('not used') },
+      async timeline() {
+        calls++
+        if (calls === 1) return { list: [tweet(50), ...Array.from({ length: 20 }, (_, i) => tweet(i + 1))], next: 'page2' }
+        if (calls === 2) return { list: [tweet(1), ...Array.from({ length: 20 }, (_, i) => tweet(i + 21))], next: 'page3' }
+        assert.equal(calls, 3)
+        return { list: [tweet(50), tweet(42)], next: 'page4' }
+      },
+    })
+    const images = await source.shinagaki('artist', '11', new AbortController().signal)
+    assert.deepEqual(images.map(image => image.id), match === 30 ? ['70'] : [])
+    assert.equal(calls, 3)
+  })
+})
+
+test('品書 timeline failures, invalid pages and safety limits never become empty successful results', async () => {
+  const client: TwitterClient = {
+    async details() { return { id: '11' } },
+    async media() { throw new Error('not used') },
+    async timeline() { throw { code: 'ECONNRESET' } },
+  }
+  const source = new RettiwtSource({}, client)
+  const signal = new AbortController().signal
+  await assert.rejects(source.shinagaki('artist', '11', signal), /ECONNRESET/)
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(source.shinagaki('artist', '11', controller.signal), { name: 'AbortError' })
+  client.timeline = async () => ({
+    list: [{ id: '1', fullText: '品書', createdAt: 'invalid', tweetBy: { id: '11' }, raw: {} }], next: '',
+  })
+  await assert.rejects(source.shinagaki('artist', '11', signal), /推文格式无效/)
+  let calls = 0
+  client.timeline = async () => ({
+    list: [{
+      id: String(++calls), fullText: 'other', createdAt: '2026-12-01T00:00:00Z', tweetBy: { id: '11' }, raw: {},
+    }], next: String(calls),
+  })
+  await assert.rejects(source.shinagaki('artist', '11', signal), /分页超过安全上限/)
+  assert.equal(calls, 100)
+})
+
+test('品書 legacy rules invalidate old cached checks without discarding saved photos', async t => {
   const { root, store, source, listStore } = await fixture(t)
   const storage = new PixivStorage(root, 'shinagaki')
   const time = new Date('2026-11-18T00:00:00Z')
@@ -182,7 +258,7 @@ test('品書 persists all photos separately, checks favorites and retains old im
   await unlink(join(storage.directory('11'), '31.png'))
   assert.equal((await service.gallery('owner', '1', false))!.missingCount, 1)
   assert.equal((await service.gallery('owner', '1', true))!.images.length, 2)
-  assert.equal(calls, 1, 'Repair a missing C108 file without repeating the search')
+  assert.equal(calls, 1, 'Repair a missing C108 file without reading the timeline again')
   time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
   source.shinagaki = async (_username, _id, _signal, period) => period === 'latest' ? [twitterImage('33')] : []
   source.large = async () => { throw new Error('download failed') }
@@ -233,10 +309,10 @@ test('品書 keeps both event periods, links photos to their posts and refreshes
   assert.deepEqual((await service.gallery('owner', '1', true))!.images.map(image => image.id), ['43', '31'])
   time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
   source.shinagaki = async (_username, _id, _signal, period) => {
-    if (period === 'latest') throw new Error('latest search failed')
+    if (period === 'latest') throw new Error('latest timeline failed')
     return [{ ...twitterImage('32'), tweetId: '302' }]
   }
-  await assert.rejects(service.gallery('owner', '1', true), /latest search failed/)
+  await assert.rejects(service.gallery('owner', '1', true), /latest timeline failed/)
   assert.deepEqual((await service.gallery('owner', '1', false))!.images.map(image => image.id), ['43', '31'])
 })
 
@@ -279,7 +355,7 @@ test('C108 is checked again after the event, then a successful empty result is p
   assert.equal(calls, 4, 'Failed checks are retried; success is not')
 })
 
-test('C108 batch and detail share historical work without suppressing the latest search', async t => {
+test('C108 batch and detail share historical work without suppressing the latest timeline check', async t => {
   const { root, store, source, listStore } = await fixture(t)
   store.row.numberId = '11'
   let release!: () => void, entered!: () => void
@@ -302,7 +378,7 @@ test('C108 batch and detail share historical work without suppressing the latest
   let detail: ReturnType<typeof service.gallery>
   try {
     await historicalStarted
-    assert.deepEqual(periods, ['c108'], 'The batch does not search the latest period')
+    assert.deepEqual(periods, ['c108'], 'The batch does not check the latest period')
     detail = service.gallery('owner', '1', true)
     await latestStarted
   } finally { release() }
@@ -361,6 +437,9 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
   store.row.numberId = '22'
   let calls = 0
+  const warnings: unknown[][] = [], errors: unknown[][] = []
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args))
+  t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args))
   source.shinagaki = async () => { calls++; throw new TwitterAccessError('Twitter HTTP 429') }
   service.start('owner')
   const failed = await wait()
@@ -369,6 +448,8 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(failed.failed, 1)
   assert.match(failed.message!, /429/)
   assert.equal(calls, 1)
+  assert.deepEqual(warnings, [['Shinagaki batch failed:', 'Twitter HTTP 429']])
+  assert.deepEqual(errors, [])
   source.shinagaki = async () => { throw new Error('test failure') }
   service.start('owner')
   const partial = await wait()
@@ -376,6 +457,7 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(partial.completed, 2)
   assert.equal(partial.failed, 1)
   assert.equal(partial.skipped, 1)
+  assert.ok(errors.some(args => args[0] === 'Shinagaki booth check failed:' && args[2] instanceof Error))
 })
 
 test('品書 routes require authentication and a favorite and enforce same-origin refresh', async t => {
@@ -419,10 +501,15 @@ test('品書 routes require authentication and a favorite and enforce same-origi
   assert.equal(status.status, 'succeeded')
   assert.equal(status.total, 1)
   store.row.numberId = '22'
-  source.shinagaki = async () => { throw new TwitterAccessError('Twitter 搜索暂不可用（HTTP 404）') }
+  source.shinagaki = async () => { throw new TwitterAccessError('Twitter 账号时间线暂不可用（HTTP 404）') }
+  const warnings: unknown[][] = [], errors: unknown[][] = []
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args))
+  t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args))
   const unavailable = await fetch(`${base}/shinagaki/booths/1`, { method: 'POST', headers })
   assert.equal(unavailable.status, 503)
-  assert.match((await unavailable.json()).message, /搜索暂不可用.*HTTP 404/)
+  assert.match((await unavailable.json()).message, /时间线暂不可用.*HTTP 404/)
+  assert.deepEqual(warnings, [['Twitter image request failed:', 'Twitter 账号时间线暂不可用（HTTP 404）']])
+  assert.deepEqual(errors, [])
 })
 
 test('Twitter previews request large photos and video covers without changing thumbnail downloads', async () => {
@@ -666,14 +753,14 @@ test('Twitter API errors preserve safe network/status diagnostics without exposi
   }
 })
 
-test('Twitter search 404 stops both event searches without saving a successful C108 check', async t => {
+test('Twitter timeline 404 stops both event checks without saving a successful C108 check', async t => {
   const { root, store, listStore } = await fixture(t)
   store.row.numberId = '11'
   let calls = 0
   const source = new RettiwtSource({}, {
     async details() { throw { response: { status: 404 } } },
     async media() { return { list: [], next: '' } },
-    async search() {
+    async timeline() {
       calls++
       throw { response: { status: 404, data: 'must-not-log' }, config: { secret: 'must-not-log' } }
     },
@@ -683,7 +770,7 @@ test('Twitter search 404 stops both event searches without saving a successful C
   t.after(() => service.close())
   await assert.rejects(service.gallery('owner', '1', true), error => {
     assert.ok(error instanceof TwitterAccessError)
-    assert.match(error.message, /搜索暂不可用.*HTTP 404/)
+    assert.match(error.message, /时间线暂不可用.*HTTP 404/)
     assert.ok(!error.stack?.includes('must-not-log'))
     return true
   })

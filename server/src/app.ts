@@ -333,8 +333,11 @@ export function createApp({
   }
 
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
-    if (res.destroyed) {
-      console.warn('Request connection closed:', error)
+    if (res.destroyed || _req.socket.destroyed) {
+      if (error !== null && typeof error === 'object'
+        && (('code' in error && error.code === 'ECONNABORTED') || ('name' in error && error.name === 'AbortError'))) {
+        console.info('Request cancelled by client')
+      } else console.warn('Request connection closed:', error)
       return
     }
     console.error('Request failed:', error)

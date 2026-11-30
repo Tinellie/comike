@@ -166,7 +166,8 @@ export class ShinagakiService {
         }
         job.state.status = job.state.failed ? 'failed' : 'succeeded'
       } catch (error) {
-        console.error('Shinagaki batch failed:', error)
+        if (error instanceof TwitterAccessError) console.warn('Shinagaki batch failed:', error.message)
+        else console.error('Shinagaki batch failed:', error)
         job.state.status = 'failed'
         job.state.message = error instanceof Error ? error.message : '品书检测失败'
       } finally { this.active = false }

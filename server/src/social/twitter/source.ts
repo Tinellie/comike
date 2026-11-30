@@ -27,15 +27,12 @@ interface TwitterMediaTweet {
   retweetedTweet?: unknown
   raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string; type?: string }[] } } }
 }
-interface TwitterSearchTweet extends TwitterMediaTweet { fullText: string; replyTo?: string | null }
+interface TwitterTimelineTweet extends TwitterMediaTweet { fullText: string; replyTo?: string | null }
 export interface TwitterClient {
   details(username: string): Promise<{ id: string; followingsCount?: number } | undefined>
   media(id: string, count: number, cursor?: string): Promise<{ list: TwitterMediaTweet[]; next: string }>
   following?(id: string, count: number, cursor?: string): Promise<{ list: { id: string; userName: string }[]; next: string }>
-  search?(filter: {
-    fromUsers: string[]; startDate: Date; endDate: Date; top: boolean
-    includeWords: string[]; excludeWords: string[]; onlyOriginal: boolean
-  }, count: number, cursor?: string): Promise<{ list: TwitterSearchTweet[]; next: string }>
+  timeline?(id: string, count: number, cursor?: string): Promise<{ list: TwitterTimelineTweet[]; next: string }>
 }
 
 function compareImages(a: TwitterImage, b: TwitterImage): number {
@@ -95,10 +92,10 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       details: name => rettiwt.user.details(name),
       media: (id, count, cursor) => rettiwt.user.media(id, count, cursor),
       following: (id, count, cursor) => rettiwt.user.following(id, count, cursor),
-      search: (filter, count, cursor) => rettiwt.tweet.search(filter, count, cursor),
+      timeline: (id, count, cursor) => rettiwt.user.timeline(id, count, cursor),
     } : undefined)
   }
-  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'search'): Promise<T> {
+  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'timeline'): Promise<T> {
     signal.throwIfAborted()
     if (!this.client) throw new TwitterAccessError('Twitter 采集需要配置 TWITTER_API_KEY（Rettiwt 用户认证密钥）')
     try {
@@ -114,8 +111,8 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       if (status === 401) throw new TwitterAccessError('Twitter 认证被拒绝（HTTP 401），请检查 TWITTER_API_KEY 的 Cookie 格式、登录会话及 Rettiwt 接口兼容性')
       if (status === 403) throw new TwitterAccessError('Twitter 访问被拒绝（HTTP 403），请检查账号权限和访问限制')
       if (status === 429) throw new TwitterAccessError('Twitter 请求受到限流（HTTP 429），请稍后重试')
-      if (status === 404 && operation === 'search') {
-        throw new TwitterAccessError('Twitter 搜索暂不可用（HTTP 404），可能是账号访问限制或接口兼容性问题；本轮检测已停止，请稍后重试')
+      if (status === 404 && operation === 'timeline') {
+        throw new TwitterAccessError('Twitter 账号时间线暂不可用（HTTP 404），可能是账号访问限制或接口兼容性问题；本轮检测已停止，请稍后重试')
       }
       const code = details?.code ?? errorRecord(details?.cause)?.code
       if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) {
@@ -212,37 +209,46 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
     const start = new Date(period === 'c108' ? '2026-02-15T15:00:00Z' : '2026-09-30T15:00:00Z')
     const cutoff = new Date(period === 'c108' ? C108_SHINAGAKI_END : '2026-12-31T15:00:00Z')
     const seen = new Set<string>(), cursors = new Set<string>()
-    const tweets: TwitterSearchTweet[] = []
+    let tweets: TwitterTimelineTweet[] = []
+    const compareTweets = (a: TwitterTimelineTweet, b: TwitterTimelineTweet) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      || (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1)
     let cursor: string | undefined
+    let previousBeforeStart = false
     for (let page = 0; page < 100; page++) {
+      const last = tweets[29]
+      let beforeStart = true, beyondLast = !!last, chronologicalCount = 0
       const result = await this.api(signal, client => {
-        if (!client.search) throw new Error('Twitter 数据源不支持推文搜索')
-        return client.search({
-          fromUsers: [username], startDate: start, endDate: cutoff, top: false,
-          includeWords: ['filter:media'], excludeWords: ['filter:retweets'], onlyOriginal: true,
-        }, 30, cursor)
-      }, 'search')
+        if (!client.timeline) throw new Error('Twitter 数据源不支持账号时间线')
+        return client.timeline(id, 20, cursor)
+      }, 'timeline')
       if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 推文列表格式无效')
       for (const tweet of result.list) {
         const publishedAt = new Date(tweet.createdAt)
         if (!validPixivId(tweet.id) || !Number.isFinite(publishedAt.getTime()) || typeof tweet.fullText !== 'string'
           || !tweet.tweetBy || typeof tweet.tweetBy.id !== 'string') throw new Error('Twitter 推文格式无效')
-        if (tweet.tweetBy.id !== id || tweet.retweetedTweet || tweet.replyTo || publishedAt < start || publishedAt >= cutoff || seen.has(tweet.id)) continue
+        if (seen.has(tweet.id)) continue
+        seen.add(tweet.id)
+        if (tweet.tweetBy.id !== id || tweet.retweetedTweet) continue
+        chronologicalCount++
+        if (publishedAt >= start) beforeStart = false
+        if (last && compareTweets(tweet, last) <= 0) beyondLast = false
+        if (tweet.replyTo || publishedAt < start || publishedAt >= cutoff) continue
         const media = tweet.raw?.legacy?.extended_entities?.media
         if (media === undefined) continue
         if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
         if (!media.length) continue
-        seen.add(tweet.id)
         tweets.push(tweet)
-        if (tweets.length === 30) break
       }
-      if (tweets.length === 30 || !result.list.length || !result.next) break
+      tweets = tweets.sort(compareTweets).slice(0, 30)
+      // Confirm the boundary on a following page: the first item may be an old pinned post.
+      beforeStart = chronologicalCount > 0 && beforeStart
+      if (!result.list.length || !result.next || (chronologicalCount > 0 && beyondLast)
+        || (beforeStart && previousBeforeStart)) break
+      previousBeforeStart = beforeStart
       if (cursors.has(result.next)) throw new Error('Twitter 推文分页无进展')
       cursors.add(result.next); cursor = result.next
       if (page === 99) throw new Error('Twitter 推文分页超过安全上限')
     }
-    tweets.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
-      || (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1))
     for (const tweet of tweets) {
       if (!tweet.fullText.includes('品書')) continue
       const media = tweet.raw?.legacy?.extended_entities?.media
