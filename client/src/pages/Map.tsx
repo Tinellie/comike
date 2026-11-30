@@ -12,12 +12,14 @@ import { readBoothApi, saveBoothFavorite } from '../booths/api'
 import type { BoothDays, BoothDetail as Detail, MapBoothData, MapFavorite, MapVacancy } from '../booths/api'
 import { MapBoothLookup } from '../map/booth/boothLookup'
 import { useAuth } from '../auth/context'
-import { favoriteHighlights } from '../map/booth/favoriteHighlights'
+import { favoriteHighlights, updateMapFavorite } from '../map/booth/favoriteHighlights'
+import { useShinagaki } from '../social/shinagakiContext'
 
 const noFavorites: MapFavorite[] = []
 
 export default function Map() {
   const { user } = useAuth()
+  const { refresh: refreshShinagaki } = useShinagaki()
   const [data, setData] = useState<OsmMapData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -101,15 +103,15 @@ export default function Map() {
     setWeekday(value); setSelected(null); setVacancy(null); setCircles([]); setLookingUp(false); setLookupError(null)
   }
 
-  async function recolourFavorite(boothId: string, colour: string) {
-    const favorite = personal?.items.find(item => item.boothId === boothId)
-    if (!favorite) throw new Error('收藏已失效，请重试')
-    if (favorite.colour === colour) return
-    const saved = await saveBoothFavorite(boothId, { colour })
+  async function recolourFavorite(booth: Detail, colour: string | null) {
+    if (!personal || personal.error) throw new Error('收藏数据尚未加载，请重试')
+    const favorite = personal.items.find(item => item.boothId === booth.id)
+    if ((favorite?.colour ?? null) === colour) return
+    const saved = await saveBoothFavorite(booth.id, { colour })
     if (saved.colour !== colour) throw new Error('收藏颜色未保存')
-    setFavorites(previous => previous?.scope === favoriteScope ? {
-      ...previous, items: previous.items.map(item => item.boothId === boothId ? { ...item, colour } : item),
-    } : previous)
+    setFavorites(previous => previous?.scope === favoriteScope
+      ? { ...previous, items: updateMapFavorite(previous.items, booth, colour) } : previous)
+    void refreshShinagaki()
   }
 
   async function selectBooth(hit: MapBoothHit, suffix?: RouteListBooth['suffix']) {

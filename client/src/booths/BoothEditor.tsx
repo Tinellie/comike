@@ -4,6 +4,7 @@ import type { BoothListItem } from './api'
 import { saveBoothFavorite } from './api'
 import { BoothLinks } from './BoothMedia'
 import type { BoothLinkField } from './BoothMedia'
+import { useShinagaki } from '../social/shinagakiContext'
 
 type Patch = Partial<Pick<BoothListItem, 'colour' | 'memo' | BoothLinkField>>
 type Edit = { kind: 'favorite'; patch: { colour?: string | null; memo?: string } }
@@ -16,6 +17,7 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
   onChange: (patch: Patch, colours: string[]) => void
   onClose: () => void
 }) {
+  const { refresh: refreshShinagaki } = useShinagaki()
   const [colours, setColours] = useState<string[]>([])
   const [paletteLoading, setPaletteLoading] = useState(true)
   const [paletteAttempt, setPaletteAttempt] = useState(0)
@@ -71,6 +73,9 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
           })
           const result: { message?: string } = await response.json()
           if (!response.ok) throw new Error(result.message ?? `保存失败（HTTP ${response.status}）`)
+        }
+        if ((edit.kind === 'favorite' && edit.patch.colour !== undefined) || (edit.kind === 'link' && edit.field === 'twitter_id')) {
+          void refreshShinagaki()
         }
         failures.current.delete(key)
         setError([...failures.current.values()].map(failure => failure.message).join('；') || null)

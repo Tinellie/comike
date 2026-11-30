@@ -8,6 +8,7 @@ import type { TwitterService } from './service.js'
 import { ImageTokenError } from '../liveImages.js'
 import { previewImages } from '../previewImages.js'
 import { ShinagakiForbiddenError } from './shinagaki.js'
+import { TwitterAccessError } from './source.js'
 
 export function twitterRouter(service: TwitterService, userFor: (request: Request) => AuthUser) {
   const router = Router()
@@ -27,6 +28,27 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
     }
     service.start(userFor(req).id, body.mode === 'missing')
     res.status(202).json(service.status(userFor(req).id))
+  })
+  router.get('/shinagaki/indicators', async (req, res) => {
+    if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
+    res.set('Cache-Control', 'private, no-store').vary('Cookie')
+    res.json(await service.shinagaki.indicators(userFor(req).id))
+  })
+  router.get('/shinagaki/status', (req, res) => {
+    if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
+    res.set('Cache-Control', 'private, no-store').vary('Cookie')
+    res.json(service.shinagaki.status(userFor(req).id))
+  })
+  router.post('/shinagaki/start', (req, res) => {
+    if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
+    const body: unknown = req.body
+    if (Object.keys(req.query).length || (body !== undefined
+      && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length))) {
+      console.warn('Rejected invalid Shinagaki batch request')
+      res.status(400).json({ message: '品书检测参数无效' }); return
+    }
+    service.shinagaki.start(userFor(req).id)
+    res.status(202).json(service.shinagaki.status(userFor(req).id))
   })
   router.route('/shinagaki/booths/:id').get(async (req, res) => {
     if (!/^\d{1,32}$/.test(req.params.id)) { res.status(400).json({ message: '社团 ID 无效' }); return }
@@ -101,7 +123,7 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
     if (res.headersSent || res.destroyed) { next(error); return }
     console.error('Twitter image request failed:', error)
     res.status(error instanceof ShinagakiForbiddenError ? 403 : error instanceof PixivConflictError ? 409 : error instanceof ImageTokenError ? 400 : 503)
-      .json({ message: error instanceof ShinagakiForbiddenError || error instanceof PixivConflictError || error instanceof ImageTokenError ? error.message : 'Twitter 图片服务不可用，请检查服务端日志' })
+      .json({ message: error instanceof ShinagakiForbiddenError || error instanceof PixivConflictError || error instanceof ImageTokenError || error instanceof TwitterAccessError ? error.message : 'Twitter 图片服务不可用，请检查服务端日志' })
   }
   router.use(errors)
   return router

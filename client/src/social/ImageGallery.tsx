@@ -33,9 +33,11 @@ function ImagePreview({ image, label, previewUrl }: { image: SocialImage; label:
     })
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [previewUrl, image.id, retry])
+  const picture = <Box component="img" src={preview ?? image.url} alt={`${label} ${image.id}`}
+    sx={{ maxWidth: '95vw', maxHeight: '85vh', objectFit: 'contain' }} />
   return <Box onClick={event => event.stopPropagation()} sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxHeight: '95vh' }}>
-    <Box component="img" src={preview ?? image.url} alt={`${label} ${image.id}`}
-      sx={{ maxWidth: '95vw', maxHeight: '85vh', objectFit: 'contain' }} />
+    {image.postUrl ? <Box component="a" href={image.postUrl} target="_blank" rel="noopener noreferrer"
+      aria-label={`查看 ${label} 原帖`} sx={{ display: 'flex' }}>{picture}</Box> : picture}
     {previewUrl && !preview && !error && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'white', p: 1 }}>
       <CircularProgress size={20} color="inherit" aria-label="加载大图" /><Typography variant="caption">加载大图中</Typography>
     </Box>}
@@ -64,7 +66,7 @@ export default function ImageGallery({ images, label, reserveSpace, previewBaseU
       }}>
       {Array.from({ length: large ? images.length : 10 }, (_, index) => {
         const image = images[index]
-        return image ? <ButtonBase key={image.id} aria-label={`展开 ${label} ${image.id}`}
+        return image ? <ButtonBase key={`${image.id}:${image.postUrl ?? ''}`} aria-label={`展开 ${label} ${image.id}`}
           onClick={() => {
             if (failed[image.url]) { setFailed(value => ({ ...value, [image.url]: false })); setLoaded(value => ({ ...value, [image.url]: false })) }
             else if (loaded[image.url]) setSelected(image)
@@ -78,6 +80,10 @@ export default function ImageGallery({ images, label, reserveSpace, previewBaseU
               onLoad={() => setLoaded(value => ({ ...value, [image.url]: true }))}
               onError={() => { console.error('Gallery image failed:', image.id); setFailed(value => ({ ...value, [image.url]: true })) }}
               sx={{ width: '100%', height: '100%', objectFit: 'cover', visibility: loaded[image.url] ? 'visible' : 'hidden' }} />
+            {image.badge && <Typography component="span" variant="caption" sx={{
+              position: 'absolute', top: 6, right: 6, px: 0.75, borderRadius: 0.5,
+              bgcolor: 'rgba(0, 0, 0, 0.75)', color: 'white', lineHeight: 1.6,
+            }}>{image.badge}</Typography>}
           </>}
         </ButtonBase> : <Box key={`empty-${index}`} sx={{ aspectRatio: '1' }} />
       })}

@@ -4,7 +4,7 @@ import { socialImageLists } from '../db/schema.js'
 import { validPixivId } from './pixiv/source.js'
 
 export const IMAGE_LIST_INTERVAL = 10 * 60_000
-export type ImageProvider = 'pixiv' | 'twitter' | 'shinagaki' | 'shinagaki-v2'
+export type ImageProvider = 'pixiv' | 'twitter' | 'shinagaki' | 'shinagaki-v2' | 'shinagaki-new'
 export interface ListImage {
   id: string
   url: string

@@ -1,0 +1,35 @@
+import { createContext, useContext } from 'react'
+
+export type ShinagakiIndicator = 'history' | 'latest'
+export interface ShinagakiJobStatus {
+  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  total: number
+  completed: number
+  skipped: number
+  failed: number
+  message: string | null
+  busy: boolean
+}
+export interface ShinagakiState {
+  indicators: Record<string, ShinagakiIndicator>
+  error: string | null
+  refresh: () => Promise<void>
+}
+export const ShinagakiContext = createContext<ShinagakiState | null>(null)
+
+export function useShinagaki() {
+  const context = useContext(ShinagakiContext)
+  if (!context) throw new Error('ShinagakiProvider is missing')
+  return context
+}
+
+export async function requestShinagaki<T>(path: string, signal: AbortSignal, post = false): Promise<T> {
+  const response = await fetch(`/api/social/twitter/shinagaki${path}`, {
+    method: post ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+  })
+  if (!response.ok) {
+    const body: { message?: string } = await response.json()
+    throw new Error(body.message ?? `品书请求失败（HTTP ${response.status}）`)
+  }
+  return response.json()
+}

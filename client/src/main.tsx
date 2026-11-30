@@ -6,6 +6,7 @@ import App from './App'
 import AuthProvider from './auth/AuthProvider'
 import GenreProvider from './genres/GenreProvider'
 import LocationProvider from './locations/LocationProvider'
+import ShinagakiProvider from './social/ShinagakiProvider'
 
 const theme = createTheme({
   typography: {
@@ -27,7 +28,7 @@ createRoot(root).render(
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <BrowserRouter>
-        <AuthProvider><GenreProvider><LocationProvider><App /></LocationProvider></GenreProvider></AuthProvider>
+        <AuthProvider><ShinagakiProvider><GenreProvider><LocationProvider><App /></LocationProvider></GenreProvider></ShinagakiProvider></AuthProvider>
       </BrowserRouter>
     </ThemeProvider>
   </StrictMode>,

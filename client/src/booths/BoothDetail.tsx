@@ -9,6 +9,7 @@ import ShinagakiImages from '../social/ShinagakiImages'
 import { useGenreText } from '../genres/context'
 import { useTextTranslations } from './useTextTranslations'
 import LocationText from '../locations/LocationText'
+import { useShinagaki } from '../social/shinagakiContext'
 
 export default function BoothDetail({ booth, initialDetail, vacancy, alternatives, onSelect, onClose }: {
   booth: BoothSummary | null
@@ -19,6 +20,7 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
   onClose: () => void
 }) {
   const { user } = useAuth()
+  const { error: shinagakiError, refresh: refreshShinagaki } = useShinagaki()
   const userId = user?.id
   const [detail, setDetail] = useState<{ data: Detail; userId: string | undefined } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -74,6 +76,7 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
         {alternatives.map(circle => <MenuItem key={circle.id} value={circle.id}>{circle.circle_name}</MenuItem>)}
       </TextField>}
       {error && <Alert severity="error" action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
+      {userId && shinagakiError && <Alert severity="error" action={<Button onClick={() => { void refreshShinagaki() }}>重试</Button>}>{shinagakiError}</Alert>}
       {translations.error && <Alert severity="warning"
         action={<Button onClick={translations.retry}>重试</Button>}>{translations.error}</Alert>}
       {!loaded && !error && <LinearProgress aria-label="加载社团详情" />}

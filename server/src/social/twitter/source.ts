@@ -5,12 +5,14 @@ import { imageExtension } from '../../crawler/images.js'
 import { validPixivId } from '../pixiv/source.js'
 
 export interface TwitterImage { id: string; url: string; tweetId: string; publishedAt: Date; mediaIndex: number }
+export type ShinagakiPeriod = 'c108' | 'latest'
+export const C108_SHINAGAKI_END = '2026-08-16T15:00:00Z'
 export interface TwitterSource {
   resolve(username: string, signal: AbortSignal): Promise<string>
   latest(id: string, signal: AbortSignal): Promise<TwitterImage[]>
   download(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   large?(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
-  shinagaki?(username: string, id: string, signal: AbortSignal): Promise<TwitterImage[]>
+  shinagaki?(username: string, id: string, signal: AbortSignal, period?: ShinagakiPeriod): Promise<TwitterImage[]>
   close?(): Promise<void>
 }
 export interface TwitterFollowingSource {
@@ -96,7 +98,7 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       search: (filter, count, cursor) => rettiwt.tweet.search(filter, count, cursor),
     } : undefined)
   }
-  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>): Promise<T> {
+  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'search'): Promise<T> {
     signal.throwIfAborted()
     if (!this.client) throw new TwitterAccessError('Twitter 采集需要配置 TWITTER_API_KEY（Rettiwt 用户认证密钥）')
     try {
@@ -112,6 +114,9 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       if (status === 401) throw new TwitterAccessError('Twitter 认证被拒绝（HTTP 401），请检查 TWITTER_API_KEY 的 Cookie 格式、登录会话及 Rettiwt 接口兼容性')
       if (status === 403) throw new TwitterAccessError('Twitter 访问被拒绝（HTTP 403），请检查账号权限和访问限制')
       if (status === 429) throw new TwitterAccessError('Twitter 请求受到限流（HTTP 429），请稍后重试')
+      if (status === 404 && operation === 'search') {
+        throw new TwitterAccessError('Twitter 搜索暂不可用（HTTP 404），可能是账号访问限制或接口兼容性问题；本轮检测已停止，请稍后重试')
+      }
       const code = details?.code ?? errorRecord(details?.cause)?.code
       if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) {
         throw new Error(`Twitter 网络请求失败（${code}），请检查 TWITTER_PROXY_URL；不会继承 Windows 系统代理或 PIXIV_PROXY_URL`)
@@ -202,10 +207,10 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
     }
     throw new Error('Twitter 媒体分页超过安全上限')
   }
-  async shinagaki(username: string, id: string, signal: AbortSignal) {
+  async shinagaki(username: string, id: string, signal: AbortSignal, period: ShinagakiPeriod = 'c108') {
     if (!/^[a-zA-Z0-9_]{1,15}$/.test(username) || !validPixivId(id)) throw new Error('Twitter 账号无效')
-    const start = new Date('2026-02-15T15:00:00Z')
-    const cutoff = new Date('2026-08-16T15:00:00Z')
+    const start = new Date(period === 'c108' ? '2026-02-15T15:00:00Z' : '2026-09-30T15:00:00Z')
+    const cutoff = new Date(period === 'c108' ? C108_SHINAGAKI_END : '2026-12-31T15:00:00Z')
     const seen = new Set<string>(), cursors = new Set<string>()
     const tweets: TwitterSearchTweet[] = []
     let cursor: string | undefined
@@ -216,7 +221,7 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
           fromUsers: [username], startDate: start, endDate: cutoff, top: false,
           includeWords: ['filter:media'], excludeWords: ['filter:retweets'], onlyOriginal: true,
         }, 30, cursor)
-      })
+      }, 'search')
       if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 推文列表格式无效')
       for (const tweet of result.list) {
         const publishedAt = new Date(tweet.createdAt)

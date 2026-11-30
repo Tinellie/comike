@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, LinearProgress, Stack, Typography } from '@mui/material'
 import ImageGallery from './ImageGallery'
 import type { SocialGallery } from './api'
+import { useShinagaki } from './shinagakiContext'
 
 export default function ShinagakiImages({ boothId }: { boothId: string }) {
+  const { refresh: refreshIndicators } = useShinagaki()
   const [gallery, setGallery] = useState<SocialGallery | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
@@ -11,6 +13,7 @@ export default function ShinagakiImages({ boothId }: { boothId: string }) {
 
   useEffect(() => {
     const controller = new AbortController()
+    let timer: number | undefined
     const request = async (method: 'GET' | 'POST') => {
       const response = await fetch(`/api/social/twitter/shinagaki/booths/${boothId}`, {
         method, cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]),
@@ -27,15 +30,23 @@ export default function ShinagakiImages({ boothId }: { boothId: string }) {
       if (controller.signal.aborted) return
       setGallery(cached)
       const updated = await request('POST')
-      if (!controller.signal.aborted) { setGallery(updated); setError(null) }
+      if (!controller.signal.aborted) { setGallery(updated); setError(null); void refreshIndicators() }
     }
-    void load().catch((reason: unknown) => {
-      if (controller.signal.aborted) return
-      console.error('Shinagaki gallery failed:', reason)
-      setError(reason instanceof Error ? reason.message : '品书读取失败')
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
-  }, [boothId, retry])
+    const refresh = () => {
+      void load().catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        console.error('Shinagaki gallery failed:', reason)
+        setError(reason instanceof Error ? reason.message : '品书读取失败')
+      }).finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false)
+          timer = window.setTimeout(refresh, 10 * 60_000 + 1_000)
+        }
+      })
+    }
+    refresh()
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [boothId, retry, refreshIndicators])
 
   if (!loading && !error && !gallery?.images.length) return null
   return <Stack spacing={1}>

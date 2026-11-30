@@ -13,6 +13,7 @@ import { useAuth } from '../auth/context'
 import ColourPreferences from './ColourPreferences'
 import BoothEditor from './BoothEditor'
 import PixivMenu from '../social/PixivMenu'
+import ShinagakiBatchButton from '../social/ShinagakiBatchButton'
 import { useGenreText } from '../genres/context'
 import BoothTags from './BoothTags'
 import LocationText from '../locations/LocationText'
@@ -160,7 +161,7 @@ function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChang
           if (value.trim() !== search.trim()) resetPage()
           setSearch(value)
         }} />
-      {user && <PixivMenu />}
+      {user && <><ShinagakiBatchButton key={user.id} /><PixivMenu /></>}
     </BoothHeader>
     {completion.error && <Alert severity="error" sx={{ mb: 1.5 }} action={
       <Button size="small" onClick={() => completion.retry(items)}>重试</Button>
