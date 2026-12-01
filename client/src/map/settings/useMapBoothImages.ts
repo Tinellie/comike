@@ -9,11 +9,10 @@ export function useMapBoothImages(eventId: string | undefined, weekday: string, 
     scope: string; rows: MapBoothImage[] | null; error: string | null
   } | null>(null)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !eventId || !weekday) return
     const controller = new AbortController()
     void (async () => {
       try {
-        if (!eventId || !weekday) throw new Error('地图活动或日目尚未就绪')
         const query = new URLSearchParams({ eventId, weekday })
         const result = await readBoothApi<{ booths: MapBoothImage[] }>(`/map-images?${query}`, controller.signal)
         if (!controller.signal.aborted) setState({ scope, rows: result.booths, error: null })
@@ -30,6 +29,6 @@ export function useMapBoothImages(eventId: string | undefined, weekday: string, 
   const reportError = useCallback((error: string) => {
     setState(previous => previous?.scope === scope ? { ...previous, error } : previous)
   }, [scope])
-  return { rows: current?.rows ?? null, loading: enabled && !current, error: current?.error ?? null,
+  return { rows: current?.rows ?? null, loading: enabled && Boolean(eventId && weekday) && !current, error: current?.error ?? null,
     reportError, retry: () => setAttempt(value => value + 1) }
 }

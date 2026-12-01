@@ -65,6 +65,7 @@ export class ComiketMapLayer {
   private readonly data: OsmMapData
   private readonly routeContext: CanvasRenderingContext2D
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+  private routePulsesEnabled = true
   private routeFrame: number | null = null
   private genreMarker: GenreMarker | null = null
   private readonly levelsByFeature = new Map<StyledFeature, number[]>()
@@ -822,6 +823,16 @@ export class ComiketMapLayer {
     }
   }
 
+  setRoutePulsesEnabled(enabled: boolean) {
+    if (this.routePulsesEnabled === enabled) return
+    this.routePulsesEnabled = enabled
+    this.updateRoutePulses()
+  }
+
+  private get showRoutePulses() {
+    return this.routePulsesEnabled && !this.reducedMotion.matches && this.plannedSegments.length > 0
+  }
+
   private stopRoutePulses() {
     if (this.routeFrame !== null) cancelAnimationFrame(this.routeFrame)
     this.routeFrame = null
@@ -831,7 +842,7 @@ export class ComiketMapLayer {
   }
 
   private updateRoutePulses = () => {
-    if (!this.genreMarker && (this.reducedMotion.matches || !this.plannedSegments.length)) {
+    if (!this.genreMarker && !this.showRoutePulses) {
       this.stopRoutePulses()
     } else if (this.routeFrame === null) {
       this.routeFrame = requestAnimationFrame(this.drawRoutePulses)
@@ -843,9 +854,10 @@ export class ComiketMapLayer {
     const { routeContext: ctx, view, size, pixelRatio } = this
     if (!view) return
     const { metersPerUnit } = this
+    const showRoutePulses = this.showRoutePulses
     drawRoutePulses(ctx, view, size, pixelRatio, metersPerUnit, time,
-      this.reducedMotion.matches ? [] : this.plannedSegments,
-      this.reducedMotion.matches ? [] : this.plannedBoothFlashes)
+      showRoutePulses ? this.plannedSegments : [],
+      showRoutePulses ? this.plannedBoothFlashes : [])
     if (this.genreMarker && !drawGenreMarker(ctx, view, size, this.genreMarker, time, this.reducedMotion.matches)) {
       this.genreMarker = null
     }
