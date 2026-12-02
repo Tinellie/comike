@@ -178,7 +178,7 @@ export class BasemapRenderer {
   zoom(factor: number, anchor: Point = { x: this.size.width / 2, y: this.size.height / 2 }) {
     if (!this.view) return
     const fitScale = fitViewport(this.bounds, this.size).scale
-    this.viewport = zoomViewport(this.view, factor, anchor, this.size, fitScale / 4, fitScale * 256)
+    this.viewport = zoomViewport(this.view, factor, anchor, this.size, fitScale / 8, fitScale * 512)
     this.requestDraw()
   }
 

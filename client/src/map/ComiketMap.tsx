@@ -64,6 +64,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const isAdmin = Boolean(user?.isAdmin)
   const annotationState = useRef(annotateKana)
   const routeCanvasRef = useRef<HTMLCanvasElement>(null)
+  const boothImageCanvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<ComiketMapLayer | null>(null)
   const hallState = useRef({ halls, transforms })
   const [levels, setLevels] = useState<number[]>([1, 2])
@@ -498,9 +499,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
 
   const attachLayer = useCallback((map: BasemapRenderer): BasemapLayer => {
     const routeCanvas = routeCanvasRef.current
+    const boothImageCanvas = boothImageCanvasRef.current
     if (!routeCanvas) throw new Error('路线画布尚未就绪')
+    if (!boothImageCanvas) throw new Error('摊位图片画布尚未就绪')
     let dragging = false
-    const renderer = new ComiketMapLayer(map, routeCanvas, data, (label, canClick, hit, colour) => {
+    const renderer = new ComiketMapLayer(map, routeCanvas, boothImageCanvas, data, (label, canClick, hit, colour) => {
       setHoverLabel(label)
       if (!dragging) map.canvas.style.cursor = canClick ? 'pointer' : 'grab'
       setMapHover(previous => {
@@ -585,6 +588,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+        <canvas ref={boothImageCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         {currentMenu && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
           config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}
