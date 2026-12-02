@@ -38,7 +38,6 @@ export interface AppOptions {
   clientDirectory?: string
   recognitionDirectory?: string
   osmFile?: string
-  referenceOsmFile?: string
   hallTransformsFile?: string
   hallEditorOrigin?: string
   regeneratePreview?: () => Promise<void>
@@ -62,7 +61,7 @@ export interface AppOptions {
 }
 
 export function createApp({
-  checkDatabase, clientDirectory, recognitionDirectory, osmFile, referenceOsmFile, hallTransformsFile, hallEditorOrigin,
+  checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
   boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion,
@@ -236,9 +235,8 @@ export function createApp({
     }
   })
 
-  app.get(/^\/api\/map\/(osm-map\.osm|ref\.osm)$/, (req, res, next) => {
-    const name = req.params[0]
-    const file = name === 'ref.osm' ? referenceOsmFile : osmFile
+  app.get('/api/map/osm-map.osm', (_req, res, next) => {
+    const file = osmFile
     if (!file) {
       res.status(404).json({ message: 'OSM map is not configured' })
       return
@@ -252,7 +250,7 @@ export function createApp({
       }
       if ('code' in error && error.code === 'ENOENT') {
         console.warn('OSM map file missing:', file)
-        res.status(404).type('json').json({ message: `OSM map not found. Add ref/${name} first.` })
+        res.status(404).type('json').json({ message: 'OSM map not found. Add ref/osm-map.osm first.' })
         return
       }
       res.removeHeader('Content-Type')
