@@ -64,6 +64,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const isAdmin = Boolean(user?.isAdmin)
   const annotationState = useRef(annotateKana)
   const routeCanvasRef = useRef<HTMLCanvasElement>(null)
+  const boothImageCanvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<ComiketMapLayer | null>(null)
   const hallState = useRef({ halls, transforms })
   const [levels, setLevels] = useState<number[]>([1, 2])
@@ -80,7 +81,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const genreState = useRef({ enabled: genreEnabled, selected: selectedGenres })
   const tooltipRef = useRef<BoothHoverHandle | null>(null)
   const [pdfVisible, setPdfVisible] = useState(false)
-  const [boothImagesEnabled, setBoothImagesEnabled] = useState(false)
+  const [boothImagesEnabled, setBoothImagesEnabled] = useState(true)
   const boothImages = useMapBoothImages(eventId, weekday, boothImagesEnabled)
   const boothImageState = useRef({ rows: boothImages.rows, reportError: boothImages.reportError })
   const [routesVisible, setRoutesVisible] = useState(false)
@@ -92,6 +93,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const [routeStops, setRouteStops] = useState<RouteListStop[]>([])
   const routeStopsRef = useRef<RouteListStop[]>([])
   const [routeEnabled, setRouteEnabled] = useState(true)
+  const [routePulsesEnabled, setRoutePulsesEnabled] = useState(true)
+  const routePulsesState = useRef(routePulsesEnabled)
   const [routeLoad, setRouteLoad] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeLoadError, setRouteLoadError] = useState<string | null>(null)
   const [routeAttempt, setRouteAttempt] = useState(0)
@@ -480,6 +483,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   }, [routeEnabled, userId, eventId, weekday, favoriteScope, favoritesReady, colourConfig, routeAttempt, halls, transforms])
 
   useEffect(() => {
+    routePulsesState.current = routePulsesEnabled
+    rendererRef.current?.setRoutePulsesEnabled(routePulsesEnabled)
+  }, [routePulsesEnabled])
+
+  useEffect(() => {
     levelsState.current = levels
     rendererRef.current?.setLevels(levels)
   }, [levels])
@@ -491,9 +499,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
 
   const attachLayer = useCallback((map: BasemapRenderer): BasemapLayer => {
     const routeCanvas = routeCanvasRef.current
+    const boothImageCanvas = boothImageCanvasRef.current
     if (!routeCanvas) throw new Error('路线画布尚未就绪')
+    if (!boothImageCanvas) throw new Error('摊位图片画布尚未就绪')
     let dragging = false
-    const renderer = new ComiketMapLayer(map, routeCanvas, data, (label, canClick, hit, colour) => {
+    const renderer = new ComiketMapLayer(map, routeCanvas, boothImageCanvas, data, (label, canClick, hit, colour) => {
       setHoverLabel(label)
       if (!dragging) map.canvas.style.cursor = canClick ? 'pointer' : 'grab'
       setMapHover(previous => {
@@ -520,6 +530,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     renderer.setPdfImages(pdfState.current)
     renderer.setRoutesVisible(routesState.current)
     renderer.setSelectedRoutes(selectedRoutesState.current)
+    renderer.setRoutePulsesEnabled(routePulsesState.current)
     rendererRef.current = renderer
     return {
       resize: (width, height) => renderer.resize(width, height),
@@ -578,6 +589,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+        <canvas ref={boothImageCanvasRef} aria-hidden="true"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         {currentMenu && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
           config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}
           disabled={!favoritesReady || !currentMenu.booth}
@@ -606,6 +619,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
             onReorder={editRoute} onRemoveWaypoint={removeWaypoint} />}
           <PlannerPanel open={plannerOpen} onToggle={() => setPlannerOpen(open => !open)}
             routeEnabled={routeEnabled} routeDisabled={!userId || !eventId || !weekday} onRouteChange={setRouteEnabled}
+            routePulsesEnabled={routePulsesEnabled} onRoutePulsesChange={setRoutePulsesEnabled}
             routeLoad={routeLoad} routeLoadError={routeLoadError} onRetryLoad={() => setRouteAttempt(value => value + 1)}
             routeSaveErrors={[...routeSaveErrors.values()].filter(error => error.userId === userId)}
             onRetrySave={error => persistRoute(error.route, error.userId, error.eventId, error.weekday, error.scope, () => {

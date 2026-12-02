@@ -28,6 +28,8 @@ interface Props {
   routeEnabled: boolean
   routeDisabled: boolean
   onRouteChange: (enabled: boolean) => void
+  routePulsesEnabled: boolean
+  onRoutePulsesChange: (enabled: boolean) => void
   routeLoad: 'idle' | 'loading' | 'ready' | 'error'
   routeLoadError: string | null
   onRetryLoad: () => void
@@ -47,6 +49,7 @@ interface Props {
 }
 
 export default function PlannerPanel({ open, onToggle, routeEnabled, routeDisabled, onRouteChange,
+  routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
   calculationDisabled, hasRoute, onCalculate, issue, stops, favorites, favoritesReady }: Props) {
   const [statisticsOptions, setStatisticsOptions] = useState({ halls: true, genres: true, colours: true, allFavorites: false })
@@ -62,6 +65,9 @@ export default function PlannerPanel({ open, onToggle, routeEnabled, routeDisabl
         <Box role="group" aria-labelledby="map-planner-label">
           <Typography id="map-planner-label" variant="body2" sx={{ px: 0.5 }}>planner</Typography>
           <MapSwitch label="route" checked={routeEnabled} disabled={routeDisabled} onChange={onRouteChange} />
+          {routeEnabled && <Box>
+            <MapSwitch label="脉冲效果" checked={routePulsesEnabled} onChange={onRoutePulsesChange} />
+          </Box>}
           {routeEnabled && routeLoad === 'loading' && <LinearProgress aria-label="加载路线" />}
           {routeEnabled && routeLoadError && <Alert severity="warning" action={<Button size="small"
             onClick={onRetryLoad}>重试</Button>}>{routeLoadError}</Alert>}

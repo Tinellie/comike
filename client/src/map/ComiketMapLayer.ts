@@ -64,7 +64,9 @@ export class ComiketMapLayer {
   private readonly map: BasemapRenderer
   private readonly data: OsmMapData
   private readonly routeContext: CanvasRenderingContext2D
+  private readonly boothImageContext: CanvasRenderingContext2D
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+  private routePulsesEnabled = true
   private routeFrame: number | null = null
   private genreMarker: GenreMarker | null = null
   private readonly levelsByFeature = new Map<StyledFeature, number[]>()
@@ -113,7 +115,7 @@ export class ComiketMapLayer {
     this.boothImages?.dispose()
     this.imageRows = rows
     this.imageError = reportError
-    this.boothImages = rows ? new BoothImages(rows, () => this.requestDraw(), reportError) : null
+    this.boothImages = rows ? new BoothImages(this.boothImageContext, rows, () => this.requestDraw(), reportError) : null
     this.boothImages?.setHalls(this.halls)
     this.requestDraw()
   }
@@ -308,8 +310,11 @@ export class ComiketMapLayer {
       const { hallIndex, bbox, colour } = stop
       const { toWorld } = this.navigation!.byHall.get(hallIndex)!
       const { x, y, width, height } = bbox
+      // Leave room for the hall grid stroke, which is painted on the base canvas.
+      const insetX = Math.min(2, width / 4), insetY = Math.min(2, height / 4)
       const corners = [
-        { x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height },
+        { x: x + insetX, y: y + insetY }, { x: x + width - insetX, y: y + insetY },
+        { x: x + width - insetX, y: y + height - insetY }, { x: x + insetX, y: y + height - insetY },
       ].map(toWorld)
       return [{ corners, distance, colour }]
     })
@@ -430,6 +435,7 @@ export class ComiketMapLayer {
   constructor(
     map: BasemapRenderer,
     routeCanvas: HTMLCanvasElement,
+    boothImageCanvas: HTMLCanvasElement,
     data: OsmMapData,
     onHover: (label: string, clickable: boolean, hit: MapBoothHit | null, colour?: string) => void = () => {},
     onPlannedRoute: (stops: RouteListStop[]) => void = () => {},
@@ -441,6 +447,9 @@ export class ComiketMapLayer {
     const routeContext = routeCanvas.getContext('2d')
     if (!routeContext) throw new Error('浏览器无法创建 Canvas 2D 上下文')
     this.routeContext = routeContext
+    const boothImageContext = boothImageCanvas.getContext('2d')
+    if (!boothImageContext) throw new Error('浏览器无法创建摊位图片 Canvas 2D 上下文')
+    this.boothImageContext = boothImageContext
     for (const item of map.features) this.levelsByFeature.set(item, featureLevels(item.feature.tags))
     const featurePaths = new Map(map.features.map(item => [item.feature.id, item]))
     this.namedRoutePaths = (data.namedRoutes ?? []).flatMap(({ id, hall, wayIds }) => {
@@ -464,6 +473,8 @@ export class ComiketMapLayer {
   resize(width: number, height: number) {
     this.routeContext.canvas.width = width
     this.routeContext.canvas.height = height
+    this.boothImageContext.canvas.width = width
+    this.boothImageContext.canvas.height = height
   }
 
   setHalls(halls: MapHall[], transforms: HallTransforms, display: HallDisplay, selected: number | null) {
@@ -599,6 +610,7 @@ export class ComiketMapLayer {
   private requestDraw() { this.map.requestDraw() }
 
   prepare({ context: ctx, view, pixelRatio: dpr, overlaps }: BasemapFrame): BasemapPass {
+    this.clearBoothImageCanvas()
     this.boothImages?.beginFrame()
     this.updateHover(false)
     const hallItems = this.transforms.placements.flatMap(placement => {
@@ -662,13 +674,12 @@ export class ComiketMapLayer {
       afterLevel,
       afterFeatures: () => {
         this.boothImages?.endFrame()
-        this.drawOverlays(ctx, view.scale, hallItems, highlighted, stairArrows)
+        this.drawOverlays(ctx, view.scale, highlighted, stairArrows)
       },
     }
   }
 
   private drawOverlays(ctx: CanvasRenderingContext2D, scale: number,
-    hallItems: { hall: MapHall; placement: HallPlacement; filtered: boolean }[],
     highlighted: ComiketMapLayer['namedRoutePaths'], stairArrows: ComiketMapLayer['namedRoutePaths']) {
     const report = this.hallDisplay.visible ? this.registrationReports.find(report => report.hallIndex === this.selectedHall) : undefined
     if (report) {
@@ -687,14 +698,6 @@ export class ComiketMapLayer {
         ctx.stroke(localPath([[report.alignment.source.start, report.alignment.source.end]], this.origin, false))
       }
       ctx.restore()
-    }
-    if (this.hallDisplay.visible && this.favoriteHighlights) {
-      for (const { hall, placement, filtered } of hallItems) {
-        const highlights = this.favoriteHighlights.byHall.get(hall.index)
-        if (!filtered && highlights?.length) {
-          this.hallLayer.drawFavorites(ctx, hall, placement, this.origin, highlights, this.boothImages?.imageRectangles(hall))
-        }
-      }
     }
     if (highlighted.length) {
       ctx.save()
@@ -822,6 +825,22 @@ export class ComiketMapLayer {
     }
   }
 
+  setRoutePulsesEnabled(enabled: boolean) {
+    if (this.routePulsesEnabled === enabled) return
+    this.routePulsesEnabled = enabled
+    this.updateRoutePulses()
+  }
+
+  private clearBoothImageCanvas() {
+    const ctx = this.boothImageContext
+    ctx.resetTransform()
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+  }
+
+  private get showRoutePulses() {
+    return this.routePulsesEnabled && !this.reducedMotion.matches && this.plannedSegments.length > 0
+  }
+
   private stopRoutePulses() {
     if (this.routeFrame !== null) cancelAnimationFrame(this.routeFrame)
     this.routeFrame = null
@@ -831,7 +850,7 @@ export class ComiketMapLayer {
   }
 
   private updateRoutePulses = () => {
-    if (!this.genreMarker && (this.reducedMotion.matches || !this.plannedSegments.length)) {
+    if (!this.genreMarker && !this.showRoutePulses) {
       this.stopRoutePulses()
     } else if (this.routeFrame === null) {
       this.routeFrame = requestAnimationFrame(this.drawRoutePulses)
@@ -843,9 +862,10 @@ export class ComiketMapLayer {
     const { routeContext: ctx, view, size, pixelRatio } = this
     if (!view) return
     const { metersPerUnit } = this
+    const showRoutePulses = this.showRoutePulses
     drawRoutePulses(ctx, view, size, pixelRatio, metersPerUnit, time,
-      this.reducedMotion.matches ? [] : this.plannedSegments,
-      this.reducedMotion.matches ? [] : this.plannedBoothFlashes)
+      showRoutePulses ? this.plannedSegments : [],
+      showRoutePulses ? this.plannedBoothFlashes : [])
     if (this.genreMarker && !drawGenreMarker(ctx, view, size, this.genreMarker, time, this.reducedMotion.matches)) {
       this.genreMarker = null
     }
@@ -854,6 +874,7 @@ export class ComiketMapLayer {
 
   dispose() {
     this.boothImages?.dispose()
+    this.clearBoothImageCanvas()
     this.genreMarker = null
     this.reducedMotion.removeEventListener('change', this.updateRoutePulses)
     this.stopRoutePulses()

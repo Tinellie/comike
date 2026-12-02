@@ -85,7 +85,6 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
   }
   const flashDuration = 1200
   ctx.save()
-  ctx.lineJoin = 'round'
   for (const { corners, distance, colour } of flashes) {
     const sinceArrival = ((phase - distance * metersPerUnit) % spacing + spacing) % spacing / speed
     if (sinceArrival >= flashDuration) continue
@@ -101,30 +100,6 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
     ctx.globalAlpha = 0.9 * strength
     ctx.fillStyle = colour
     ctx.fill()
-    ctx.globalAlpha = strength
-    ctx.strokeStyle = '#fff'
-    ctx.lineWidth = 8
-    ctx.stroke()
-    ctx.strokeStyle = colour
-    ctx.lineWidth = 5
-    ctx.stroke()
-    const [a, , b] = points
-    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-    const radius = Math.hypot(a.x - center.x, a.y - center.y)
-    if (radius > 0) {
-      const expansion = 1 + 12 * (1 - (1 - progress) ** 2) / radius
-      ctx.beginPath()
-      points.forEach((point, index) => {
-        const x = center.x + (point.x - center.x) * expansion
-        const y = center.y + (point.y - center.y) * expansion
-        if (index === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      })
-      ctx.closePath()
-      ctx.globalAlpha = 0.85 * strength
-      ctx.lineWidth = 4
-      ctx.stroke()
-    }
   }
   ctx.restore()
 }

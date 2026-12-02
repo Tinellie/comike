@@ -112,30 +112,6 @@ export class HallMapLayer {
     return path
   }
 
-  drawFavorites(
-    context: CanvasRenderingContext2D, hall: MapHall, placement: HallPlacement,
-    origin: Point, highlights: readonly FavoriteHighlight[],
-    imageRectangles: readonly PreviewBooth['bbox'][] = [],
-  ) {
-    const [a, b, c, d, e, f] = hallMatrix(hall, placement)
-    context.save()
-    context.transform(a, b, c, d, e - origin.x, f - origin.y)
-    if (imageRectangles.length) {
-      const inverse = context.getTransform().inverse()
-      const corners = [{ x: 0, y: 0 }, { x: context.canvas.width, y: 0 },
-        { x: context.canvas.width, y: context.canvas.height }, { x: 0, y: context.canvas.height }]
-        .map(point => inverse.transformPoint(point))
-      const outsideImages = new Path2D()
-      outsideImages.moveTo(corners[0].x, corners[0].y)
-      for (const corner of corners.slice(1)) outsideImages.lineTo(corner.x, corner.y)
-      outsideImages.closePath()
-      outsideImages.addPath(this.path(imageRectangles))
-      context.clip(outsideImages, 'evenodd')
-    }
-    this.fillFavorites(context, highlights)
-    context.restore()
-  }
-
   private fillFavorites(context: CanvasRenderingContext2D, highlights: readonly FavoriteHighlight[]) {
     context.save()
     context.globalAlpha = 0.7
@@ -213,6 +189,8 @@ export class HallMapLayer {
     }
     let numberBooths: readonly PreviewBooth[] | undefined
     if (display.boxes && !filtered) {
+      context.save()
+      context.clip(this.path(page.booths.map(booth => booth.bbox)))
       context.fillStyle = 'rgba(128, 128, 128, 0.18)'
       for (const block of page.blocks ?? []) {
         const path = backgrounds.get(block.id)
@@ -236,17 +214,13 @@ export class HallMapLayer {
           context.fill(this.path(regions))
         }
       }
-      numberBooths = boothImages?.draw(context, hall, page, pixelRatio, rectangles => {
-        if (!favorites.length) return
-        context.save()
-        context.clip(this.path(rectangles))
-        this.fillFavorites(context, favorites)
-        context.restore()
-      })
+      this.fillFavorites(context, favorites)
       if (hover) {
         context.fillStyle = 'rgba(255, 193, 7, 0.6)'
         context.fillRect(hover.x, hover.y, hover.width, hover.height)
       }
+      context.restore()
+      numberBooths = boothImages?.draw(context, hall, page, pixelRatio)
     }
     const textRotation = hallTextRotation(hall, placement.rotation + viewRotation)
     const drawText = (x: number, y: number, draw: () => void) => {
