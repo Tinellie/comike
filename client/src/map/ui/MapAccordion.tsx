@@ -9,15 +9,17 @@ interface Props {
   children: ReactNode
   detailsSx?: SxProps<Theme>
   expanded?: boolean
+  defaultExpanded?: boolean
+  hideSummary?: boolean
   onChange?: (expanded: boolean) => void
 }
 
-export default function MapAccordion({ id, controlsId, label, children, detailsSx, expanded, onChange }: Props) {
-  return <Accordion disableGutters elevation={0} expanded={expanded}
+export default function MapAccordion({ id, controlsId, label, children, detailsSx, expanded, defaultExpanded, hideSummary, onChange }: Props) {
+  return <Accordion disableGutters elevation={0} expanded={expanded} defaultExpanded={defaultExpanded}
     onChange={onChange ? (_, value) => onChange(value) : undefined}
     sx={{ '&::before': { display: 'none' } }}>
     <AccordionSummary id={id} aria-controls={controlsId}
-      sx={{ minHeight: 30, px: 0.5, '&.Mui-expanded': { minHeight: 30 },
+      sx={{ display: hideSummary ? 'none' : undefined, minHeight: 30, px: 0.5, '&.Mui-expanded': { minHeight: 30 },
         '& .MuiAccordionSummary-content, & .MuiAccordionSummary-content.Mui-expanded': { my: 0.5 } }}
       expandIcon={<Box sx={{ width: 7, height: 7, borderRight: '1px solid', borderBottom: '1px solid',
         transform: 'rotate(45deg)' }} />}>

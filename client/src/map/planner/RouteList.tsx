@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Alert, Box, IconButton, LinearProgress, Paper, Typography } from '@mui/material'
+import { Alert, Box, IconButton, LinearProgress, Typography } from '@mui/material'
 import { locationLabel } from '../../booths/api'
 import LocationText from '../../locations/LocationText'
 import type { BoothDetail, MapBoothLocation } from '../../booths/api'
@@ -84,9 +84,9 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onSel
     setDragging(null)
     setOver(null)
   }
-  return <Paper component="section" ref={panel} aria-label="路径列表" elevation={4} sx={{
-    flex: '0 1 240px', minWidth: 0, maxHeight: '100%', mr: 1, overflow: 'auto', pointerEvents: 'auto',
-    '@media (max-width: 700px)': { maxHeight: '30%' },
+  return <Box component="section" ref={panel} aria-label="路径列表" sx={{
+    minWidth: 0, maxHeight: 'calc(100dvh - 220px)', overflow: 'auto',
+    '@media (max-width: 700px)': { maxHeight: '40vh' },
   }}>
     {error && <Alert severity="warning" sx={{ py: 0 }}>{error}</Alert>}
     <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
@@ -151,5 +151,5 @@ export default function RouteList({ stops, load, onInspect, onContextMenu, onSel
             onClick={() => { cancelInspect(); onRemoveWaypoint(index) }}>×</IconButton>}
       </Box>)}
     </Box>
-  </Paper>
+  </Box>
 }

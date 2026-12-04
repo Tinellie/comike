@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Box } from '@mui/material'
+import { Box, Button } from '@mui/material'
 import type { OsmMapData } from './basemap/osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
 import type { MapBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
@@ -88,7 +88,9 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
   const routesState = useRef(routesVisible)
   const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
   const selectedRoutesState = useRef(selectedRoutes)
-  const [plannerOpen, setPlannerOpen] = useState(true)
+  const [settingsOpen, setSettingsOpen] = useState(true)
+  const [mobilePanelsOpen, setMobilePanelsOpen] = useState(true)
+  const [mobilePanel, setMobilePanel] = useState<'settings' | 'planner'>('settings')
   const [plannerSide, setPlannerSide] = useState<PlannerSide>('東')
   const [routeStops, setRouteStops] = useState<RouteListStop[]>([])
   const routeStopsRef = useRef<RouteListStop[]>([])
@@ -597,27 +599,70 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
           onSetGenreIcon={isAdmin ? imageIndex => { void chooseGenreIcon(imageIndex) } : undefined}
           imageCount={currentMenu.imageCount}
           onSelect={colour => { void chooseFavouriteColour(colour) }} />}
-        <MapSettings days={days} weekday={weekday} onDayChange={onDayChange} halls={halls} data={data}
-          boothData={boothData} controls={controls} pdfVisible={pdfVisible} setPdfVisible={setPdfVisible}
-          pdfImages={pdfImages} pdfError={pdfError} clearPdfError={clearPdfError} retryPdf={retryPdf}
-          boothImagesEnabled={boothImagesEnabled} setBoothImagesEnabled={setBoothImagesEnabled}
-          boothImagesLoading={boothImages.loading} boothImagesError={boothImages.error} retryBoothImages={boothImages.retry}
-          routesVisible={routesVisible} setRoutesVisible={setRoutesVisible} genreEnabled={genreEnabled}
-          setGenreEnabled={setGenreEnabled} selectedGenres={selectedGenres} setSelectedGenres={setSelectedGenres}
-          onFocusGenre={key => { void focusGenre(key) }} genreFocus={currentGenreFocus}
-          levels={levels} setLevels={setLevels} selectedRoutes={selectedRoutes} setSelectedRoutes={setSelectedRoutes}
-          hoverLabel={hoverLabel} />
         <Box sx={{
-          position: 'absolute', left: 16, right: 236, top: 58, bottom: 36, zIndex: 1,
-          display: 'flex', alignItems: 'flex-start', pointerEvents: 'none',
-          '@media (max-width: 700px)': { right: 16, alignItems: 'flex-end' },
+          position: 'absolute', left: 16, right: 16, top: 58, bottom: 36, zIndex: 1, pointerEvents: 'none',
+          '@media (max-width: 700px)': { right: 0 },
         }}>
-          {!!routeStops.length && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
+          <Box component="nav" aria-label="地图面板" sx={{
+            display: 'none', position: 'absolute', right: 0, top: 0, pointerEvents: 'auto',
+            bgcolor: 'background.paper', borderRadius: 1, boxShadow: 4,
+            '& button[aria-pressed="true"]': { bgcolor: 'action.selected' },
+            '@media (max-width: 700px)': { display: 'flex' },
+          }}>
+            <Button size="small" aria-label={mobilePanelsOpen ? '收起面板' : '展开面板'}
+              aria-expanded={mobilePanelsOpen} onClick={() => setMobilePanelsOpen(open => !open)}
+              sx={{ minWidth: 36, px: 1 }}>{mobilePanelsOpen ? '›' : '‹'}</Button>
+            {mobilePanelsOpen && <>
+              <Button size="small" aria-pressed={mobilePanel === 'settings' || !userId}
+                onClick={() => setMobilePanel('settings')}>设置</Button>
+              {userId && <Button size="small" aria-pressed={mobilePanel === 'planner'}
+                onClick={() => setMobilePanel('planner')}>planner</Button>}
+            </>}
+          </Box>
+          <Box sx={{
+            position: 'absolute', right: 0, top: 0, bottom: 0, width: settingsOpen ? 180 : 0,
+            '@media (max-width: 700px)': {
+              top: 40, width: 'min(240px, calc(100vw - 32px))',
+              display: mobilePanelsOpen && (mobilePanel === 'settings' || !userId) ? 'block' : 'none',
+            },
+          }}>
+            <Button size="small" aria-label={settingsOpen ? '收起设置面板' : '展开设置面板'}
+              aria-expanded={settingsOpen} aria-controls="map-settings-panel"
+              onClick={() => setSettingsOpen(open => !open)}
+              sx={{ position: 'absolute', right: '100%', top: 8, minWidth: 24, width: 24, height: 48, p: 0,
+                borderRadius: '4px 0 0 4px', bgcolor: 'background.paper', color: 'text.primary',
+                boxShadow: 4, pointerEvents: 'auto', '&:hover': { bgcolor: 'action.hover' },
+                '@media (max-width: 700px)': { display: 'none' } }}>
+              {settingsOpen ? '›' : '‹'}
+            </Button>
+            <Box id="map-settings-panel" sx={{ height: '100%',
+              display: settingsOpen ? 'block' : 'none',
+              '@media (max-width: 700px)': { display: 'block' } }}>
+              <MapSettings days={days} weekday={weekday} onDayChange={onDayChange} halls={halls} data={data}
+                boothData={boothData} controls={controls} pdfVisible={pdfVisible} setPdfVisible={setPdfVisible}
+                pdfImages={pdfImages} pdfError={pdfError} clearPdfError={clearPdfError} retryPdf={retryPdf}
+                boothImagesEnabled={boothImagesEnabled} setBoothImagesEnabled={setBoothImagesEnabled}
+                boothImagesLoading={boothImages.loading} boothImagesError={boothImages.error} retryBoothImages={boothImages.retry}
+                routesVisible={routesVisible} setRoutesVisible={setRoutesVisible} genreEnabled={genreEnabled}
+                setGenreEnabled={setGenreEnabled} selectedGenres={selectedGenres} setSelectedGenres={setSelectedGenres}
+                onFocusGenre={key => { void focusGenre(key) }} genreFocus={currentGenreFocus}
+                levels={levels} setLevels={setLevels} selectedRoutes={selectedRoutes} setSelectedRoutes={setSelectedRoutes}
+                hoverLabel={hoverLabel} />
+            </Box>
+          </Box>
+          {userId && <Box sx={{
+            position: 'absolute', left: 0, top: 0, bottom: 0,
+            width: routeStops.length ? 'min(488px, calc(100% - 220px))' : 240,
+            '@media (max-width: 700px)': {
+              left: 'auto', right: 0, top: 40, width: 'min(240px, calc(100vw - 32px))',
+              display: mobilePanelsOpen && mobilePanel === 'planner' ? 'block' : 'none',
+            },
+          }}>
+          <PlannerPanel routeList={routeStops.length > 0 && <RouteList stops={routeStops} load={loadBoothDetails} error={reorderError}
             hoveredStopId={hoveredRouteStop?.id} selectedStopId={selectedRouteStop ?? undefined}
             onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
             onInspect={inspectStop} onSelect={stop => onBoothClick(stop.hit, stop.suffix)}
             onReorder={editRoute} onRemoveWaypoint={removeWaypoint} />}
-          <PlannerPanel open={plannerOpen} onToggle={() => setPlannerOpen(open => !open)}
             routeEnabled={routeEnabled} routeDisabled={!userId || !eventId || !weekday} onRouteChange={setRouteEnabled}
             routePulsesEnabled={routePulsesEnabled} onRoutePulsesChange={setRoutePulsesEnabled}
             routeLoad={routeLoad} routeLoadError={routeLoadError} onRetryLoad={() => setRouteAttempt(value => value + 1)}
@@ -635,6 +680,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
             }}
             issue={plannerIssue?.favorites === favoriteHighlights && plannerIssue.transforms === transforms
               ? plannerIssue.message : undefined} />
+          </Box>}
         </Box>
         <RecalculateDialog open={recalculateScope !== null && recalculateScope === favoriteScope && routeEnabled}
           disabled={calculationDisabled || !hasRoute} onClose={() => setRecalculateScope(null)}

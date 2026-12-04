@@ -50,9 +50,8 @@ export default function MapSettings({ days, weekday, onDayChange, halls, data, b
   selectedRoutes, setSelectedRoutes, hoverLabel, onFocusGenre, genreFocus }: Props) {
   return (
     <MapPanel sx={{
-      position: 'absolute', right: 16, top: 58, pt: 2.5, px: 2, pb: 2,
-      maxHeight: 'calc(100% - 94px)',
-      display: 'flex', flexDirection: 'column',
+      width: '100%', maxHeight: '100%', pt: 2.5, px: 2, pb: 2,
+      display: 'flex', flexDirection: 'column', pointerEvents: 'auto',
       '& > *': { flexShrink: 0 },
     }}>
       <MapSection><DaySettings days={days} weekday={weekday} onDayChange={onDayChange} /></MapSection>

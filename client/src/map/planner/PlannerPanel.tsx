@@ -1,7 +1,10 @@
 import { useState } from 'react'
-import { Alert, Box, Button, LinearProgress, Switch, Typography } from '@mui/material'
+import type { ReactNode } from 'react'
+import { Alert, Box, Button, LinearProgress, Switch, Typography, useMediaQuery } from '@mui/material'
+import type { SxProps, Theme } from '@mui/material'
 import { hallRouteColor } from '../hall/HallMapLayer'
-import CollapsibleMapPanel from '../ui/CollapsibleMapPanel'
+import MapAccordion from '../ui/MapAccordion'
+import MapPanel from '../ui/MapPanel'
 import MapSection from '../ui/MapSection'
 import MapSwitch from '../ui/MapSwitch'
 import type { PlannerSide } from './navigation'
@@ -23,8 +26,7 @@ export interface RouteSaveError {
 }
 
 interface Props {
-  open: boolean
-  onToggle: () => void
+  routeList?: ReactNode
   routeEnabled: boolean
   routeDisabled: boolean
   onRouteChange: (enabled: boolean) => void
@@ -48,25 +50,61 @@ interface Props {
   favoritesReady: boolean
 }
 
-export default function PlannerPanel({ open, onToggle, routeEnabled, routeDisabled, onRouteChange,
+function PanelAccordion({ id, controlsId, label, mobile, children, detailsSx }: {
+  id: string; controlsId: string; label: string; mobile: boolean; children: ReactNode; detailsSx?: SxProps<Theme>
+}) {
+  const [expanded, setExpanded] = useState(true)
+  return <>
+    {!mobile && <Typography id={id} variant="body2" sx={{ px: 0.5, py: 0.5 }}>{label}</Typography>}
+    <MapAccordion id={mobile ? id : `${id}-mobile`} controlsId={controlsId} label={label}
+      expanded={!mobile || expanded} onChange={setExpanded} hideSummary={!mobile} detailsSx={detailsSx}>
+      {children}
+    </MapAccordion>
+  </>
+}
+
+function ColumnToggle({ label, open, onToggle, controlsId }: {
+  label: string; open: boolean; onToggle: () => void; controlsId: string
+}) {
+  return <Button size="small" aria-label={`${open ? '收起' : '展开'} ${label}`}
+    aria-expanded={open} aria-controls={controlsId} onClick={onToggle}
+    sx={{ minWidth: 24, width: 24, height: 48, mt: 1, p: 0, flexShrink: 0,
+      borderRadius: '0 4px 4px 0', bgcolor: 'background.paper', color: 'text.primary',
+      boxShadow: 4, pointerEvents: 'auto', '&:hover': { bgcolor: 'action.hover' },
+      '@media (max-width: 700px)': { display: 'none' } }}>
+    <Box sx={{ width: 8, height: 8, borderTop: '1.5px solid', borderRight: '1.5px solid',
+      transform: open ? 'rotate(-135deg)' : 'rotate(45deg)' }} />
+  </Button>
+}
+
+export default function PlannerPanel({ routeList, routeEnabled, routeDisabled, onRouteChange,
   routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
   calculationDisabled, hasRoute, onCalculate, issue, stops, favorites, favoritesReady }: Props) {
   const [statisticsOptions, setStatisticsOptions] = useState({ halls: true, genres: true, colours: true, allFavorites: false })
-  const showStatistics = open && favoritesReady && (statisticsOptions.allFavorites || (routeEnabled && routeLoad === 'ready'))
+  const [plannerColumnOpen, setPlannerColumnOpen] = useState(true)
+  const [routeColumnOpen, setRouteColumnOpen] = useState(true)
+  const mobile = useMediaQuery('(max-width: 700px)')
+  const showStatistics = favoritesReady && (statisticsOptions.allFavorites || (routeEnabled && routeLoad === 'ready'))
   const color = side === '東' ? hallRouteColor('東')
     : `linear-gradient(90deg, ${hallRouteColor('西')} 50%, ${hallRouteColor('南')} 50%)`
-  return <Box sx={{ display: 'flex', flexDirection: 'column', flex: showStatistics ? '0 1 300px' : '0 0 auto',
-    minWidth: 0, maxWidth: 300, height: '100%', minHeight: 0, gap: 1,
-    '@media (max-width: 700px)': { justifyContent: 'flex-end', minWidth: showStatistics ? 'min(180px, 100%)' : 0 } }}>
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', minHeight: 0, flex: '0 1 auto',
-      '@media (max-width: 700px)': { alignItems: 'flex-end' } }}>
-      <CollapsibleMapPanel id="map-planner-panel" label="planner" open={open} onToggle={onToggle}>
+  return <Box sx={{ display: 'flex', flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 1,
+    width: 'fit-content', maxWidth: '100%', height: '100%', minHeight: 0,
+    '@media (max-width: 700px)': { flexDirection: 'column', width: '100%', height: 'auto', maxHeight: '100%',
+      overflowY: 'auto', pointerEvents: 'auto' } }}>
+    <Box sx={{ display: 'flex', width: plannerColumnOpen ? 240 : 24,
+      flex: plannerColumnOpen ? '0 1 240px' : '0 0 24px', minWidth: 0, maxHeight: '100%',
+      '@media (max-width: 700px)': { width: '100%', flex: '0 0 auto', maxHeight: 'none' } }}>
+    <Box id="map-planner-column" sx={{ display: plannerColumnOpen ? 'flex' : 'none', flexDirection: 'column',
+      gap: 1, flex: '1 1 0', minWidth: 0, maxHeight: '100%', overflowY: 'auto', pointerEvents: 'auto',
+      '@media (max-width: 700px)': { display: 'flex', maxHeight: 'none', overflow: 'visible' } }}>
+    <MapPanel sx={{ width: '100%', p: 1, overflow: 'visible', flexShrink: 0 }}>
+      <PanelAccordion id="map-planner-label" controlsId="map-planner-panel" label="planner" mobile={mobile}
+        detailsSx={{ p: 0.5 }}>
         <Box role="group" aria-labelledby="map-planner-label">
-          <Typography id="map-planner-label" variant="body2" sx={{ px: 0.5 }}>planner</Typography>
           <MapSwitch label="route" checked={routeEnabled} disabled={routeDisabled} onChange={onRouteChange} />
           {routeEnabled && <Box>
-            <MapSwitch label="脉冲效果" checked={routePulsesEnabled} onChange={onRoutePulsesChange} />
+            <MapSwitch label="route fx" checked={routePulsesEnabled} onChange={onRoutePulsesChange} />
           </Box>}
           {routeEnabled && routeLoad === 'loading' && <LinearProgress aria-label="加载路线" />}
           {routeEnabled && routeLoadError && <Alert severity="warning" action={<Button size="small"
@@ -99,9 +137,31 @@ export default function PlannerPanel({ open, onToggle, routeEnabled, routeDisabl
             <StatisticsControls options={statisticsOptions} onChange={setStatisticsOptions} />
           </MapSection>
         </Box>
-      </CollapsibleMapPanel>
+      </PanelAccordion>
+    </MapPanel>
+    {showStatistics && <MapPanel sx={{ width: '100%', p: 1, overflow: 'visible', flexShrink: 0 }}>
+      <PanelAccordion id="map-statistics-panel-label" controlsId="map-statistics-panel" label="统计" mobile={mobile}
+        detailsSx={{ p: 0.5 }}>
+        <RouteStatistics stops={stops} favorites={favorites} ready colours={colours} options={statisticsOptions} />
+      </PanelAccordion>
+    </MapPanel>}
     </Box>
-    {showStatistics &&
-      <RouteStatistics stops={stops} favorites={favorites} ready colours={colours} options={statisticsOptions} />}
+    <ColumnToggle label="planner" open={plannerColumnOpen} controlsId="map-planner-column"
+      onToggle={() => setPlannerColumnOpen(open => !open)} />
+    </Box>
+    {routeList && <Box sx={{ display: 'flex', width: routeColumnOpen ? 240 : 24,
+      flex: routeColumnOpen ? '0 1 240px' : '0 0 24px', minWidth: 0,
+      '@media (max-width: 700px)': { width: '100%', flex: '0 0 auto' } }}>
+    <MapPanel id="map-route-column" sx={{ display: routeColumnOpen ? 'block' : 'none', flex: '1 1 0',
+      minWidth: 0, p: 1, overflow: 'visible', pointerEvents: 'auto',
+      '@media (max-width: 700px)': { display: 'block' } }}>
+      <PanelAccordion id="map-route-list-label" controlsId="map-route-list" label="route 列表" mobile={mobile}
+        detailsSx={{ p: 0 }}>
+        {routeList}
+      </PanelAccordion>
+    </MapPanel>
+    <ColumnToggle label="route 列表" open={routeColumnOpen} controlsId="map-route-column"
+      onToggle={() => setRouteColumnOpen(open => !open)} />
+    </Box>}
   </Box>
 }

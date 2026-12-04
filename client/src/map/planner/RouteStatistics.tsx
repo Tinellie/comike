@@ -1,7 +1,6 @@
 import { Alert, Box, Button, Divider, LinearProgress, Typography } from '@mui/material'
 import type { MapFavorite } from '../../booths/api'
 import type { RouteListStop } from '../ComiketMapLayer'
-import MapPanel from '../ui/MapPanel'
 import { routeStatistics } from './statistics'
 import type { StatisticsGroup } from './statistics'
 import type { StatisticsOptions } from './StatisticsControls'
@@ -63,11 +62,7 @@ export default function RouteStatistics({ stops, favorites, ready, colours, opti
       { halls: false, genres: false, colours: showColours, allFavorites: options.allFavorites })
     : result
   const error = summary?.error ?? result?.error
-  return <MapPanel component="section" aria-label="路线统计" sx={{
-    width: '100%', minWidth: 0, minHeight: 0, maxHeight: '45%', flex: '0 1 auto',
-    mt: 'auto', p: 1.5, display: 'grid', gap: 0.5, pointerEvents: 'auto',
-    '@media (max-width: 700px)': { mt: 0 },
-  }}>
+  return <Box component="section" aria-label="路线统计" sx={{ display: 'grid', gap: 0.5 }}>
     {ready && hasBooths && showColours && !colourConfig && <LinearProgress aria-label="加载颜色顺序" />}
     {ready && hasBooths && showColours && colourConfig?.error && <Alert severity="warning"
       action={<Button size="small" onClick={retry}>重试</Button>}>{colourConfig.error}</Alert>}
@@ -78,5 +73,5 @@ export default function RouteStatistics({ stops, favorites, ready, colours, opti
       ? <Button size="small" onClick={retry}>重试</Button> : undefined}>{error}</Alert>}
     {grouped && result?.groups.map(group => <Group key={group.key} group={group} genre={showGenres && !showHalls}
       hallHeading={showHalls && showGenres} showColours={showColours} />)}
-  </MapPanel>
+  </Box>
 }
