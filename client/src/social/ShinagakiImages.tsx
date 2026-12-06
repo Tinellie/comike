@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, LinearProgress, Stack, Typography } from '@mui/material'
-import ImageGallery from './ImageGallery'
+import HorizontalImageGallery from './HorizontalImageGallery'
 import type { SocialGallery } from './api'
 import { useShinagaki } from './shinagakiContext'
 
@@ -49,10 +48,14 @@ export default function ShinagakiImages({ boothId }: { boothId: string }) {
   }, [boothId, retry, refreshIndicators])
 
   if (!loading && !error && !gallery?.images.length) return null
-  return <Stack spacing={1}>
-    <Typography variant="subtitle2">品書</Typography>
-    {loading && <LinearProgress aria-label="同步品书" />}
-    {error && <Alert severity="error" action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
-    {gallery && <ImageGallery images={gallery.images} label="品書" reserveSpace={gallery.images.length > 0} large />}
-  </Stack>
+  return <HorizontalImageGallery
+    title="品書"
+    images={gallery?.images ?? []}
+    label="品書"
+    reserveSpace={(gallery?.images.length ?? 0) > 0}
+    loading={loading}
+    loadingLabel="同步品书"
+    error={error}
+    onRetry={() => { setError(null); setRetry(value => value + 1) }}
+  />
 }
