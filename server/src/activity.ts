@@ -147,6 +147,7 @@ function describe(req: Request): { action: string; detail: string } | null {
     if (req.method === 'GET' && /^live\/booths\/\d+$/.test(rest)) return { action: '加载画廊', detail: `${provider} booth ${rest.split('/').at(-1)}` }
     if (req.method === 'POST' && rest === 'start') return { action: '批量图片', detail: provider }
     if (req.method === 'POST' && rest === 'shinagaki/start') return { action: '品书检测', detail: '批量' }
+    if (req.method === 'POST' && rest === 'shinagaki/history/clear') return { action: '品书检测', detail: '清除历史记录' }
     if (req.method === 'POST' && /^shinagaki\/booths\/\d+$/.test(rest)) return { action: '品书检测', detail: `booth ${rest.split('/').at(-1)}` }
   }
   if (req.method === 'POST' && path === '/api/import/twitter/start') return { action: '导入关注', detail: 'Twitter' }

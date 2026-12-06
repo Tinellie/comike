@@ -1,10 +1,16 @@
-import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '../../db/index.js'
-import { booths, imagesTwitter, socialImageLists, userFavorites, users } from '../../db/schema.js'
+import { booths, imagesTwitter, shinagakiHistoryChecks, socialImageLists, userFavorites, users } from '../../db/schema.js'
 import type { TwitterImage } from './source.js'
 
-export interface TwitterBooth { id: string; username: string | null; numberId: string | null; updatedAt: Date | null }
+export interface TwitterBooth {
+  id: string
+  username: string | null
+  numberId: string | null
+  updatedAt: Date | null
+  shinagakiUpdatedAt: Date | null
+}
 export type ShinagakiIndicator = 'history' | 'latest'
 export interface TwitterStore {
   booth(id: string): Promise<TwitterBooth | null>
@@ -12,6 +18,10 @@ export interface TwitterStore {
   favorites(userId: string, missingOnly: boolean): Promise<string[]>
   shinagakiFavorites(userId: string): Promise<string[]>
   shinagakiIndicators(userId: string): Promise<Record<string, ShinagakiIndicator>>
+  markShinagakiLatestChecked(numberId: string, date: Date): Promise<void>
+  hasShinagakiHistoryCheck(numberId: string, eventKey: string): Promise<boolean>
+  markShinagakiHistoryChecked(numberId: string, eventKey: string, date: Date): Promise<void>
+  clearShinagakiHistoryChecks(userId: string): Promise<number>
   resolve(username: string, numberId: string): Promise<void>
   images(numberId: string): Promise<string[]>
   replace(numberId: string, images: TwitterImage[]): Promise<void>
@@ -46,7 +56,8 @@ export class MysqlTwitterStore implements TwitterStore {
   }
   async booth(id: string) {
     const [row] = await this.database.select({
-      id: booths.id, username: booths.twitter_id, numberId: booths.twitter_number_id, updatedAt: booths.twitter_images_updated_at,
+      id: booths.id, username: booths.twitter_id, numberId: booths.twitter_number_id,
+      updatedAt: booths.twitter_images_updated_at, shinagakiUpdatedAt: booths.shinagaki_updated_at,
     }).from(booths).where(eq(booths.id, id)).limit(1)
     return row ?? null
   }
@@ -103,6 +114,34 @@ export class MysqlTwitterStore implements TwitterStore {
       if (indicator) result[row.id] = indicator
     }
     return result
+  }
+  async markShinagakiLatestChecked(numberId: string, date: Date) {
+    await this.database.update(booths).set({ shinagaki_updated_at: date })
+      .where(eq(booths.twitter_number_id, numberId))
+  }
+  async hasShinagakiHistoryCheck(numberId: string, eventKey: string) {
+    const rows = await this.database.select({ eventKey: shinagakiHistoryChecks.event_key })
+      .from(shinagakiHistoryChecks)
+      .where(and(eq(shinagakiHistoryChecks.twitter_number_id, numberId), eq(shinagakiHistoryChecks.event_key, eventKey)))
+      .limit(1)
+    return rows.length > 0
+  }
+  async markShinagakiHistoryChecked(numberId: string, eventKey: string, date: Date) {
+    await this.database.insert(shinagakiHistoryChecks)
+      .values({ twitter_number_id: numberId, event_key: eventKey, checked_at: date })
+      .onDuplicateKeyUpdate({ set: { checked_at: date } })
+  }
+  async clearShinagakiHistoryChecks(userId: string) {
+    const rows = await this.database.selectDistinct({ numberId: booths.twitter_number_id })
+      .from(userFavorites)
+      .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
+      .innerJoin(booths, eq(booths.id, userFavorites.booth_id))
+      .where(and(eq(users.id, userId), isNotNull(userFavorites.colour), isNotNull(booths.twitter_number_id)))
+    const ids = rows.flatMap(row => row.numberId ? [row.numberId] : [])
+    if (!ids.length) return 0
+    const [result] = await this.database.delete(shinagakiHistoryChecks)
+      .where(inArray(shinagakiHistoryChecks.twitter_number_id, ids))
+    return result.affectedRows
   }
   async resolve(username: string, numberId: string) {
     await this.database.update(booths).set({ twitter_number_id: numberId })

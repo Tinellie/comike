@@ -79,7 +79,7 @@ export class MysqlBoothRepository {
       const rows = await tx.select({ id: booths.id }).from(booths).where(filter).for('update')
       if (!rows.length) return []
       const [result] = await tx.update(booths).set({
-        twitter_images_updated_at: null, twitter_number_id: null, twitter_id: twitterId,
+        twitter_images_updated_at: null, shinagaki_updated_at: null, twitter_number_id: null, twitter_id: twitterId,
       }).where(filter)
       if (result.affectedRows !== rows.length) throw new Error('Twitter 补全写入数量不一致')
       return rows.map(({ id }) => ({ id, pixivId, twitterId }))

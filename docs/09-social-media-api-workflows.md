@@ -81,10 +81,10 @@ Rettiwt 的 X 请求由依赖库封装；本项目直接调用的是表中的方
 
 | 代码中的周期 | 日本时间范围（左闭右开） | 清单 provider | 使用方式 |
 | --- | --- | --- | --- |
-| `c108` | 2026-02-16 00:00 ～ 2026-08-17 00:00 | `shinagaki-v2`；读取兼容旧 `shinagaki` | 当前批量检测只检查这个周期；结果显示 `C108` 徽标。 |
-| `latest` | 2026-10-01 00:00 ～ 2027-01-01 00:00 | `shinagaki-new` | 单个社团详情刷新时与 `c108` 一起检查。 |
+| `c108` | 2026-02-16 00:00 ～ 2026-08-17 00:00 | `shinagaki-v2`；读取兼容旧 `shinagaki` | 历史活动，检测后记入 `shinagaki_history_checks`；结果显示 `C108` 徽标。 |
+| `latest` | 2026-10-01 00:00 ～ 2027-01-01 00:00 | `shinagaki-new` | 最新活动，检测时间记录在 `booths.shinagaki_updated_at`，距上次检测超过 1 小时才重检。 |
 
-上面是当前代码写死的时间范围，不会随届数自动滚动。常规清单新鲜期为 10 分钟；C108 截止后，若已经在截止时间后检查过且文件齐全，则复用该历史结果。
+上面是当前代码写死的时间范围，不会随届数自动滚动。两个周期相互独立判断跳过：任意周期已有品书时跳过检测；`latest` 距 `booths.shinagaki_updated_at` 不足 1 小时跳过；历史活动在 `shinagaki_history_checks` 中有记录即永久跳过，直至用户点击“清除历史品书”删除爬取记录。
 
 **例子：**`@circle_a` 在某周期内有三条候选：最新一条无 `品書`，第二条文字含 `お品書き` 且有两张照片，第三条也含 `品書`。结果选择第二条的两张照片，不合并第三条。
 
@@ -113,7 +113,7 @@ Rettiwt 的 X 请求由依赖库封装；本项目直接调用的是表中的方
 | `POST /api/booths/twitter-completion/start`、`GET /api/booths/twitter-completion/status/{jobId}` | 启动和查看 Pixiv → Twitter 补全。 |
 | `GET /api/social/twitter/shinagaki/booths/{boothId}` | 读取该收藏社团已有品书。 |
 | `POST /api/social/twitter/shinagaki/booths/{boothId}` | 刷新该社团的两个品书周期。 |
-| `POST /api/social/twitter/shinagaki/start`、`GET .../status`、`GET .../indicators` | 批量检测 C108 品书、查看进度及收藏的品书标记。 |
+| `POST /api/social/twitter/shinagaki/start`、`GET .../status`、`GET .../indicators`、`POST .../history/clear` | 批量爬取品书、查看进度、获取收藏品书标记及清除历史品书爬取记录。 |
 | `GET /api/social/twitter/shinagaki/images/{artistId}/{filename}` | 读取已保存品书图片，需登录。 |
 | `POST /api/import/twitter/start`、`GET /api/import/twitter/status` | 启动、查询 Twitter 关注导入。 |
 

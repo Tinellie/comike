@@ -38,10 +38,12 @@ export class MysqlJobRepository implements JobRepository {
     const catalogFields = { ...booth }
     delete catalogFields.pixiv_images_updated_at
     delete catalogFields.twitter_images_updated_at
+    delete catalogFields.shinagaki_updated_at
     delete catalogFields.twitter_number_id
     await database().insert(booths).values(catalogFields).onDuplicateKeyUpdate({ set: {
       pixiv_images_updated_at: sql`if(${booths.pixiv_id} <=> ${booth.pixiv_id ?? null}, ${booths.pixiv_images_updated_at}, null)`,
       twitter_images_updated_at: sql`if(lower(${booths.twitter_id}) <=> lower(${booth.twitter_id ?? null}), ${booths.twitter_images_updated_at}, null)`,
+      shinagaki_updated_at: sql`if(lower(${booths.twitter_id}) <=> lower(${booth.twitter_id ?? null}), ${booths.shinagaki_updated_at}, null)`,
       twitter_number_id: sql`if(lower(${booths.twitter_id}) <=> lower(${booth.twitter_id ?? null}), ${booths.twitter_number_id}, null)`,
       ...catalogFields,
     } })

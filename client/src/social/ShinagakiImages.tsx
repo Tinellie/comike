@@ -40,7 +40,7 @@ export default function ShinagakiImages({ boothId }: { boothId: string }) {
       }).finally(() => {
         if (!controller.signal.aborted) {
           setLoading(false)
-          timer = window.setTimeout(refresh, 10 * 60_000 + 1_000)
+          timer = window.setTimeout(refresh, 60 * 60_000 + 1_000)
         }
       })
     }

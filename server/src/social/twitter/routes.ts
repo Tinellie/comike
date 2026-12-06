@@ -51,6 +51,16 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
     service.shinagaki.start(userFor(req).id)
     res.status(202).json(service.shinagaki.status(userFor(req).id))
   })
+  router.post('/shinagaki/history/clear', async (req, res) => {
+    if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
+    const body: unknown = req.body
+    if (Object.keys(req.query).length || (body !== undefined
+      && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length))) {
+      console.warn('Rejected invalid Shinagaki history clear request')
+      res.status(400).json({ message: '清除历史品书参数无效' }); return
+    }
+    res.json(await service.shinagaki.clearHistory(userFor(req).id))
+  })
   router.route('/shinagaki/booths/:id').get(async (req, res) => {
     if (!/^\d{1,32}$/.test(req.params.id)) { res.status(400).json({ message: '社团 ID 无效' }); return }
     if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }

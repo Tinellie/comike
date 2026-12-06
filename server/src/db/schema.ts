@@ -91,6 +91,7 @@ export const booths = mysqlTable('booths', {
   pixiv_images_updated_at: datetime('pixiv_images_updated_at'),
   pixiv_id: varchar('pixiv_id', { length: 32 }),
   twitter_images_updated_at: datetime('twitter_images_updated_at'),
+  shinagaki_updated_at: datetime('shinagaki_updated_at', { fsp: 3 }),
   twitter_number_id: varchar('twitter_number_id', { length: 32 }),
   twitter_id: varchar('twitter_id', { length: 64 }),
   circle_appeal: longtext('circle_appeal'),
@@ -133,6 +134,12 @@ export const socialImageLists = mysqlTable('social_image_lists', {
   checked_at: datetime('checked_at', { fsp: 3 }).notNull(),
   images: json('images').$type<unknown>().notNull(),
 }, table => [primaryKey({ columns: [table.provider, table.artist_id] })])
+
+export const shinagakiHistoryChecks = mysqlTable('shinagaki_history_checks', {
+  twitter_number_id: varchar('twitter_number_id', { length: 32 }).notNull(),
+  event_key: varchar('event_key', { length: 32 }).notNull(),
+  checked_at: datetime('checked_at', { fsp: 3 }).notNull(),
+}, table => [primaryKey({ columns: [table.twitter_number_id, table.event_key] })])
 
 export const imagesTwitter = mysqlTable('images_twitter', {
   image_id: varchar('image_id', { length: 32 }).primaryKey(),

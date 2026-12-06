@@ -169,6 +169,13 @@
       "when": 1796550000000,
       "tag": "0023_twitter_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1796567072031,
+      "tag": "0024_shinagaki_skip_tracking",
+      "breakpoints": true
     }
   ]
 }
