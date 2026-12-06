@@ -176,6 +176,13 @@
       "when": 1796567072031,
       "tag": "0024_shinagaki_skip_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1796571581554,
+      "tag": "0025_global_settings_and_twitterapi_io",
+      "breakpoints": true
     }
   ]
 }

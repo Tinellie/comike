@@ -12,6 +12,11 @@ import { createApp } from '../src/app.js'
 import { tokenHash } from '../src/auth/routes.js'
 import { MemoryAuthStore } from './authFixture.js'
 import { normalizeTwitterApiKey, RettiwtSource, TwitterAccessError } from '../src/social/twitter/source.js'
+import { TwitterToolkit } from '../src/social/twitter/toolkit.js'
+import { aggregateTwitterApiIoMetrics } from '../src/social/twitter/apiIoLogs.js'
+import type { TwitterApiIoLogEntry, TwitterApiIoLogRecord, TwitterApiIoLogStore } from '../src/social/twitter/apiIoLogs.js'
+import { roundUpCreditsToThousand } from '../src/globalSettings.js'
+import type { GlobalSettings, GlobalSettingsStore } from '../src/globalSettings.js'
 import { TwitterQuotaError } from '../src/social/twitter/accounts.js'
 import type { TwitterClient, TwitterImage, TwitterSource } from '../src/social/twitter/source.js'
 import { TwitterService } from '../src/social/twitter/service.js'
@@ -90,100 +95,192 @@ async function finished(service: TwitterService) {
   throw new Error('Twitter job did not finish')
 }
 
-test('品書 search filters keyword, dates, media, replies and retweets and caps eligible posts at 30', async () => {
+test('品書 search uses twitterapi.io, filters dates/media/replies/retweets, tracks credits and records caller summary', async () => {
   const tweet = (id: string, text: string,
     date = new Date(Date.parse('2026-08-16T14:59:59Z') - Number(id) * 1000).toISOString(), type = 'photo') => ({
-    id, fullText: text, createdAt: date, tweetBy: { id: '11' },
-    raw: { legacy: { extended_entities: { media: [
+    id, text, createdAt: date, author: { id: '11', userName: 'artist' },
+    extendedEntities: { media: [
       { id_str: `${id}1`, media_url_https: `https://pbs.twimg.com/media/${id}1.jpg`, type },
       { id_str: `${id}2`, media_url_https: `https://pbs.twimg.com/media/${id}2.jpg`, type },
-    ] } } },
+    ] },
   })
-  const client: TwitterClient = {
-    async details() { return { id: '11' } },
-    async media() { throw new Error('not used') },
-    async search(filter, count, cursor) {
-      assert.deepEqual(filter.fromUsers, ['artist'])
-      assert.equal(filter.startDate.toISOString(), '2026-02-15T15:00:00.000Z')
-      assert.equal(filter.endDate.toISOString(), '2026-08-16T15:00:00.000Z')
-      assert.equal(filter.top, false)
-      assert.deepEqual(filter.includeWords, ['filter:media'])
-      assert.deepEqual(filter.optionalWords, ['お品書き', '品書き', 'お品書', '品書'])
-      assert.deepEqual(filter.excludeWords, ['filter:retweets'])
-      assert.equal(filter.onlyOriginal, true)
-      assert.equal(count, 20)
-      if (!cursor) return { list: [
-        tweet('1', '品書', '2026-08-16T15:00:00Z'),
-        tweet('2', '品書', '2026-02-15T14:59:59Z'),
-        { ...tweet('3', '品書'), replyTo: '99' },
-        { ...tweet('4', '品書'), retweetedTweet: {} },
-        { ...tweet('5', '品書'), raw: { legacy: {} } },
-        tweet('6', '品書', undefined, 'video'),
-      ], next: 'page2' }
-      return { list: [tweet('13', '品書', '2026-02-15T15:00:00Z')], next: '' }
+  let settings: GlobalSettings = {
+    activityLogEnabled: false, twitterApiIoCredits: null, twitterApiIoMaxCredits: null, twitterApiIoCreditsUpdatedAt: null,
+  }
+  const settingsStore: GlobalSettingsStore = {
+    async read() { return { ...settings } },
+    async setActivityLogEnabled(enabled) { settings.activityLogEnabled = enabled },
+    async updateTwitterApiIoCredits(credits, maxCredits, updatedAt = new Date()) {
+      settings = {
+        ...settings, twitterApiIoCredits: credits,
+        twitterApiIoMaxCredits: maxCredits ?? settings.twitterApiIoMaxCredits ?? roundUpCreditsToThousand(credits),
+        twitterApiIoCreditsUpdatedAt: updatedAt,
+      }
+      return { ...settings }
     },
   }
-  const source = new RettiwtSource({}, client)
+  const recorded: TwitterApiIoLogRecord[] = []
+  const logStore: TwitterApiIoLogStore = {
+    async record(entry: TwitterApiIoLogEntry) {
+      recorded.push({ ...entry, id: recorded.length + 1, errorMessage: entry.errorMessage ?? null })
+    },
+    async since() { return [...recorded] },
+    async recent() { return [...recorded] },
+  }
+  let balance = 12345
+  let handler!: (url: URL) => Response
+  const toolkit = new TwitterToolkit(
+    { twitterApiIoKey: 'test-api-io-key', apiIoMinIntervalMs: 0, globalSettings: settingsStore, apiIoLogs: logStore, now: () => new Date('2026-12-06T12:00:00Z') },
+    { async details() { return { id: '11' } }, async media() { throw new Error('not used') } },
+    async (input, init) => {
+      const url = new URL(String(input))
+      assert.equal(new Headers(init?.headers).get('x-api-key'), 'test-api-io-key')
+      if (url.pathname === '/oapi/my/info') return Response.json({ recharge_credits: 0, total_bonus_credits: balance })
+      return handler(url)
+    },
+  )
+  await toolkit.initializeTwitterApiIoCredits()
+  assert.equal(settings.twitterApiIoCredits, 12345)
+  assert.equal(settings.twitterApiIoMaxCredits, 13000)
+
+  const source = new RettiwtSource({ toolkit })
   const signal = new AbortController().signal
-  assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['131', '132'])
-  client.search = async () => ({
-    list: [...Array.from({ length: 30 }, (_, i) => tweet(String(i + 1), 'other')), tweet('31', '品書')], next: '',
+
+  handler = url => {
+    const query = url.searchParams.get('query') ?? ''
+    assert.match(query, /from:artist/)
+    assert.match(query, /\(お品書き OR 品書き OR お品書 OR 品書\)/)
+    assert.match(query, /filter:media/)
+    assert.match(query, /-filter:retweets/)
+    assert.match(query, /-filter:replies/)
+    assert.match(query, /since_time:1771167600/)
+    assert.match(query, /until_time:1786892400/)
+    assert.equal(url.searchParams.get('queryType'), 'Latest')
+    balance -= 30
+    if (!url.searchParams.get('cursor')) return Response.json({
+      tweets: [
+        tweet('1', '品書', '2026-08-16T15:00:00Z'),
+        tweet('2', '品書', '2026-02-15T14:59:59Z'),
+        { ...tweet('3', '品書'), inReplyToId: '99', isReply: true },
+        { ...tweet('4', '品書'), retweeted_tweet: {}, isRetweet: true },
+        { ...tweet('5', '品書'), extendedEntities: null },
+        tweet('6', '品書', undefined, 'video'),
+      ],
+      has_next_page: true, next_cursor: 'page2',
+    })
+    return Response.json({ tweets: [tweet('13', '品書', '2026-02-15T15:00:00Z')], has_next_page: false, next_cursor: '' })
+  }
+  assert.deepEqual((await source.shinagaki('artist', '11', signal, 'c108', '搜索 @artist 的 C108 品书')).map(image => image.id), ['131', '132'])
+  assert.equal(settings.twitterApiIoCredits, 12285)
+  assert.equal(recorded.length, 1)
+  assert.equal(recorded[0]!.summary, '搜索 @artist 的 C108 品书')
+  assert.equal(recorded[0]!.creditsUsed, 60)
+  assert.equal(recorded[0]!.status, 'succeeded')
+  assert.equal(recorded[0]!.resultCount, 7)
+
+  handler = () => Response.json({
+    tweets: [...Array.from({ length: 30 }, (_, i) => tweet(String(i + 1), 'other')), tweet('31', '品書')],
+    has_next_page: false, next_cursor: '',
   })
   assert.deepEqual(await source.shinagaki('artist', '11', signal), [])
-  client.search = async () => ({
-    list: [...Array.from({ length: 29 }, (_, i) => tweet(String(i + 1), 'other')), tweet('30', '品書')], next: '',
+
+  handler = () => Response.json({
+    tweets: [...Array.from({ length: 29 }, (_, i) => tweet(String(i + 1), 'other')), tweet('30', '品書')],
+    has_next_page: false, next_cursor: '',
   })
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['301', '302'])
-  client.search = async () => ({
-    list: [
-      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 1), '品書'), replyTo: '99' })),
-      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 31), '品書'), raw: { legacy: {} } })),
+
+  handler = () => Response.json({
+    tweets: [
+      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 1), '品書'), inReplyToId: '99' })),
+      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 31), '品書'), extendedEntities: null })),
       tweet('61', '品書', '2026-03-01T00:00:00Z'),
       tweet('62', '品書', '2026-04-01T00:00:00Z'),
-    ], next: '',
+    ],
+    has_next_page: false, next_cursor: '',
   })
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['621', '622'])
-  client.search = async filter => {
-    assert.deepEqual(filter.fromUsers, ['artist'])
-    assert.equal(filter.startDate.toISOString(), '2026-09-30T15:00:00.000Z')
-    assert.equal(filter.endDate.toISOString(), '2026-12-31T15:00:00.000Z')
-    assert.deepEqual(filter.includeWords, ['filter:media'])
-    assert.deepEqual(filter.optionalWords, ['お品書き', '品書き', 'お品書', '品書'])
-    assert.deepEqual(filter.excludeWords, ['filter:retweets'])
-    assert.equal(filter.onlyOriginal, true)
-    return { list: [
-      tweet('71', '品書', '2026-09-30T14:59:59Z'),
-      tweet('72', '品書', '2026-09-30T15:00:00Z'),
-      tweet('73', '品書', '2026-12-31T14:59:59Z'),
-      tweet('74', '品書', '2026-12-31T15:00:00Z'),
-    ], next: '' }
+
+  handler = url => {
+    const query = url.searchParams.get('query') ?? ''
+    assert.match(query, /since_time:1790780400/)
+    assert.match(query, /until_time:1798729200/)
+    return Response.json({
+      tweets: [
+        tweet('71', '品書', '2026-09-30T14:59:59Z'),
+        tweet('72', '品書', '2026-09-30T15:00:00Z'),
+        tweet('73', '品書', '2026-12-31T14:59:59Z'),
+        tweet('74', '品書', '2026-12-31T15:00:00Z'),
+      ],
+      has_next_page: false, next_cursor: '',
+    })
   }
   assert.deepEqual((await source.shinagaki('artist', '11', signal, 'latest')).map(image => image.id), ['731', '732'])
-  client.search = async () => ({ list: [tweet('1', 'other')], next: 'same' })
+
+  let pageCalls = 0
+  handler = () => {
+    pageCalls++
+    if (pageCalls === 1) return new Response(null, { status: 503 })
+    return Response.json({
+      tweets: [tweet('88', 'C108お品書き', '2026-08-11T08:05:26Z')],
+      has_next_page: true, next_cursor: 'unneeded-page-2',
+    })
+  }
+  assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['881', '882'])
+  assert.equal(pageCalls, 2, 'Retry transient HTTP 503 and stop after page 1 once a matching shinagaki photo is found')
+
+  handler = () => Response.json({ tweets: [tweet('1', 'other')], has_next_page: true, next_cursor: 'same' })
   await assert.rejects(source.shinagaki('artist', '11', signal), /分页无进展/)
+  assert.equal(recorded.at(-1)!.status, 'failed')
+})
+
+test('TwitterAPI.io metrics aggregate 24h and 1h buckets with calls and credits', () => {
+  const now = new Date('2026-12-06T12:23:00Z')
+  const records: TwitterApiIoLogRecord[] = [
+    { id: 1, summary: 'a', createdAt: new Date('2026-12-06T12:21:00Z'), creditsUsed: 30, status: 'succeeded', resultCount: 2, errorMessage: null },
+    { id: 2, summary: 'b', createdAt: new Date('2026-12-06T12:22:00Z'), creditsUsed: 15, status: 'succeeded', resultCount: 0, errorMessage: null },
+    { id: 3, summary: 'c', createdAt: new Date('2026-12-06T11:30:00Z'), creditsUsed: 45, status: 'failed', resultCount: 0, errorMessage: 'err' },
+    { id: 4, summary: 'old', createdAt: new Date('2026-12-05T10:00:00Z'), creditsUsed: 99, status: 'succeeded', resultCount: 1, errorMessage: null },
+  ]
+  const day = aggregateTwitterApiIoMetrics(records, '24h', now)
+  assert.equal(day.buckets.length, 24)
+  assert.equal(day.totalCalls, 3)
+  assert.equal(day.totalCredits, 90)
+  assert.equal(day.buckets.at(-1)!.calls, 2)
+  assert.equal(day.buckets.at(-1)!.credits, 45)
+  const hour = aggregateTwitterApiIoMetrics(records, '1h', now)
+  assert.equal(hour.buckets.length, 12)
+  assert.equal(hour.totalCalls, 3)
+  assert.equal(hour.totalCredits, 90)
+  assert.equal(roundUpCreditsToThousand(0), 0)
+  assert.equal(roundUpCreditsToThousand(1), 1000)
+  assert.equal(roundUpCreditsToThousand(5000), 5000)
+  assert.equal(roundUpCreditsToThousand(5001), 6000)
 })
 
 test('品書 search failures, invalid pages and safety limits never become empty successful results', async () => {
-  const client: TwitterClient = {
+  let handler: (url: URL) => Promise<Response> | Response = () => { throw { code: 'ECONNRESET' } }
+  const source = new RettiwtSource({ twitterApiIoKey: 'test-key', apiIoMinIntervalMs: 0 }, {
     async details() { return { id: '11' } },
     async media() { throw new Error('not used') },
-    async search() { throw { code: 'ECONNRESET' } },
-  }
-  const source = new RettiwtSource({}, client)
+  }, async input => {
+    const url = new URL(String(input))
+    if (url.pathname === '/oapi/my/info') return Response.json({ recharge_credits: 1000 })
+    return handler(url)
+  })
   const signal = new AbortController().signal
   await assert.rejects(source.shinagaki('artist', '11', signal), /ECONNRESET/)
   const controller = new AbortController()
   controller.abort()
   await assert.rejects(source.shinagaki('artist', '11', controller.signal), { name: 'AbortError' })
-  client.search = async () => ({
-    list: [{ id: '1', fullText: '品書', createdAt: 'invalid', tweetBy: { id: '11' }, raw: {} }], next: '',
+  handler = () => Response.json({
+    tweets: [{ id: '1', text: '品書', createdAt: 'invalid', author: { id: '11' } }], has_next_page: false, next_cursor: '',
   })
   await assert.rejects(source.shinagaki('artist', '11', signal), /推文格式无效/)
   let calls = 0
-  client.search = async () => ({
-    list: [{
-      id: String(++calls), fullText: 'other', createdAt: '2026-05-01T00:00:00Z', tweetBy: { id: '11' }, raw: {},
-    }], next: String(calls),
+  handler = () => Response.json({
+    tweets: [{ id: String(++calls), text: 'other', createdAt: '2026-05-01T00:00:00Z', author: { id: '11' } }],
+    has_next_page: true, next_cursor: String(calls),
   })
   await assert.rejects(source.shinagaki('artist', '11', signal), /分页超过安全上限/)
   assert.equal(calls, 100)
@@ -785,20 +882,21 @@ test('Twitter search 404 stops both event checks without saving a successful C10
   const { root, store, listStore } = await fixture(t)
   store.row.numberId = '11'
   let calls = 0
-  const source = new RettiwtSource({}, {
+  const source = new RettiwtSource({ twitterApiIoKey: 'test-key', apiIoMinIntervalMs: 0 }, {
     async details() { throw { response: { status: 404 } } },
     async media() { return { list: [], next: '' } },
-    async search() {
-      calls++
-      throw { response: { status: 404, data: 'must-not-log' }, config: { secret: 'must-not-log' } }
-    },
+  }, async input => {
+    const url = new URL(String(input))
+    if (url.pathname === '/oapi/my/info') return Response.json({ recharge_credits: 1000 })
+    calls++
+    return new Response('must-not-log', { status: 404 })
   })
   t.after(() => source.close())
   const service = new ShinagakiService(store, source, new PixivStorage(root, 'shinagaki'), listStore)
   t.after(() => service.close())
   await assert.rejects(service.gallery('owner', '1', true), error => {
     assert.ok(error instanceof TwitterAccessError)
-    assert.match(error.message, /搜索暂不可用.*HTTP 404/)
+    assert.match(error.message, /搜索接口不可用.*HTTP 404/)
     assert.ok(!error.stack?.includes('must-not-log'))
     return true
   })

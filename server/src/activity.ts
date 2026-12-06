@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { join } from 'node:path'
 import type { Request, RequestHandler } from 'express'
 import type { AuthUser } from './auth/repository.js'
+import type { GlobalSettingsStore } from './globalSettings.js'
 
 type Provider = 'pixiv' | 'twitter'
 interface Activity {
@@ -18,15 +19,17 @@ interface Activity {
 const context = new AsyncLocalStorage<Activity>()
 
 function clean(value: string) {
-  return value.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').slice(0, 200)
+  return value.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').slice(0, 500)
 }
 
 export class ActivityLog {
   private readonly file: string
   private readonly setting: string
+  private readonly settingsStore: GlobalSettingsStore | undefined
   enabled = false
 
-  constructor(directory: string) {
+  constructor(directory: string, settingsStore?: GlobalSettingsStore) {
+    this.settingsStore = settingsStore
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     this.file = join(directory, 'activity.log')
     this.setting = join(directory, 'settings.json')
@@ -39,11 +42,24 @@ export class ActivityLog {
     }
   }
 
+  async syncFromStore() {
+    if (!this.settingsStore) return
+    const settings = await this.settingsStore.read()
+    if (!settings.activityLogEnabled && this.enabled) {
+      await this.settingsStore.setActivityLogEnabled(true)
+    } else {
+      this.enabled = settings.activityLogEnabled
+    }
+  }
+
   setEnabled(enabled: boolean) {
     const temporary = `${this.setting}.tmp`
     writeFileSync(temporary, JSON.stringify({ enabled }) + '\n', { mode: 0o600 })
     renameSync(temporary, this.setting)
     this.enabled = enabled
+    if (this.settingsStore) void this.settingsStore.setActivityLogEnabled(enabled).catch(error => {
+      console.error('Failed to persist activity log setting:', error)
+    })
   }
 
   write(username: string, marker: string, detail: string) {
@@ -100,6 +116,15 @@ export function recordUpstream(provider: Provider, operation: string) {
   const counts = activity.counts.get(provider) ?? new Map<string, number>()
   counts.set(operation, (counts.get(operation) ?? 0) + 1)
   activity.counts.set(provider, counts)
+}
+
+export function recordActivityDetail(marker: string, detail: string) {
+  const activity = context.getStore()
+  if (activity) {
+    activity.log.write(activity.username, marker, detail)
+  } else {
+    console.info(`${marker} ${clean(detail)}`)
+  }
 }
 
 export function trackActivityTask<T>(task: Promise<T>): Promise<T> {

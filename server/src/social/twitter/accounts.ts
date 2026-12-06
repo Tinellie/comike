@@ -46,13 +46,6 @@ export function refill(count: number, last: Date, interval: number, now: Date) {
   return { count: remaining, at: remaining === 0 ? now : new Date(last.getTime() + steps * interval) }
 }
 
-export function adjustUsage(count: number, locked: boolean, last: Date, delta: number, now: Date) {
-  const state = refill(count, last, accountInterval, now)
-  const nextCount = Math.max(0, Math.min(1000, state.count + delta))
-  const nextLocked = nextCount >= 30 || (locked && nextCount >= 20)
-  return { count: nextCount, locked: nextLocked, at: nextCount === 0 ? now : state.at }
-}
-
 export class TwitterAccountPool {
   private readonly encryptionKey: Buffer
   private initialized: Promise<void> | undefined
@@ -224,22 +217,6 @@ export class TwitterAccountPool {
       await connection.execute(
         'UPDATE twitter_accounts SET api_key = ?, enabled = ? WHERE id = ?',
         [changed ? this.encrypt(key!) : row.api_key, enabled, id])
-      await connection.commit()
-    } catch (error) { await connection.rollback(); throw error } finally { connection.release() }
-  }
-
-  async adjustUsage(id: number, delta: number) {
-    await this.ensure()
-    const connection: PoolConnection = await this.database().getConnection()
-    try {
-      await connection.beginTransaction()
-      const [rows] = await connection.execute<AccountRow[]>(`SELECT ${accountColumns} FROM twitter_accounts WHERE id = ? FOR UPDATE`, [id])
-      const row = rows[0]
-      if (!row) throw new Error('Twitter account not found')
-      const next = adjustUsage(row.usage_count, Boolean(row.locked), utcDate(row.refill_at), delta, new Date())
-      await connection.execute(
-        'UPDATE twitter_accounts SET usage_count = ?, locked = ?, refill_at = ? WHERE id = ?',
-        [next.count, next.locked, utcString(next.at), id])
       await connection.commit()
     } catch (error) { await connection.rollback(); throw error } finally { connection.release() }
   }

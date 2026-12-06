@@ -145,7 +145,9 @@ export class ShinagakiService {
       }
       return false
     }
-    const fetched = skipSearch ? [] : await this.source.shinagaki(username, numberId, this.controller.signal, period)
+    const periodLabel = period === 'c108' ? 'C108 历史' : '最新'
+    const summary = `搜索 @${username} (booth ${boothId}) 的${periodLabel}品书`
+    const fetched = skipSearch ? [] : await this.source.shinagaki(username, numberId, this.controller.signal, period, summary)
     const candidate = fetched[0]
     const previous = cached?.images[0]
     const older = candidate && previous?.publishedAt && previous.tweetId

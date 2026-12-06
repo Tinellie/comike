@@ -32,6 +32,7 @@ import type { TwitterCompletionService } from './social/pixiv/twitterCompletion.
 import { twitterCompletionRouter } from './social/pixiv/twitterCompletionRoutes.js'
 import { ActivityLog, activityMiddleware } from './activity.js'
 import { TwitterAccountPool } from './social/twitter/accounts.js'
+import type { TwitterToolkit } from './social/twitter/toolkit.js'
 import { adminRouter } from './social/twitter/adminRoutes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
@@ -63,13 +64,14 @@ export interface AppOptions {
   twitterCompletion?: TwitterCompletionService
   activity?: ActivityLog
   twitterAccounts?: TwitterAccountPool
+  twitterToolkit?: TwitterToolkit
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -124,7 +126,7 @@ export function createApp({
     const identity = twitterAccounts.middleware(auth.currentUser)
     app.use('/api/social/twitter', identity)
     app.use('/api/import/twitter', identity)
-    app.use('/api/admin', auth.requireAdmin, originCheck, adminRouter(twitterAccounts, auth.userFor))
+    app.use('/api/admin', auth.requireAdmin, originCheck, adminRouter(twitterAccounts, auth.userFor, twitterToolkit))
   }
   if (twitterCompletion) app.use('/api/booths/twitter-completion', auth.requireUser,
     (req, res, next) => {

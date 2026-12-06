@@ -8,6 +8,31 @@ export interface TwitterAccountStatus {
   warningAt: string | null
 }
 
+export interface TwitterApiIoCreditStatus {
+  configured: boolean
+  credits: number | null
+  maxCredits: number | null
+  updatedAt: string | null
+}
+
+export type TwitterApiIoMetricsRange = '24h' | '1h'
+
+export interface TwitterApiIoMetrics {
+  range: TwitterApiIoMetricsRange
+  totalCalls: number
+  totalCredits: number
+  buckets: { label: string; startAt: string; calls: number; credits: number }[]
+  recent: {
+    id: number
+    summary: string
+    createdAt: string
+    creditsUsed: number
+    status: 'succeeded' | 'failed'
+    resultCount: number
+    errorMessage: string | null
+  }[]
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/api/admin${path}`, { ...init, cache: 'no-store' })
   if (!response.ok) {

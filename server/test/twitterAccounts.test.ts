@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import express from 'express'
 import mysql from 'mysql2/promise'
-import { adjustUsage, refill, TwitterAccountPool, TwitterAccountUnavailableError, TwitterQuotaError } from '../src/social/twitter/accounts.js'
+import { refill, TwitterAccountPool, TwitterAccountUnavailableError, TwitterQuotaError } from '../src/social/twitter/accounts.js'
 import { createApp } from '../src/app.js'
 import { tokenHash } from '../src/auth/routes.js'
 import { MemoryAuthStore } from './authFixture.js'
@@ -18,17 +18,6 @@ test('quota restores whole credits without banking idle time', () => {
   assert.deepEqual(refill(5, start, 120_000, at(119)), { count: 5, at: start })
   assert.deepEqual(refill(5, start, 120_000, at(250)), { count: 3, at: at(240) })
   assert.deepEqual(refill(1, start, 120_000, at(1000)), { count: 0, at: at(1000) })
-})
-
-test('manual usage adjustments clamp bounds, preserve refill cadence and update lock state', () => {
-  const start = new Date('2026-01-01T00:00:00Z')
-  const at = (seconds: number) => new Date(start.getTime() + seconds * 1000)
-  assert.deepEqual(adjustUsage(0, false, start, 10, at(300)), { count: 10, locked: false, at: at(300) })
-  assert.deepEqual(adjustUsage(25, false, start, 10, at(60)), { count: 35, locked: true, at: start })
-  assert.deepEqual(adjustUsage(30, true, start, -10, at(60)), { count: 20, locked: true, at: start })
-  assert.deepEqual(adjustUsage(25, true, start, -10, at(60)), { count: 15, locked: false, at: start })
-  assert.deepEqual(adjustUsage(5, false, start, -10, at(60)), { count: 0, locked: false, at: at(60) })
-  assert.deepEqual(adjustUsage(15, false, start, 10, at(250)), { count: 23, locked: false, at: at(240) })
 })
 
 const databaseUrl = process.env.COMIKE_TEST_MYSQL_URL
@@ -103,24 +92,6 @@ test('account rotation, cooldown, user quotas and concurrent reservations', { sk
     method: 'PUT', headers: { cookie: cookie('a'), 'content-type': 'application/json', origin: 'https://other.invalid' },
     body: JSON.stringify({ enabled: true }),
   })).status, 403)
-  assert.equal((await fetch(`${adminUrl}/1/usage`, {
-    method: 'POST', headers: { cookie: cookie('b'), 'content-type': 'application/json' },
-    body: JSON.stringify({ delta: 10 }),
-  })).status, 403)
-  assert.equal((await fetch(`${adminUrl}/1/usage`, {
-    method: 'POST', headers: { cookie: cookie('a'), 'content-type': 'application/json' },
-    body: JSON.stringify({ delta: 5 }),
-  })).status, 400)
-  assert.equal((await fetch(`${adminUrl}/1/usage`, {
-    method: 'POST', headers: { cookie: cookie('a'), 'content-type': 'application/json' },
-    body: JSON.stringify({ delta: 10 }),
-  })).status, 204)
-  assert.equal((await accounts.status('admin'))[0]?.usage, 10)
-  assert.equal((await fetch(`${adminUrl}/1/usage`, {
-    method: 'POST', headers: { cookie: cookie('a'), 'content-type': 'application/json' },
-    body: JSON.stringify({ delta: -10 }),
-  })).status, 204)
-  assert.equal((await accounts.status('admin'))[0]?.usage, 0)
   for (let i = 0; i < 5; i++) assert.equal((await call('new-user')).status, 200)
   assert.equal((await call('new-user')).status, 429)
   await db.query('UPDATE twitter_user_usage SET refill_at = DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 10 MINUTE)')

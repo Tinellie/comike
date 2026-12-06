@@ -36,6 +36,24 @@ export const registrationGate = mysqlTable('registration_gate', {
   id: int('id').primaryKey(),
 })
 
+export const globalSettings = mysqlTable('global_settings', {
+  id: int('id').primaryKey(),
+  activity_log_enabled: boolean('activity_log_enabled').notNull().default(false),
+  twitterapi_io_credits: int('twitterapi_io_credits'),
+  twitterapi_io_max_credits: int('twitterapi_io_max_credits'),
+  twitterapi_io_credits_updated_at: datetime('twitterapi_io_credits_updated_at', { fsp: 3 }),
+})
+
+export const twitterApiIoLogs = mysqlTable('twitterapi_io_logs', {
+  id: int('id').autoincrement().primaryKey(),
+  summary: varchar('summary', { length: 255 }).notNull(),
+  created_at: datetime('created_at', { fsp: 3 }).notNull(),
+  credits_used: int('credits_used').notNull(),
+  status: varchar('status', { length: 16 }).notNull(),
+  result_count: int('result_count').notNull().default(0),
+  error_message: varchar('error_message', { length: 500 }),
+}, table => [index('twitterapi_io_logs_created_idx').on(table.created_at)])
+
 export const registrationEvents = mysqlTable('registration_events', {
   id: int('id').primaryKey().autoincrement(),
   ip_hash: char('ip_hash', { length: 64 }).notNull(),

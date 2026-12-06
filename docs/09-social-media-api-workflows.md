@@ -15,7 +15,7 @@
 | Pixiv | 请求 App API 返回的 `*.pximg.net` 图片地址 | 获取 `square_medium` 缩略图或 `large` 大图。 | 画廊图片和大图预览 |
 | X / Twitter | Rettiwt `user.details(username)` | 用用户名查数字用户 ID，也可取得关注总数。 | Twitter 画廊、品书、关注导入 |
 | X / Twitter | Rettiwt `user.media(id, count, cursor)` | 读取用户的媒体时间线。 | Twitter 画廊、图片批量采集 |
-| X / Twitter | Rettiwt `tweet.search(filter, count, cursor)` | 按作者、时间段、关键词 `品書` 搜索原创带媒体推文（自动排除转推与回复）。 | 品书检测 |
+| X / Twitter | TwitterAPI.io `GET /twitter/tweet/advanced_search` & `GET /oapi/my/info` | 按作者、时间段、关键词搜索原创带图品书推文，并同步 Credit 余量与调用日志。 | 品书检测、Dashboard 统计 |
 | X / Twitter | Rettiwt `user.following(id, count, cursor)` | 读取该用户关注的账号。 | 导入 Twitter 关注 |
 | X / Twitter | 请求 `https://pbs.twimg.com/...` 图片地址 | 读取媒体缩略图或较大尺寸图片。 | Twitter 画廊、大图和品书 |
 
@@ -72,7 +72,7 @@ Rettiwt 的 X 请求由依赖库封装；本项目直接调用的是表中的方
 ### 如何寻找
 
 1. 用社团 Twitter 用户名查找或复用数字 ID；需要查询时使用 `user.details`。
-2. 根据选择的时间段，使用 `tweet.search(filter, 20, cursor)` 按 `fromUsers`、`startDate`/`endDate`、`includeWords: ['filter:media']`、`optionalWords: ['お品書き', '品書き', 'お品書', '品書']`、`excludeWords: ['filter:retweets']`、`onlyOriginal: true` 搜索该作者的原创带图品书推文，并在本地再次校验作者、非转推、非回复、时间范围与媒体，保留最新最多 30 条候选。
+2. 根据选择的时间段，通过底层 `TwitterToolkit` 调用 TwitterAPI.io `GET /twitter/tweet/advanced_search`（`from:<username> (お品書き OR 品書き OR お品書 OR 品書) filter:media -filter:retweets -filter:replies since_time:... until_time:...`，`queryType=Latest`）搜索该作者的原创带图品书推文；调用方传入本次操作概要写入 `twitterapi_io_logs`，调用结束后同步更新 `global_settings` 中的 Credit 余量，并在本地二次校验作者、非转推、非回复、时间范围与照片媒体。
 3. 从新到旧找正文包含 **`品書`**、并含照片的第一条推文，取这条推文的照片。不是搜索全平台，也不是汇总所有历史品书。
 4. 请求 `pbs.twimg.com` 的 `large` 版本，保存到 `storage/shinagaki/{数字ID}/`；清单写入 `social_image_lists`，同时保留原推文 ID 供跳转。
 5. 如新候选比现有缓存中的候选更旧，或本次没有新候选，则保留已有结果，避免上游漏返回导致倒退。
