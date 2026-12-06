@@ -31,6 +31,8 @@ import type { GenreIconService } from './genreIcons/service.js'
 import type { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
 import { twitterCompletionRouter } from './social/pixiv/twitterCompletionRoutes.js'
 import { ActivityLog, activityMiddleware } from './activity.js'
+import { TwitterAccountPool } from './social/twitter/accounts.js'
+import { adminRouter } from './social/twitter/adminRoutes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -60,13 +62,14 @@ export interface AppOptions {
   genreIcons?: GenreIconService
   twitterCompletion?: TwitterCompletionService
   activity?: ActivityLog
+  twitterAccounts?: TwitterAccountPool
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -74,7 +77,8 @@ export function createApp({
   app.use('/api/planner-route', express.json({ limit: '1mb' }))
   app.use('/api/genre-icons', express.json({ limit: '1mb' }))
   app.use(express.json())
-  const auth = createAuth(authStore, secureCookie)
+  const auth = createAuth(authStore, secureCookie,
+    twitterAccounts ? ip => twitterAccounts.hashRegistrationIp(ip) : undefined)
   const originCheck = sameOrigin(hallEditorOrigin)
   if (activity) {
     app.use(activityMiddleware(activity, auth.currentUser))
@@ -116,6 +120,12 @@ export function createApp({
       res.json({ enabled: activity.enabled })
     })
   }
+  if (twitterAccounts) {
+    const identity = twitterAccounts.middleware(auth.currentUser)
+    app.use('/api/social/twitter', identity)
+    app.use('/api/import/twitter', identity)
+    app.use('/api/admin', auth.requireAdmin, originCheck, adminRouter(twitterAccounts, auth.userFor))
+  }
   if (twitterCompletion) app.use('/api/booths/twitter-completion', auth.requireUser,
     (req, res, next) => {
       if (req.method === 'GET' || req.method === 'HEAD') next()
@@ -151,7 +161,9 @@ export function createApp({
   })
   if (pixiv) app.use('/api/social/pixiv', pixivRouter(pixiv, auth.userFor))
   app.use('/api/social/twitter', (req, res, next) => {
-    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(?:booths|images)\//i.test(req.path)) next()
+    if ((req.method === 'GET' || req.method === 'HEAD')
+      && (/^\/(?:booths|images)\//i.test(req.path)
+        || (twitterAccounts && /^\/live\/(?:booths|images)\//i.test(req.path)))) next()
     else auth.requireUser(req, res, next)
   }, (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()

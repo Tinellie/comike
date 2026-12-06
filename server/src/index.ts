@@ -34,6 +34,7 @@ import { TextService } from './boothTranslations/service.js'
 import { MysqlTextStore } from './boothTranslations/repository.js'
 import { GenreIconService } from './genreIcons/service.js'
 import { ActivityLog } from './activity.js'
+import { TwitterAccountPool } from './social/twitter/accounts.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -75,9 +76,9 @@ const pixivSource = new PixivAppSource(pixivAppOptions())
 const twitterCompletion = new TwitterCompletionService(boothStore, pixivSource)
 const pixiv = new PixivService(new MysqlPixivStore(), pixivSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')))
-const twitterOptions = {
-  apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
-}
+const twitterAccounts = new TwitterAccountPool(pool, privateRoot,
+  [process.env.TWITTER_API_KEY, process.env.TWITTER_API_KEY2, process.env.TWITTER_API_KEY3])
+const twitterOptions = { accounts: twitterAccounts, proxyUrl: process.env.TWITTER_PROXY_URL }
 const twitterStore = new MysqlTwitterStore()
 const twitterSource = new RettiwtSource(twitterOptions)
 const twitter = new TwitterService(twitterStore, twitterSource,
@@ -85,7 +86,7 @@ const twitter = new TwitterService(twitterStore, twitterSource,
   new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore()))
 const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource(twitterOptions))
 const app = createApp({
-  activity,
+  activity, twitterAccounts,
   genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),

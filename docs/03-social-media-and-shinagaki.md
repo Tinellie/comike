@@ -74,7 +74,7 @@ flowchart TD
 ### 4.1 背后运作机理
 
 1. **数据源（`server/src/social/twitter/source.ts`）**：
-   - 基于 `rettiwt-api`（仓库在 `patches/rettiwt-api+7.2.0.patch` 中打了补丁，由 `npm install` 的 `postinstall` 自动应用），使用 `TWITTER_API_KEY` 与可选 `TWITTER_PROXY_URL`。
+   - 基于 `rettiwt-api`（仓库在 `patches/rettiwt-api+7.2.0.patch` 中打了补丁，由 `npm install` 的 `postinstall` 自动应用），通过账户池使用最多三个 Key 与可选 `TWITTER_PROXY_URL`；额度和轮换见 [账号与限流说明](./01-architecture-and-auth.md)。
 2. **用户名 → 不可变数字 ID 解析**：
    - Twitter 用户名（`@aozora_kobo`）可能改名，系统同时记录数字 ID（`twitter_number_id`，如 `"1450000000000000001"`）以关联账户和图片。
    - 抓图前会先解析并把 `twitter_number_id` 存回 `booths` 表；本地图片目录 `storage/twitter/{twitter_number_id}/` 和数据库表 `images_twitter` 全部以数字 ID 归档。

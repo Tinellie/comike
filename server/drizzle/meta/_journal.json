@@ -162,6 +162,13 @@
       "when": 1795968340309,
       "tag": "0022_pixiv-twitter-web-source",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "5",
+      "when": 1796550000000,
+      "tag": "0023_twitter_limits",
+      "breakpoints": true
     }
   ]
 }

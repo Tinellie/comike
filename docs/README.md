@@ -67,7 +67,7 @@ flowchart LR
 
 不同身份登录后，顶部导航栏与可用能力不同：
 
-| 功能模块 | 🚶 游客（未登录） | 👤 普通登录用户 | 👑 管理员 (`is_admin = true`) |
+| 功能模块 | 🚶 游客（未登录） | 👤 登录用户（等级 0 / 1） | 👑 管理员（等级 2） |
 | :--- | :---: | :---: | :---: |
 | 首页社团列表浏览、筛选、搜索、排序 | ✅ | ✅ | ✅ |
 | 查看社团详情、已缓存的 Pixiv / Twitter 作品图 | ✅ | ✅ | ✅ |
@@ -76,7 +76,8 @@ flowchart LR
 | 编辑个人收藏颜色与 Memo、调整颜色优先级与权重系数 | 🔒 需登录 | ✅ | ✅ |
 | 在地图上高亮个人收藏、规划/保存/统计巡摊路线 | 🔒 需登录 | ✅ | ✅ |
 | 从 Circle.ms 或 Twitter 关注列表导入个人收藏 | 🔒 需登录 | ✅ | ✅ |
-| 触发 Pixiv/Twitter 批量抓图、实时预览、Twitter 账号补全 | 🔒 需登录 | ✅ | ✅ |
+| Twitter 实时画廊 | ✅（按 IP 限流） | ✅（按等级限流） | ✅ |
+| Pixiv 实时预览、Pixiv/Twitter 批量抓图、Twitter 账号补全 | 🔒 需登录 | ✅ | ✅ |
 | 采集并查看已收藏社团的品书（お品書き） | 🔒 需登录 | ✅ | ✅ |
 | 按需翻译社团 Tags 与 Circle Appeal（DeepSeek） | 🔒 需登录 | ✅ | ✅ |
 | 编辑社团 Links ID（Circle.ms / Pixiv / Twitter） | 🔒 需管理员 | 🔒 需管理员 | ✅ |
@@ -84,6 +85,7 @@ flowchart LR
 | 地图上校准展厅变换参数并保存 `hall-transforms.json` | 🔒 需管理员 | 🔒 需管理员 | ✅ |
 | 访问 `/preview` 查看 OCR 识别图层并触发重新生成 | 🔒 需管理员 | 🔒 需管理员 | ✅ |
 | 访问 `/crawler` 远程登录采集、初始化数据库、清空重采、地图整理 | 🔒 需管理员 | 🔒 需管理员 | ✅ |
+| 访问 `/dashboard` 管理 Twitter 账户、用户权限与查看日志 | 🔒 需管理员 | 🔒 需管理员 | ✅ |
 
 ---
 
@@ -109,7 +111,7 @@ comike/
 │       ├── boothTranslations/ # Tags & Circle Appeal 按需翻译
 │       ├── colours/         # 个人颜色优先级与路线权重系数
 │       ├── crawler/         # Circle.ms 远程登录、列表/详情爬虫、图片下载
-│       ├── db/              # 连接池、18 张表 Schema、初始化建库迁移
+│       ├── db/              # 连接池、22 张表 Schema、初始化建库迁移
 │       ├── favorites/       # Circle.ms 收藏导入 & Twitter 关注导入
 │       ├── genreIcons/      # Genre 代表头图自动选择与手动覆盖
 │       ├── genres/          # Genre 类别 DeepSeek 翻译服务

@@ -1,8 +1,8 @@
-# 06. 全量数据表结构说明（18 张表）
+# 06. 全量数据表结构说明（22 张表）
 
 > 📌 本篇对应源码：[server/src/db/schema.ts](../server/src/db/schema.ts)（MySQL 8.4 + Drizzle ORM，字符集统一 `utf8mb4` / `utf8mb4_unicode_ci`）。
 >
-> 全库共 **18 张表**，按业务域划分为 **6 大类**；每张表附有字段清单、索引说明和基于 [README.md](./README.md) 迷你数据集的示例行。示例均为虚构；部分哈希值使用占位或缩写，不表示实际计算结果。
+> 全库共 **22 张表**，按业务域划分为 **7 大类**；每张表附有字段清单、索引说明和基于 [README.md](./README.md) 迷你数据集的示例行。示例均为虚构；部分哈希值使用占位或缩写，不表示实际计算结果。
 
 ---
 
@@ -16,7 +16,8 @@
 | 🖼️ **四、社交媒图与品书** | `images_pixiv`、`pixiv_twitter_absences`、`social_image_lists`、`images_twitter` | 4 |
 | 🗺️ **五、地图空位与分区** | `map_vacancies`、`map_vacancy_regions`、`map_genres`、`map_genre_regions` | 4 |
 | 🌐 **六、AI 翻译缓存** | `genre_translations`、`booth_text_translations` | 2 |
-| **合计** | | **18** |
+| ⏱️ **七、访问与注册限制** | `twitter_accounts`、`twitter_user_usage`、`registration_gate`、`registration_events` | 4 |
+| **合计** | | **22** |
 
 ---
 
@@ -48,7 +49,7 @@ erDiagram
 
 ### 1. `users` — 用户账号表
 
-存储站点注册用户的基本信息与管理员标记。同时维护 UUID（对外暴露、用于会话）和自增整数 `internal_id`（用于高频关联的个人子表，节省索引空间）。
+存储站点注册用户的基本信息与权限等级。同时维护 UUID（对外暴露、用于会话）和自增整数 `internal_id`（用于高频关联的个人子表，节省索引空间）。
 
 | 字段名 | 类型 | 约束 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -56,7 +57,7 @@ erDiagram
 | `internal_id` | `int` | **AUTO_INCREMENT, NOT NULL, UNIQUE** | 内部自增整数 ID，供收藏/颜色/路线表外键引用 |
 | `username` | `varchar(32)` | **NOT NULL, UNIQUE** | 小写用户名（3–32 位字母数字下划线） |
 | `password_hash` | `varchar(255)` | **NOT NULL** | `scrypt$<salt>$<key>` 密码哈希 |
-| `is_admin` | `boolean` | **NOT NULL, DEFAULT false** | 是否为管理员 |
+| `permission_level` | `int` | **NOT NULL, DEFAULT 0** | 0 新用户；1 认证用户；2 管理员 |
 | `created_at` | `datetime` | **NOT NULL** | 注册时间 |
 
 **示例数据**：
@@ -66,7 +67,7 @@ erDiagram
   "internal_id": 7,
   "username": "alice",
   "password_hash": "scrypt$9f1a...c3b0$7e42...81ab",
-  "is_admin": false,
+  "permission_level": 1,
   "created_at": "2026-12-01 10:00:00"
 }
 ```
@@ -517,3 +518,52 @@ erDiagram
   { "source_hash": "b73c11d2...48e", "field": "circle_appeal", "language": "zh", "translation": "本次带来碧蓝档案全彩插画集，欢迎来摊位试阅！" }
 ]
 ```
+
+---
+
+## 七、访问与注册限制（4 张）
+
+### 19. `twitter_accounts` — Twitter 账户池
+
+固定使用 ID 1～3。API Key 在写入前以 AES-256-GCM 加密，不能通过管理接口读回。
+
+| 字段名 | 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `int` | **PK** | 账户槽位编号 |
+| `api_key` | `text` | Nullable | 密文；`NULL` 表示未配置 |
+| `enabled` | `boolean` | **NOT NULL, DEFAULT true** | 是否启用 |
+| `usage_count` | `int` | **NOT NULL, DEFAULT 0** | 上次更新时的近期调用次数 |
+| `locked` | `boolean` | **NOT NULL, DEFAULT false** | 是否进入冷却 |
+| `refill_at` | `datetime(3)` | **NOT NULL** | 已计算恢复次数的时间基准，UTC |
+| `admin_warning_at` | `datetime(3)` | Nullable | 管理员触发上游 429 的时间，UTC |
+| `admin_warning_user_id` | `char(36)` | Nullable | 触发警告的管理员 ID，不设外键 |
+
+例如：`{ "id": 1, "api_key": "<密文>", "enabled": true, "usage_count": 30, "locked": true, "refill_at": "2026-12-01 10:00:00.000" }`。运行时会按经过的时间计算剩余次数，并不每秒改写数据库。
+
+### 20. `twitter_user_usage` — 近期用户调用次数
+
+| 字段名 | 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `identity` | `char(64)` | **PK** | 用户 ID 或访客 IP 经 HMAC-SHA-256 计算的标识 |
+| `usage_count` | `int` | **NOT NULL, DEFAULT 0** | 上次更新时的近期上游 API 调用数 |
+| `refill_at` | `datetime(3)` | **NOT NULL** | 已计算恢复次数的时间基准，UTC |
+
+例如 `{ "identity": "<64位标识>", "usage_count": 4, "refill_at": "2026-12-01 10:00:00.000" }`。管理员不占用用户额度；各用户和访客的恢复间隔见 [账号与限流说明](./01-architecture-and-auth.md)。
+
+### 21. `registration_gate` — 注册并发锁
+
+| 字段名 | 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `int` | **PK** | 固定为 `1` 的单行锁 |
+
+例如 `{ "id": 1 }`。多个注册事务先锁定此行，再检查和写入注册记录，避免并发突破上限。
+
+### 22. `registration_events` — 近期成功注册记录
+
+| 字段名 | 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `int` | **PK, AUTO_INCREMENT** | 记录编号 |
+| `ip_hash` | `char(64)` | **NOT NULL** | 注册 IP 经 HMAC-SHA-256 计算的标识 |
+| `created_at` | `datetime(3)` | **NOT NULL** | 成功注册时间，UTC |
+
+索引：`registration_events_created_idx (created_at)`、`registration_events_ip_idx (ip_hash, created_at)`。例如 `{ "id": 1, "ip_hash": "<64位标识>", "created_at": "2026-12-01 10:00:00.000" }`。超过 24 小时的记录在后续注册时清理；表不保存原始 IP。

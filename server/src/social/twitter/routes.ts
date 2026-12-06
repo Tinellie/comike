@@ -9,6 +9,7 @@ import { ImageTokenError } from '../liveImages.js'
 import { previewImages } from '../previewImages.js'
 import { ShinagakiForbiddenError } from './shinagaki.js'
 import { TwitterAccessError } from './source.js'
+import { TwitterQuotaError } from './accounts.js'
 
 export function twitterRouter(service: TwitterService, userFor: (request: Request) => AuthUser) {
   const router = Router()
@@ -123,8 +124,9 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
     if (res.headersSent || res.destroyed) { next(error); return }
     if (error instanceof TwitterAccessError) console.warn('Twitter image request failed:', error.message)
     else console.error('Twitter image request failed:', error)
-    res.status(error instanceof ShinagakiForbiddenError ? 403 : error instanceof PixivConflictError ? 409 : error instanceof ImageTokenError ? 400 : 503)
-      .json({ message: error instanceof ShinagakiForbiddenError || error instanceof PixivConflictError || error instanceof ImageTokenError || error instanceof TwitterAccessError ? error.message : 'Twitter 图片服务不可用，请检查服务端日志' })
+    if (error instanceof TwitterQuotaError) res.set('Retry-After', String(error.retryAfter))
+    res.status(error instanceof TwitterQuotaError ? 429 : error instanceof ShinagakiForbiddenError ? 403 : error instanceof PixivConflictError ? 409 : error instanceof ImageTokenError ? 400 : 503)
+      .json({ message: error instanceof TwitterQuotaError || error instanceof ShinagakiForbiddenError || error instanceof PixivConflictError || error instanceof ImageTokenError || error instanceof TwitterAccessError ? error.message : 'Twitter 图片服务不可用，请检查服务端日志' })
   }
   router.use(errors)
   return router

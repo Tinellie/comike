@@ -34,7 +34,7 @@ export default function SocialImages({ boothId, provider }: { boothId: string; p
       if (controller.signal.aborted) return
       display(cached, true)
       setError(null)
-      if (!userId) return
+      if (!userId && provider !== 'twitter') return
       if (cached.refreshNeeded) setRefreshing(requestKey)
       const result = await requestSocial<SocialGallery>(provider, `/live/booths/${boothId}`, controller.signal)
       if (controller.signal.aborted) return

@@ -84,4 +84,4 @@ storage/booths/c109/90001_2.png
 
 ## 8. 备份与隐私
 
-本地导出脚本会打包数据库、`storage`、地图产物和指定 `ref` 文件，**不导出 Circle.ms 爬虫登录状态**。备份包含用户收藏和备注，应视为私有数据；不要把数据库备份、会话或 API 凭据提交到仓库。具体操作以 [部署说明](./05-crawler-and-map-recognition.md) 和脚本为准。
+本地导出脚本会打包数据库、`storage`、地图产物和指定 `ref` 文件，**不导出 Circle.ms 爬虫登录状态**。`CRAWLER_STATE_DIR/twitter-account.key` 也应另行安全备份并与数据库配套恢复，否则已有 Twitter Key 无法解密；多实例须共享该文件。备份包含用户收藏和备注，应视为私有数据；不要把数据库备份、会话或 API 凭据提交到仓库。具体操作以 [部署说明](./05-crawler-and-map-recognition.md) 和脚本为准。

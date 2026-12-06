@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import Home from './pages/Home'
@@ -7,6 +8,7 @@ import Crawler from './pages/Crawler'
 import Login from './pages/Login'
 import AdminRoute from './auth/AdminRoute'
 import Import from './pages/Import'
+const Dashboard = lazy(() => import('./pages/Dashboard'))
 
 export default function App() {
   return (
@@ -20,6 +22,7 @@ export default function App() {
         <Route element={<AdminRoute />}>
           <Route path="preview" element={<Preview />} />
           <Route path="crawler" element={<Crawler />} />
+          <Route path="dashboard" element={<Suspense fallback={null}><Dashboard /></Suspense>} />
         </Route>
         <Route path="activity" element={<Navigate to="/" replace />} />
         <Route path="login" element={<Login />} />

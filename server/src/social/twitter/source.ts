@@ -4,6 +4,9 @@ import { Dispatcher, getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } from
 import { imageExtension } from '../../crawler/images.js'
 import { validPixivId } from '../pixiv/source.js'
 import { recordUpstream } from '../../activity.js'
+import { isTwitterAdmin, TwitterAccountUnavailableError, TwitterQuotaError } from './accounts.js'
+import type { TwitterAccountPool } from './accounts.js'
+import { TwitterAccessError } from './errors.js'
 
 export interface TwitterImage { id: string; url: string; tweetId: string; publishedAt: Date; mediaIndex: number }
 export type ShinagakiPeriod = 'c108' | 'latest'
@@ -20,7 +23,7 @@ export interface TwitterFollowingSource {
   following(username: string, signal: AbortSignal, progress?: (page: number, count: number, total: number) => void): Promise<string[]>
   close?(): Promise<void>
 }
-export class TwitterAccessError extends Error {}
+export { TwitterAccessError } from './errors.js'
 interface TwitterMediaTweet {
   id: string
   createdAt: string
@@ -28,12 +31,15 @@ interface TwitterMediaTweet {
   retweetedTweet?: unknown
   raw: { legacy?: { extended_entities?: { media: { id_str: string; media_url_https: string; type?: string }[] } } }
 }
-interface TwitterTimelineTweet extends TwitterMediaTweet { fullText: string; replyTo?: string | null }
+interface TwitterSearchTweet extends TwitterMediaTweet { fullText: string; replyTo?: string | null }
 export interface TwitterClient {
   details(username: string): Promise<{ id: string; followingsCount?: number } | undefined>
   media(id: string, count: number, cursor?: string): Promise<{ list: TwitterMediaTweet[]; next: string }>
   following?(id: string, count: number, cursor?: string): Promise<{ list: { id: string; userName: string }[]; next: string }>
-  timeline?(id: string, count: number, cursor?: string): Promise<{ list: TwitterTimelineTweet[]; next: string }>
+  search?(filter: {
+    fromUsers: string[]; startDate: Date; endDate: Date; top: boolean
+    includeWords: string[]; optionalWords: string[]; excludeWords: string[]; onlyOriginal: boolean
+  }, count: number, cursor?: string): Promise<{ list: TwitterSearchTweet[]; next: string }>
 }
 
 function compareImages(a: TwitterImage, b: TwitterImage): number {
@@ -71,49 +77,74 @@ function withProxy<T>(proxy: ProxyAgent | undefined, request: () => Promise<T>):
 export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
   private readonly proxy: ProxyAgent | undefined
   private readonly client: TwitterClient | undefined
+  private readonly accounts: TwitterAccountPool | undefined
+  private readonly clients = new Map<string, TwitterClient>()
   private readonly request: typeof fetch
   constructor(
-    options: { apiKey?: string | undefined; proxyUrl?: string | undefined } = {},
+    options: { apiKey?: string | undefined; proxyUrl?: string | undefined; accounts?: TwitterAccountPool | undefined } = {},
     client?: TwitterClient,
     request: typeof fetch = fetch,
   ) {
     this.request = request
+    this.accounts = options.accounts
     let proxyUrl: URL | undefined
     if (options.proxyUrl) {
       proxyUrl = new URL(options.proxyUrl)
       if (!['http:', 'https:'].includes(proxyUrl.protocol)) throw new Error('TWITTER_PROXY_URL 必须使用 HTTP/HTTPS')
       this.proxy = new ProxyAgent(proxyUrl.href)
     }
-    const rettiwt = options.apiKey ? new Rettiwt({
-      apiKey: normalizeTwitterApiKey(options.apiKey), timeout: 60_000, logging: false, proxy: proxyUrl?.href ?? null,
-      // Preserve diagnostics internally; api() only exposes allowlisted error information.
-      errorHandler: { handle(error: unknown) { throw error } },
-    }) : undefined
-    this.client = client ?? (rettiwt ? {
-      details: name => { recordUpstream('twitter', '查询用户'); return rettiwt.user.details(name) },
-      media: (id, count, cursor) => { recordUpstream('twitter', '查询媒体'); return rettiwt.user.media(id, count, cursor) },
-      following: (id, count, cursor) => { recordUpstream('twitter', '查询关注'); return rettiwt.user.following(id, count, cursor) },
-      timeline: (id, count, cursor) => { recordUpstream('twitter', '查询时间线'); return rettiwt.user.timeline(id, count, cursor) },
-    } : undefined)
+    const makeClient = (key: string): TwitterClient => {
+      const rettiwt = new Rettiwt({
+        apiKey: normalizeTwitterApiKey(key), timeout: 60_000, logging: false, proxy: proxyUrl?.href ?? null,
+        errorHandler: { handle(error: unknown) { throw error } },
+      })
+      return {
+        details: name => { recordUpstream('twitter', '查询用户'); return rettiwt.user.details(name) },
+        media: (id, count, cursor) => { recordUpstream('twitter', '查询媒体'); return rettiwt.user.media(id, count, cursor) },
+        following: (id, count, cursor) => { recordUpstream('twitter', '查询关注'); return rettiwt.user.following(id, count, cursor) },
+        search: (filter, count, cursor) => { recordUpstream('twitter', '搜索推文'); return rettiwt.tweet.search(filter, count, cursor) },
+      }
+    }
+    this.client = client ?? (options.apiKey ? makeClient(options.apiKey) : undefined)
+    if (this.accounts) this.getClient = key => {
+      let existing = this.clients.get(key)
+      if (!existing) {
+        existing = makeClient(key)
+        if (this.clients.size >= 3) {
+          const oldest = this.clients.keys().next().value
+          if (oldest !== undefined) this.clients.delete(oldest)
+        }
+        this.clients.set(key, existing)
+      }
+      return existing
+    }
   }
-  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'timeline'): Promise<T> {
+  private getClient: (key: string) => TwitterClient = () => { throw new Error('Twitter account pool is not configured') }
+  private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'search'): Promise<T> {
     signal.throwIfAborted()
-    if (!this.client) throw new TwitterAccessError('Twitter 采集需要配置 TWITTER_API_KEY（Rettiwt 用户认证密钥）')
+    if (!this.client && !this.accounts) throw new TwitterAccessError('Twitter 采集需要配置 TWITTER_API_KEY（Rettiwt 用户认证密钥）')
     try {
-      const client = this.client
-      const result = await withProxy(this.proxy, () => call(client))
+      const result = await withProxy(this.proxy, () => this.accounts
+        ? this.accounts.run(key => call(this.getClient(key)))
+        : call(this.client!))
       signal.throwIfAborted()
       return result
     } catch (error) {
       signal.throwIfAborted()
+      if (error instanceof TwitterQuotaError) throw error
       const details = errorRecord(error)
       const response = errorRecord(details?.response)
       const status = Number(response?.status ?? details?.status)
+      if (this.accounts && !isTwitterAdmin()) {
+        console.warn(`Twitter upstream request failed${Number.isInteger(status) && status >= 100 && status <= 599 ? ` (HTTP ${status})` : ''}`)
+        throw new TwitterAccessError('Twitter 服务暂不可用，请稍后重试')
+      }
+      if (error instanceof TwitterAccountUnavailableError) throw new TwitterAccessError(error.message)
       if (status === 401) throw new TwitterAccessError('Twitter 认证被拒绝（HTTP 401），请检查 TWITTER_API_KEY 的 Cookie 格式、登录会话及 Rettiwt 接口兼容性')
       if (status === 403) throw new TwitterAccessError('Twitter 访问被拒绝（HTTP 403），请检查账号权限和访问限制')
       if (status === 429) throw new TwitterAccessError('Twitter 请求受到限流（HTTP 429），请稍后重试')
-      if (status === 404 && operation === 'timeline') {
-        throw new TwitterAccessError('Twitter 账号时间线暂不可用（HTTP 404），可能是账号访问限制或接口兼容性问题；本轮检测已停止，请稍后重试')
+      if (status === 404 && operation === 'search') {
+        throw new TwitterAccessError('Twitter 搜索暂不可用（HTTP 404），可能是账号访问限制或接口兼容性问题；本轮检测已停止，请稍后重试')
       }
       const code = details?.code ?? errorRecord(details?.cause)?.code
       if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) {
@@ -210,46 +241,38 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
     const start = new Date(period === 'c108' ? '2026-02-15T15:00:00Z' : '2026-09-30T15:00:00Z')
     const cutoff = new Date(period === 'c108' ? C108_SHINAGAKI_END : '2026-12-31T15:00:00Z')
     const seen = new Set<string>(), cursors = new Set<string>()
-    let tweets: TwitterTimelineTweet[] = []
-    const compareTweets = (a: TwitterTimelineTweet, b: TwitterTimelineTweet) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
-      || (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1)
+    const tweets: TwitterSearchTweet[] = []
     let cursor: string | undefined
-    let previousBeforeStart = false
     for (let page = 0; page < 100; page++) {
-      const last = tweets[29]
-      let beforeStart = true, beyondLast = !!last, chronologicalCount = 0
       const result = await this.api(signal, client => {
-        if (!client.timeline) throw new Error('Twitter 数据源不支持账号时间线')
-        return client.timeline(id, 20, cursor)
-      }, 'timeline')
+        if (!client.search) throw new Error('Twitter 数据源不支持推文搜索')
+        return client.search({
+          fromUsers: [username], startDate: start, endDate: cutoff, top: false,
+          includeWords: ['filter:media'], optionalWords: ['お品書き', '品書き', 'お品書', '品書'],
+          excludeWords: ['filter:retweets'], onlyOriginal: true,
+        }, 20, cursor)
+      }, 'search')
       if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 推文列表格式无效')
       for (const tweet of result.list) {
         const publishedAt = new Date(tweet.createdAt)
         if (!validPixivId(tweet.id) || !Number.isFinite(publishedAt.getTime()) || typeof tweet.fullText !== 'string'
           || !tweet.tweetBy || typeof tweet.tweetBy.id !== 'string') throw new Error('Twitter 推文格式无效')
-        if (seen.has(tweet.id)) continue
-        seen.add(tweet.id)
-        if (tweet.tweetBy.id !== id || tweet.retweetedTweet) continue
-        chronologicalCount++
-        if (publishedAt >= start) beforeStart = false
-        if (last && compareTweets(tweet, last) <= 0) beyondLast = false
-        if (tweet.replyTo || publishedAt < start || publishedAt >= cutoff) continue
+        if (tweet.tweetBy.id !== id || tweet.retweetedTweet || tweet.replyTo || publishedAt < start || publishedAt >= cutoff || seen.has(tweet.id)) continue
         const media = tweet.raw?.legacy?.extended_entities?.media
         if (media === undefined) continue
         if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
         if (!media.length) continue
+        seen.add(tweet.id)
         tweets.push(tweet)
+        if (tweets.length === 30) break
       }
-      tweets = tweets.sort(compareTweets).slice(0, 30)
-      // Confirm the boundary on a following page: the first item may be an old pinned post.
-      beforeStart = chronologicalCount > 0 && beforeStart
-      if (!result.list.length || !result.next || (chronologicalCount > 0 && beyondLast)
-        || (beforeStart && previousBeforeStart)) break
-      previousBeforeStart = beforeStart
+      if (tweets.length === 30 || !result.list.length || !result.next) break
       if (cursors.has(result.next)) throw new Error('Twitter 推文分页无进展')
       cursors.add(result.next); cursor = result.next
       if (page === 99) throw new Error('Twitter 推文分页超过安全上限')
     }
+    tweets.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      || (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1))
     for (const tweet of tweets) {
       if (!tweet.fullText.includes('品書')) continue
       const media = tweet.raw?.legacy?.extended_entities?.media

@@ -5,7 +5,7 @@ export const users = mysqlTable('users', {
   internal_id: int('internal_id').autoincrement().notNull().unique(),
   username: varchar('username', { length: 32 }).notNull().unique(),
   password_hash: varchar('password_hash', { length: 255 }).notNull(),
-  is_admin: boolean('is_admin').notNull().default(false),
+  permission_level: int('permission_level').notNull().default(0),
   created_at: datetime('created_at').notNull(),
 })
 
@@ -14,6 +14,34 @@ export const sessions = mysqlTable('sessions', {
   user_id: char('user_id', { length: 36 }).notNull().references(() => users.id, { onDelete: 'cascade' }),
   expires_at: datetime('expires_at').notNull(),
 }, table => [index('sessions_expiry_idx').on(table.expires_at)])
+
+export const twitterAccounts = mysqlTable('twitter_accounts', {
+  id: int('id').primaryKey(),
+  api_key: text('api_key'),
+  enabled: boolean('enabled').notNull().default(true),
+  usage_count: int('usage_count').notNull().default(0),
+  locked: boolean('locked').notNull().default(false),
+  refill_at: datetime('refill_at', { fsp: 3 }).notNull(),
+  admin_warning_at: datetime('admin_warning_at', { fsp: 3 }),
+  admin_warning_user_id: char('admin_warning_user_id', { length: 36 }),
+})
+
+export const twitterUserUsage = mysqlTable('twitter_user_usage', {
+  identity: char('identity', { length: 64 }).primaryKey(),
+  usage_count: int('usage_count').notNull().default(0),
+  refill_at: datetime('refill_at', { fsp: 3 }).notNull(),
+})
+
+export const registrationGate = mysqlTable('registration_gate', {
+  id: int('id').primaryKey(),
+})
+
+export const registrationEvents = mysqlTable('registration_events', {
+  id: int('id').primaryKey().autoincrement(),
+  ip_hash: char('ip_hash', { length: 64 }).notNull(),
+  created_at: datetime('created_at', { fsp: 3 }).notNull(),
+}, table => [index('registration_events_created_idx').on(table.created_at),
+  index('registration_events_ip_idx').on(table.ip_hash, table.created_at)])
 
 export const userFavorites = mysqlTable('user_favorites', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
