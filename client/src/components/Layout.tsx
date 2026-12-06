@@ -1,10 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppBar, Box, Button, Divider, Toolbar, Typography } from '@mui/material'
+import { Alert, AppBar, Box, Button, Divider, Fab, Paper, Toolbar, Typography } from '@mui/material'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import GenreMenu from '../genres/GenreMenu'
 import { useGenreSettings } from '../genres/context'
 import { recordActivity } from '../activity'
+import Activity from '../pages/Activity'
+
+function ActivityWidget() {
+  const [open, setOpen] = useState(false)
+  return <Box sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: theme => theme.zIndex.drawer + 1 }}>
+    {open && <Paper elevation={6} id="activity-log-panel" sx={{
+      position: 'absolute', right: 0, bottom: 72, width: 'min(720px, calc(100vw - 32px))',
+      maxHeight: 'calc(100dvh - 104px)', overflow: 'auto',
+    }}>
+      <Activity />
+    </Paper>}
+    <Fab variant="extended" color="primary" aria-label={open ? '收回日志' : '展开日志'}
+      aria-expanded={open} aria-controls={open ? 'activity-log-panel' : undefined}
+      onClick={() => setOpen(value => !value)}>Log</Fab>
+  </Box>
+}
 
 export default function Layout() {
   const { user, loading, error, logout, refresh } = useAuth()
@@ -57,7 +73,6 @@ export default function Layout() {
               {[
                 { to: '/preview', label: 'Preview' },
                 { to: '/crawler', label: 'Crawler' },
-                { to: '/activity', label: 'Log' },
               ].map(({ to, label }) => <Button key={to} component={NavLink} to={to} end color="inherit"
                 sx={{ flexShrink: 0, '&.active': { backgroundColor: 'rgba(255, 255, 255, 0.18)' } }}>
                 {label}
@@ -82,6 +97,7 @@ export default function Layout() {
       <Box component="main">
         <Outlet />
       </Box>
+      {user?.isAdmin && <ActivityWidget key={user.id} />}
     </Box>
   )
 }

@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import Home from './pages/Home'
 import Map from './pages/Map'
@@ -7,7 +7,6 @@ import Crawler from './pages/Crawler'
 import Login from './pages/Login'
 import AdminRoute from './auth/AdminRoute'
 import Import from './pages/Import'
-import Activity from './pages/Activity'
 
 export default function App() {
   return (
@@ -21,8 +20,8 @@ export default function App() {
         <Route element={<AdminRoute />}>
           <Route path="preview" element={<Preview />} />
           <Route path="crawler" element={<Crawler />} />
-          <Route path="activity" element={<Activity />} />
         </Route>
+        <Route path="activity" element={<Navigate to="/" replace />} />
         <Route path="login" element={<Login />} />
         <Route path="*" element={null} />
       </Route>
