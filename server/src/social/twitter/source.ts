@@ -3,6 +3,7 @@ import { Rettiwt } from 'rettiwt-api'
 import { Dispatcher, getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } from 'undici'
 import { imageExtension } from '../../crawler/images.js'
 import { validPixivId } from '../pixiv/source.js'
+import { recordUpstream } from '../../activity.js'
 
 export interface TwitterImage { id: string; url: string; tweetId: string; publishedAt: Date; mediaIndex: number }
 export type ShinagakiPeriod = 'c108' | 'latest'
@@ -89,10 +90,10 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       errorHandler: { handle(error: unknown) { throw error } },
     }) : undefined
     this.client = client ?? (rettiwt ? {
-      details: name => rettiwt.user.details(name),
-      media: (id, count, cursor) => rettiwt.user.media(id, count, cursor),
-      following: (id, count, cursor) => rettiwt.user.following(id, count, cursor),
-      timeline: (id, count, cursor) => rettiwt.user.timeline(id, count, cursor),
+      details: name => { recordUpstream('twitter', '查询用户'); return rettiwt.user.details(name) },
+      media: (id, count, cursor) => { recordUpstream('twitter', '查询媒体'); return rettiwt.user.media(id, count, cursor) },
+      following: (id, count, cursor) => { recordUpstream('twitter', '查询关注'); return rettiwt.user.following(id, count, cursor) },
+      timeline: (id, count, cursor) => { recordUpstream('twitter', '查询时间线'); return rettiwt.user.timeline(id, count, cursor) },
     } : undefined)
   }
   private async api<T>(signal: AbortSignal, call: (client: TwitterClient) => Promise<T>, operation?: 'timeline'): Promise<T> {
@@ -298,6 +299,7 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]), redirect: 'manual' as const,
       ...(this.proxy ? { dispatcher: this.proxy } : {}),
     }
+    recordUpstream('twitter', '下载图片')
     const response = await this.request(url, options)
     if (!response.ok) {
       await response.body?.cancel()

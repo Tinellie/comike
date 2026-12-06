@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, Divider, Drawer, LinearProgress, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { readBoothApi } from './api'
 import type { BoothDetail as Detail, BoothSummary, MapVacancy } from './api'
@@ -10,6 +10,7 @@ import { useGenreText } from '../genres/context'
 import { useTextTranslations } from './useTextTranslations'
 import LocationText from '../locations/LocationText'
 import { useShinagaki } from '../social/shinagakiContext'
+import { recordActivity } from '../activity'
 
 export default function BoothDetail({ booth, initialDetail, vacancy, alternatives, onSelect, onClose }: {
   booth: BoothSummary | null
@@ -26,6 +27,11 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const id = booth?.id
+  const lastRecorded = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (id && id !== lastRecorded.current) recordActivity('查看详情', `booth ${id}`)
+    lastRecorded.current = id
+  }, [id])
   useEffect(() => {
     if (!id) return
     const controller = new AbortController()

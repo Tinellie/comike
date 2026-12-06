@@ -5,6 +5,7 @@ import { PixivStorage } from './storage.js'
 import { LiveImages } from '../liveImages.js'
 import { ImageLists, MysqlImageListStore } from '../imageLists.js'
 import type { ImageListStore } from '../imageLists.js'
+import { trackActivityTask } from '../../activity.js'
 export { ImageTokenError as PixivImageTokenError } from '../liveImages.js'
 
 export class PixivConflictError extends Error {}
@@ -156,7 +157,7 @@ export class PixivService {
     const job: Job = { state: { ...idle(), status: 'running' }, task: Promise.resolve() }
     this.jobs.set(userId, job)
     this.active = true
-    job.task = this.run(userId, missingOnly, job)
+    job.task = trackActivityTask(this.run(userId, missingOnly, job))
   }
 
   private async run(userId: string, missingOnly: boolean, job: Job) {

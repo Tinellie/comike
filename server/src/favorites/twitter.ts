@@ -1,6 +1,7 @@
 import type { TwitterFollowingSource } from '../social/twitter/source.js'
 import type { TwitterFavoritesStore } from './repository.js'
 import { ImportConflictError } from './service.js'
+import { trackActivityTask } from '../activity.js'
 
 export interface TwitterImportStatus {
   status: 'idle' | 'crawling' | 'saving' | 'succeeded' | 'failed'
@@ -50,7 +51,7 @@ export class TwitterFavoritesService {
       active: true, task: Promise.resolve(), updatedAt: Date.now(),
     }
     this.jobs.set(userId, job)
-    job.task = this.run(userId, username, job)
+    job.task = trackActivityTask(this.run(userId, username, job))
     return this.status(userId)
   }
 

@@ -8,6 +8,7 @@ import DaySettings from './DaySettings'
 import MapLayersSettings from './MapLayersSettings'
 import GenreSettings from './GenreSettings'
 import MapFilters from './MapFilters'
+import { recordActivity } from '../../activity'
 
 interface Props {
   days: { weekday: string; label: string }[]
@@ -57,15 +58,15 @@ export default function MapSettings({ days, weekday, onDayChange, halls, data, b
       <MapSection><DaySettings days={days} weekday={weekday} onDayChange={onDayChange} /></MapSection>
       <MapSection separated>
         <MapLayersSettings halls={halls} pdfVisible={pdfVisible}
-          onPdfChange={checked => { setPdfVisible(checked); clearPdfError() }}
+          onPdfChange={checked => { setPdfVisible(checked); clearPdfError(); recordActivity('地图设置', `PDF 原图 ${checked ? '开启' : '关闭'}`) }}
           pdfImages={pdfImages} pdfError={pdfError} retryPdf={retryPdf}
-          boothImagesEnabled={boothImagesEnabled} onBoothImagesChange={setBoothImagesEnabled}
+          boothImagesEnabled={boothImagesEnabled} onBoothImagesChange={checked => { setBoothImagesEnabled(checked); recordActivity('地图设置', `显示图片 ${checked ? '开启' : '关闭'}`) }}
           boothImagesLoading={boothImagesLoading} boothImagesError={boothImagesError} retryBoothImages={retryBoothImages}
-          routesVisible={routesVisible} onRoutesChange={setRoutesVisible} />
+          routesVisible={routesVisible} onRoutesChange={checked => { setRoutesVisible(checked); recordActivity('地图设置', `路径图 ${checked ? '开启' : '关闭'}`) }} />
       </MapSection>
       <MapSection separated>{controls}</MapSection>
       <MapSection separated>
-        <GenreSettings boothData={boothData} enabled={genreEnabled} onEnabledChange={setGenreEnabled}
+        <GenreSettings boothData={boothData} enabled={genreEnabled} onEnabledChange={checked => { setGenreEnabled(checked); recordActivity('地图设置', `genre 上色 ${checked ? '开启' : '关闭'}`) }}
           selected={selectedGenres} setSelected={setSelectedGenres} onFocusGenre={onFocusGenre} focus={genreFocus} />
         <MapFilters namedRoutes={data.namedRoutes} levels={levels} setLevels={setLevels}
           selectedRoutes={selectedRoutes} setSelectedRoutes={setSelectedRoutes} hoverLabel={hoverLabel} />

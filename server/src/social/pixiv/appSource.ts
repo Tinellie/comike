@@ -3,6 +3,7 @@ import timers from 'node:timers/promises'
 import { imageExtension } from '../../crawler/images.js'
 import { PIXIV_IMAGE_LIMIT, PixivAccessError, newestFirst, validPixivId } from './source.js'
 import type { PixivSource } from './source.js'
+import { recordUpstream } from '../../activity.js'
 
 const apiOrigin = 'https://app-api.pixiv.net'
 const oauthUrl = 'https://oauth.secure.pixiv.net/auth/token'
@@ -67,6 +68,12 @@ export class PixivAppSource implements PixivSource {
   private async send(url: string | URL, signal: AbortSignal, init: RequestInit = {}): Promise<Response> {
     const request = () => {
       signal.throwIfAborted()
+      const target = new URL(url)
+      const operation = target.hostname.endsWith('.pximg.net') ? '下载图片'
+        : target.hostname === 'oauth.secure.pixiv.net' ? '更新认证'
+          : target.pathname === '/v1/user/illusts' ? '查询作品列表'
+            : target.pathname === '/v1/illust/detail' ? '查询作品详情' : '查询公开资料'
+      recordUpstream('pixiv', operation)
       return this.request(url, {
         ...init, redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
       })

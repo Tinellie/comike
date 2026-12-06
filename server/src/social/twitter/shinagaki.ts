@@ -5,6 +5,7 @@ import type { PixivStorage } from '../pixiv/storage.js'
 import type { TwitterStore } from './repository.js'
 import type { ShinagakiPeriod, TwitterSource } from './source.js'
 import { C108_SHINAGAKI_END, TwitterAccessError } from './source.js'
+import { trackActivityTask } from '../../activity.js'
 import { PixivConflictError } from '../pixiv/service.js'
 
 export class ShinagakiForbiddenError extends Error {}
@@ -146,7 +147,7 @@ export class ShinagakiService {
     const job: { state: ShinagakiJobStatus; task: Promise<void> } = { state: { ...idle(), status: 'running' }, task: Promise.resolve() }
     this.jobs.set(userId, job)
     this.active = true
-    job.task = (async () => {
+    job.task = trackActivityTask((async () => {
       try {
         const ids = await this.store.shinagakiFavorites(userId)
         job.state.total = ids.length
@@ -171,7 +172,7 @@ export class ShinagakiService {
         job.state.status = 'failed'
         job.state.message = error instanceof Error ? error.message : '品书检测失败'
       } finally { this.active = false }
-    })()
+    })())
   }
 
   async close() {

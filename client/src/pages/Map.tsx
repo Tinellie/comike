@@ -14,6 +14,7 @@ import { MapBoothLookup } from '../map/booth/boothLookup'
 import { useAuth } from '../auth/context'
 import { favoriteHighlights, updateMapFavorite } from '../map/booth/favoriteHighlights'
 import { useShinagaki } from '../social/shinagakiContext'
+import { recordActivity } from '../activity'
 
 const noFavorites: MapFavorite[] = []
 
@@ -97,6 +98,7 @@ export default function Map() {
   }, [userId, eventId, weekday, favoriteScope, favoriteAttempt])
 
   function changeDay(value: string) {
+    recordActivity('地图设置', `日期 ${value}`)
     lookup.current?.abort()
     lastHit.current = null
     setPreloadError(null)

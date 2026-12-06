@@ -33,6 +33,7 @@ import { GenreService, MysqlGenreStore } from './genres/service.js'
 import { TextService } from './boothTranslations/service.js'
 import { MysqlTextStore } from './boothTranslations/repository.js'
 import { GenreIconService } from './genreIcons/service.js'
+import { ActivityLog } from './activity.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -54,6 +55,7 @@ const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
 const mediaRoot = resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')
 const boothStore = new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json')))
 const privateRoot = resolve(projectRoot, process.env.CRAWLER_STATE_DIR ?? '.local/crawler')
+const activity = new ActivityLog(resolve(privateRoot, 'activity'))
 const crawler = new CrawlerService(
   new RemoteLogin(resolve(privateRoot, 'auth.json')),
   new MysqlJobRepository(),
@@ -83,6 +85,7 @@ const twitter = new TwitterService(twitterStore, twitterSource,
   new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore()))
 const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource(twitterOptions))
 const app = createApp({
+  activity,
   genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),

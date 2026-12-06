@@ -19,6 +19,7 @@ Comike 采用**单体部署、前后端同源**架构：开发期前后端分离
 HTTP 请求
 ├── /api/health, /api/health/db          # 存活检查 & 数据库连通性检查（Docker healthcheck）
 ├── /api/auth/*                          # 注册、登录、登出、查询当前用户 /me
+├── /api/activity/*                      # 操作记录上报；管理员读取日志和设置开关
 ├── /api/booths/*                        # 社团列表/详情/选项/地图预加载/收藏编辑/图片静态文件
 │   └── /api/booths/twitter-completion/* # 从 Pixiv 反查补全 Twitter ID
 ├── /api/colours/*                       # 个人收藏颜色优先级与路线权重系数
@@ -57,9 +58,15 @@ HTTP 请求
 | :--- | :--- | :--- |
 | `/`, `/map`, `/login` | 无守卫（公开访问） | 正常渲染；涉及个人数据的面板提示登录 |
 | `/import` | `<AdminRoute adminOnly={false} />` | 未登录时拦截，提示先登录 |
-| `/preview`, `/crawler` | `<AdminRoute />`（默认 `adminOnly={true}`） | 未登录或非管理员时禁止进入 |
+| `/preview`, `/crawler`, `/activity` | `<AdminRoute />`（默认 `adminOnly={true}`） | 未登录或非管理员时禁止进入 |
 
 > ⚠️ 前端路由守卫只是体验层隐藏；**真正的权限校验全部在后端中间件完成**，即使直接用 `curl` 调接口也会被拦截返回 `401` 或 `403`。
+
+### 2.3 管理员操作日志
+
+管理员可在 Log 页面开启或关闭记录，并实时查看和翻阅较早记录。日志包含时间、用户名（未登录时显示访客）与操作概括；涉及 Pixiv 或 Twitter 的动作结束后，按平台汇总上游调用的用途和次数。日志不记录密码、Cookie、API Key 或收藏备注内容。
+
+开关状态和文本日志分别保存在 `CRAWLER_STATE_DIR/activity/settings.json` 和 `CRAWLER_STATE_DIR/activity/activity.log`；默认根目录为 `.local/crawler`。开关状态在重启后保留，日志不会自动清理，也会输出到服务端终端。日志包含用户活动信息，应限制文件和备份的访问权限，并留意磁盘占用。Docker 部署时，这些文件位于挂载的状态目录中。
 
 ---
 

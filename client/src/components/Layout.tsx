@@ -1,15 +1,23 @@
-import { useState } from 'react'
-import { Alert, AppBar, Box, Button, Toolbar, Typography } from '@mui/material'
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, AppBar, Box, Button, Divider, Toolbar, Typography } from '@mui/material'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import GenreMenu from '../genres/GenreMenu'
 import { useGenreSettings } from '../genres/context'
+import { recordActivity } from '../activity'
 
 export default function Layout() {
   const { user, loading, error, logout, refresh } = useAuth()
   const genres = useGenreSettings()
+  const { pathname } = useLocation()
+  const previous = useRef<string | null>(null)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
+  useEffect(() => {
+    if (loading || previous.current === pathname) return
+    recordActivity(previous.current === null ? '访问网站' : '切换页面', pathname)
+    previous.current = pathname
+  }, [loading, pathname])
   async function signOut() {
     setLoggingOut(true); setLogoutError(null)
     try { await logout() } catch (error) {
@@ -29,10 +37,6 @@ export default function Layout() {
               { to: '/', label: 'Home' },
               { to: '/map', label: 'Map' },
               ...(user ? [{ to: '/import', label: 'Import' }] : []),
-              ...(user?.isAdmin ? [
-                { to: '/preview', label: 'Preview' },
-                { to: '/crawler', label: 'Crawler' },
-              ] : []),
             ].map(({ to, label }) => (
               <Button
                 key={to}
@@ -48,6 +52,17 @@ export default function Layout() {
                 {label}
               </Button>
             ))}
+            {user?.isAdmin && <>
+              <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(255,255,255,0.5)', mx: 0.5 }} />
+              {[
+                { to: '/preview', label: 'Preview' },
+                { to: '/crawler', label: 'Crawler' },
+                { to: '/activity', label: 'Log' },
+              ].map(({ to, label }) => <Button key={to} component={NavLink} to={to} end color="inherit"
+                sx={{ flexShrink: 0, '&.active': { backgroundColor: 'rgba(255, 255, 255, 0.18)' } }}>
+                {label}
+              </Button>)}
+            </>}
           </Box>
           {user ? <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
             <Typography variant="body2">{user.username}{user.isAdmin ? '（管理员）' : ''}</Typography>
