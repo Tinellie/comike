@@ -20,6 +20,46 @@ test('quota restores whole credits without banking idle time', () => {
   assert.deepEqual(refill(1, start, 120_000, at(1000)), { count: 0, at: at(1000) })
 })
 
+test('update overwrites undecryptable api_key without failing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'comike-key-overwrite-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const rows = new Map<number, { id: number; api_key: string | null; enabled: number; usage_count: number; locked: number; refill_at: string; admin_warning_at: string | null; admin_warning_user_id: string | null }>()
+  for (let id = 1; id <= 3; id++) {
+    rows.set(id, { id, api_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', enabled: 1, usage_count: 0, locked: 0, refill_at: '2026-01-01 00:00:00.000', admin_warning_at: null, admin_warning_user_id: null })
+  }
+  const exec = async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('SELECT') && sql.includes('WHERE id = ?')) {
+      const row = rows.get(Number(params[0]))
+      return [[row].filter(Boolean), []]
+    }
+    if (sql.includes('UPDATE twitter_accounts SET api_key = ?, enabled = ? WHERE id = ?')) {
+      const row = rows.get(Number(params[2]))!
+      row.api_key = (params[0] as string | null) ?? null
+      row.enabled = params[1] ? 1 : 0
+    }
+    return [{ affectedRows: 1 }, []]
+  }
+  const fakePool = {
+    execute: exec,
+    getConnection: async () => ({
+      beginTransaction: async () => {},
+      execute: exec,
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {},
+    }),
+  } as unknown as mysql.Pool
+
+  const pool = new TwitterAccountPool(fakePool, dir, [undefined, undefined, undefined])
+  await pool.update(1, undefined, false)
+  assert.equal(rows.get(1)?.enabled, 0)
+  assert.equal(rows.get(1)?.api_key, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+
+  await pool.update(1, 'new-fresh-key', true)
+  assert.equal(rows.get(1)?.enabled, 1)
+  assert.notEqual(rows.get(1)?.api_key, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+})
+
 const databaseUrl = process.env.COMIKE_TEST_MYSQL_URL
 test('account rotation, cooldown, user quotas and concurrent reservations', { skip: !databaseUrl }, async t => {
   assert.ok(databaseUrl)
@@ -165,4 +205,12 @@ test('account rotation, cooldown, user quotas and concurrent reservations', { sk
   assert.equal((await call('unavailable-user')).status, 503)
   const [after] = await db.query<mysql.RowDataPacket[]>('SELECT COUNT(*) AS count FROM twitter_user_usage')
   assert.equal(after[0]?.count, before[0]?.count)
+
+  // Overwriting an undecryptable api_key (e.g. restored from another machine) succeeds without 500
+  await db.query('UPDATE twitter_accounts SET api_key = ?, usage_count = 0, locked = false, enabled = true WHERE id = 1', ['AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='])
+  await accounts.update(1, undefined, false)
+  await accounts.update(1, 'recovered-key', true)
+  const recovered = await call('admin')
+  assert.equal(recovered.status, 200)
+  assert.equal((await recovered.json()).key, 'recovered-key')
 })

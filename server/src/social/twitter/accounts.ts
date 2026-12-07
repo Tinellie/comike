@@ -213,7 +213,19 @@ export class TwitterAccountPool {
       const [rows] = await connection.execute<AccountRow[]>(`SELECT ${accountColumns} FROM twitter_accounts WHERE id = ? FOR UPDATE`, [id])
       const row = rows[0]
       if (!row) throw new Error('Twitter account not found')
-      const changed = key !== undefined && (!row.api_key || this.decrypt(row.api_key) !== key)
+      let changed = false
+      if (key !== undefined) {
+        if (!row.api_key) {
+          changed = true
+        } else {
+          try {
+            changed = this.decrypt(row.api_key) !== key
+          } catch {
+            // Existing ciphertext may come from another machine's key; allow overwriting it.
+            changed = true
+          }
+        }
+      }
       await connection.execute(
         'UPDATE twitter_accounts SET api_key = ?, enabled = ? WHERE id = ?',
         [changed ? this.encrypt(key!) : row.api_key, enabled, id])
