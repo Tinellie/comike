@@ -17,6 +17,7 @@ export async function seedEvents(connection = db) {
         end_date: record.end_date,
         venue_id: record.venue_id,
         catalog_prefix: sql`coalesce(${record.catalog_prefix}, ${events.catalog_prefix})`,
+        has_data: sql`(${events.has_data} or ${record.has_data})`,
       },
     })
   }

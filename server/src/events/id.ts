@@ -21,6 +21,7 @@ export interface EventDraft {
   endDate: string
   venueId?: string | null | undefined
   catalogPrefix?: string | null | undefined
+  hasData?: boolean | undefined
 }
 
 const SERIES_PATTERN = /^[a-z][a-z0-9]{1,7}$/
@@ -140,5 +141,6 @@ export function buildEventRecord(draft: EventDraft) {
     end_date: draft.endDate,
     venue_id,
     catalog_prefix,
+    has_data: Boolean(draft.hasData),
   }
 }

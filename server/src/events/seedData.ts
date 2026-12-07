@@ -8,7 +8,7 @@ const SEASON_LABELS: Record<SeasonCode, string> = {
   au: 'Autumn',
 }
 
-function comiket(edition: number, startDate: string, endDate: string, catalogPrefix?: string): EventDraft {
+function comiket(edition: number, startDate: string, endDate: string, catalogPrefix?: string, hasData = false): EventDraft {
   return {
     seriesCode: 'c',
     editionCode: formatEditionCode({ kind: 'number', value: edition }),
@@ -18,6 +18,7 @@ function comiket(edition: number, startDate: string, endDate: string, catalogPre
     endDate,
     venueId: 'big-sight',
     catalogPrefix: catalogPrefix ?? null,
+    hasData,
   }
 }
 
@@ -70,7 +71,7 @@ export const RECENT_EVENT_DRAFTS: readonly EventDraft[] = [
   comiket(106, '2025-08-16', '2025-08-17'),
   comiket(107, '2025-12-30', '2025-12-31'),
   comiket(108, '2026-08-15', '2026-08-16'),
-  comiket(109, '2026-12-29', '2026-12-31', '240'),
+  comiket(109, '2026-12-29', '2026-12-31', '240', true),
 
   // Sunshine Creation (2022 ~ 2026)
   sunshineCreation(2022, 'wi', '2022-01-16'),

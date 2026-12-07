@@ -33,8 +33,12 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
   })
   router.get('/shinagaki/indicators', async (req, res) => {
     if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
+    const rawEventId = req.query.eventId
+    if (rawEventId !== undefined && (typeof rawEventId !== 'string' || !/^[a-z0-9-]{1,32}$/i.test(rawEventId))) {
+      res.status(400).json({ message: '活动参数无效' }); return
+    }
     res.set('Cache-Control', 'private, no-store').vary('Cookie')
-    res.json(await service.shinagaki.indicators(userFor(req).id))
+    res.json(await service.shinagaki.indicators(userFor(req).id, rawEventId))
   })
   router.get('/shinagaki/status', (req, res) => {
     if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }

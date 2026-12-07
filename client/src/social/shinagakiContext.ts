@@ -13,6 +13,8 @@ export interface ShinagakiJobStatus {
 export interface ShinagakiState {
   indicators: Record<string, ShinagakiIndicator>
   error: string | null
+  eventId: string | undefined
+  setEventId: (eventId: string | undefined) => void
   refresh: () => Promise<void>
 }
 export const ShinagakiContext = createContext<ShinagakiState | null>(null)

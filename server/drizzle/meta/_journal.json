@@ -197,6 +197,13 @@
       "when": 1796612000000,
       "tag": "0027_split_circles_booths_favorites",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "5",
+      "when": 1796650000000,
+      "tag": "0028_events_has_data",
+      "breakpoints": true
     }
   ]
 }

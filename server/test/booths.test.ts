@@ -16,7 +16,7 @@ import { reconcileMapVacancies } from '../src/booths/reconcile.js'
 import { MysqlBoothRepository } from '../src/booths/repository.js'
 import type { BoothStore } from '../src/booths/repository.js'
 import { db, pool } from '../src/db/index.js'
-import { booths, circles, mapVacancies, userFavorites, users, pixivTwitterAbsences } from '../src/db/schema.js'
+import { booths, circles, events, mapVacancies, userFavorites, users, pixivTwitterAbsences } from '../src/db/schema.js'
 import { MysqlColourStore } from '../src/colours/repository.js'
 import type { Booth } from '../src/db/schema.js'
 import { MemoryAuthStore } from './authFixture.js'
@@ -428,6 +428,12 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
     ] }] }] }] }))
     const rollback = new Error('Rollback synthetic booth test records')
     await assert.rejects(connection.transaction(async transaction => {
+      await transaction.insert(events).values({
+        id: eventId, series_code: 'c', branch_code: null, edition_code: '9999',
+        name: 'テストComiket9999', short_name: 'C9999',
+        start_date: '2099-12-30', end_date: '2099-12-31',
+        venue_id: 'big-sight', catalog_prefix: null, has_data: true,
+      }).onDuplicateKeyUpdate({ set: { has_data: true } })
       const insertBoothRows = async (list: Booth[]) => {
         await transaction.insert(circles).values(list)
         await transaction.insert(booths).values(list)

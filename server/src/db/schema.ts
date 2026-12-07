@@ -101,6 +101,7 @@ export const events = mysqlTable('events', {
   end_date: date('end_date', { mode: 'string' }).notNull(),
   venue_id: varchar('venue_id', { length: 32 }),
   catalog_prefix: varchar('catalog_prefix', { length: 8 }),
+  has_data: boolean('has_data').notNull().default(false),
   created_at: timestamp('created_at').notNull().defaultNow(),
   updated_at: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
 }, table => [index('idx_events_series_date').on(table.series_code, table.start_date)])

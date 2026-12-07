@@ -249,7 +249,7 @@ export class ShinagakiService {
     return { cleared: await this.store.clearShinagakiHistoryChecks(userId) }
   }
 
-  indicators(userId: string) { return this.store.shinagakiIndicators(userId) }
+  indicators(userId: string, eventId?: string) { return this.store.shinagakiIndicators(userId, eventId) }
 
   status(userId: string) {
     return { ...(this.jobs.get(userId)?.state ?? idle()), busy: this.active }

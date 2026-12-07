@@ -1,7 +1,7 @@
-import { and, count, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { booths, circles, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions, userFavorites, users, userColourPriorities, pixivTwitterAbsences } from '../db/schema.js'
+import { booths, circles, events, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions, userFavorites, users, userColourPriorities, pixivTwitterAbsences } from '../db/schema.js'
 import { buildVirtualCircleId } from '../circles/virtualId.js'
 import { BoothFilterError, eventDays, hallGroup } from './catalog.js'
 import type { BoothQuery, HallGroup } from './catalog.js'
@@ -174,14 +174,19 @@ export class MysqlBoothRepository {
   }
 
   async options(eventId?: string, userId?: string) {
-    const [groups, events] = await Promise.all([
+    const [groups, eventRows] = await Promise.all([
       this.loadGroups(),
-      this.database.select({ eventId: booths.event_id, comiket: booths.comiket })
-        .from(booths).groupBy(booths.event_id, booths.comiket).orderBy(sql`${booths.comiket} desc`, booths.event_id),
+      this.database.select().from(events).where(eq(events.has_data, true)).orderBy(desc(events.start_date), events.id),
     ])
-    const event = eventId ? events.find(event => event.eventId === eventId) : events[0]
+    const eventList = eventRows.map(row => ({
+      eventId: row.catalog_prefix?.trim() || row.id,
+      code: row.id,
+      shortName: row.short_name,
+      comiket: row.series_code === 'c' && /^\d+$/.test(row.edition_code) ? Number(row.edition_code) : 0,
+    }))
+    const event = eventId ? eventList.find(item => item.eventId === eventId || item.code === eventId) : eventList[0]
     if (eventId && !event) return null
-    if (!event) return { event: null, events, days: [], halls: [], genres: [], colours: [], warnings: [] }
+    if (!event) return { event: null, events: eventList, days: [], halls: [], genres: [], colours: [], warnings: [] }
     const options = await this.locationOptions(event.eventId, groups)
     if (!options) return null
     const [genres, colours] = await Promise.all([
@@ -195,7 +200,13 @@ export class MysqlBoothRepository {
         .where(and(eq(users.id, userId), eq(booths.event_id, event.eventId)))
         .orderBy(...colourOrdering(sql`${userFavorites.colour}`, false, sql`${userColourPriorities.priority}`)) : [],
     ])
-    return { ...options, events, genres, colours: colours.flatMap(row => row.colour ? [row.colour] : []) }
+    return {
+      ...options,
+      event,
+      events: eventList,
+      genres,
+      colours: colours.flatMap(row => row.colour ? [row.colour] : []),
+    }
   }
 
   private groupExpression(groups: HallGroup[]) {

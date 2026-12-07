@@ -61,6 +61,7 @@ export class MysqlEventStore implements EventStore {
         end_date: record.end_date,
         venue_id: record.venue_id ?? null,
         catalog_prefix: sql`coalesce(${record.catalog_prefix ?? null}, ${events.catalog_prefix})`,
+        has_data: sql`(${events.has_data} or ${Boolean(record.has_data)})`,
       },
     })
     const saved = await this.getById(record.id)

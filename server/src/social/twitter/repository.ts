@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '../../db/index.js'
-import { booths, circles, imagesTwitter, shinagakiHistoryChecks, socialImageLists, userFavorites, users } from '../../db/schema.js'
+import { booths, circles, events, imagesTwitter, shinagakiHistoryChecks, socialImageLists, userFavorites, users } from '../../db/schema.js'
 import type { TwitterImage } from './source.js'
 
 export interface TwitterBooth {
@@ -17,7 +17,7 @@ export interface TwitterStore {
   isFavorite(userId: string, boothId: string): Promise<boolean>
   favorites(userId: string, missingOnly: boolean): Promise<string[]>
   shinagakiFavorites(userId: string): Promise<string[]>
-  shinagakiIndicators(userId: string): Promise<Record<string, ShinagakiIndicator>>
+  shinagakiIndicators(userId: string, eventId?: string): Promise<Record<string, ShinagakiIndicator>>
   markShinagakiLatestChecked(numberId: string, date: Date): Promise<void>
   hasShinagakiHistoryCheck(numberId: string, eventKey: string): Promise<boolean>
   markShinagakiHistoryChecked(numberId: string, eventKey: string, date: Date): Promise<void>
@@ -89,15 +89,25 @@ export class MysqlTwitterStore implements TwitterStore {
       .orderBy(asc(booths.id))
     return uniqueTwitterAccounts(rows.flatMap(row => row.username ? [{ ...row, username: row.username }] : []))
   }
-  async shinagakiIndicators(userId: string) {
+  async shinagakiIndicators(userId: string, eventId?: string) {
+    let resolvedEventCode: string | undefined
+    if (eventId) {
+      const [matched] = await this.database.select({ id: events.id }).from(events)
+        .where(sql`${events.id} = ${eventId} or ${events.catalog_prefix} = ${eventId}`).limit(1)
+      resolvedEventCode = matched?.id ?? eventId
+    } else {
+      const [active] = await this.database.select({ id: events.id }).from(events)
+        .where(eq(events.has_data, true)).orderBy(desc(events.start_date), events.id).limit(1)
+      resolvedEventCode = active?.id
+    }
+
     const history = alias(socialImageLists, 'shinagaki_history')
     const legacy = alias(socialImageLists, 'shinagaki_legacy')
     const latest = alias(socialImageLists, 'shinagaki_latest')
-    const historyCount = sql<number>`coalesce(json_length(${history.images}), json_length(${legacy.images}), 0)`
-    const latestCount = sql<number>`coalesce(json_length(${latest.images}), 0)`
     const rows = await this.database.select({
-      id: booths.id, username: circles.twitter_id, numberId: circles.twitter_number_id,
-      history: historyCount, latest: latestCount,
+      id: booths.id, comiket: booths.comiket,
+      username: circles.twitter_id, numberId: circles.twitter_number_id,
+      historyImages: history.images, legacyImages: legacy.images, latestImages: latest.images,
     }).from(userFavorites)
       .innerJoin(users, eq(users.internal_id, userFavorites.user_id))
       .innerJoin(booths, eq(booths.circle_id, userFavorites.circle_id))
@@ -106,16 +116,31 @@ export class MysqlTwitterStore implements TwitterStore {
       .leftJoin(legacy, and(eq(legacy.artist_id, circles.twitter_number_id), eq(legacy.provider, 'shinagaki')))
       .leftJoin(latest, and(eq(latest.artist_id, circles.twitter_number_id), eq(latest.provider, 'shinagaki-new')))
       .where(and(eq(users.id, userId), isNotNull(userFavorites.colour)))
+
+    const countImages = (value: unknown) => Array.isArray(value) ? value.length : 0
+    const hasEventMatch = (value: unknown, targetCode: string) => Array.isArray(value) && value.some(
+      item => !!item && typeof item === 'object' && 'eventId' in item && item.eventId === targetCode,
+    )
+
     const byUsername = new Map<string, ShinagakiIndicator>()
     for (const row of rows) {
       if (!row.username) continue
+      const targetCode = resolvedEventCode ?? `c${row.comiket}`
+      const effectiveHistory = row.historyImages !== null ? row.historyImages : row.legacyImages
+      const isCurrent = hasEventMatch(row.latestImages, targetCode) || hasEventMatch(effectiveHistory, targetCode)
+      const hasAny = countImages(row.latestImages) > 0 || countImages(effectiveHistory) > 0
       const username = row.username.toLowerCase()
-      if (row.latest > 0) byUsername.set(username, 'latest')
-      else if (row.history > 0 && !byUsername.has(username)) byUsername.set(username, 'history')
+      if (isCurrent) byUsername.set(username, 'latest')
+      else if (hasAny && !byUsername.has(username)) byUsername.set(username, 'history')
     }
     const result: Record<string, ShinagakiIndicator> = {}
     for (const row of rows) {
-      const indicator = row.latest > 0 ? 'latest' : row.history > 0 ? 'history'
+      const targetCode = resolvedEventCode ?? `c${row.comiket}`
+      const effectiveHistory = row.historyImages !== null ? row.historyImages : row.legacyImages
+      const isCurrent = hasEventMatch(row.latestImages, targetCode) || hasEventMatch(effectiveHistory, targetCode)
+      const hasAny = countImages(row.latestImages) > 0 || countImages(effectiveHistory) > 0
+      const indicator = isCurrent ? 'latest'
+        : hasAny ? 'history'
         : !row.numberId && row.username ? byUsername.get(row.username.toLowerCase()) : undefined
       if (indicator) result[row.id] = indicator
     }

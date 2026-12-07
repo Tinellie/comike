@@ -1132,8 +1132,17 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
       await lists.save('shinagaki-v2', twitterId, { ...savedList, images: [] })
       assert.deepEqual(await store.shinagakiIndicators(userId), {})
       await lists.save('shinagaki-v2', twitterId, savedList)
-      await lists.save('shinagaki-new', twitterId, savedList)
-      assert.deepEqual(await store.shinagakiIndicators(userId), { [id]: 'latest' })
+      await lists.save('shinagaki-new', twitterId, {
+        ...savedList,
+        images: [{ ...savedList.images[0]!, eventId: 'c107' }],
+      })
+      assert.deepEqual(await store.shinagakiIndicators(userId, 'c9999'), { [id]: 'history' })
+      assert.deepEqual(await store.shinagakiIndicators(userId, 'c107'), { [id]: 'latest' })
+      await lists.save('shinagaki-new', twitterId, {
+        ...savedList,
+        images: [{ ...savedList.images[0]!, eventId: 'c9999' }],
+      })
+      assert.deepEqual(await store.shinagakiIndicators(userId, 'c9999'), { [id]: 'latest' })
       await db!.update(userFavorites).set({ colour: null }).where(eq(userFavorites.user_id, owner!.internal_id))
       assert.deepEqual(await store.shinagakiIndicators(userId), {})
       await db!.update(userFavorites).set({ colour: '#FF0000' }).where(eq(userFavorites.user_id, owner!.internal_id))
