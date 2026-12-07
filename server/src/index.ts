@@ -38,6 +38,8 @@ import { MysqlGlobalSettingsStore } from './globalSettings.js'
 import { TwitterAccountPool } from './social/twitter/accounts.js'
 import { MysqlTwitterApiIoLogStore } from './social/twitter/apiIoLogs.js'
 import { TwitterToolkit } from './social/twitter/toolkit.js'
+import { MysqlEventStore } from './events/repository.js'
+import { DeepSeekShinagakiClassifier } from './social/twitter/shinagakiClassifier.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -95,11 +97,15 @@ const twitterToolkit = new TwitterToolkit({
 void twitterToolkit.initializeTwitterApiIoCredits().catch(error => {
   console.warn('TwitterAPI.io startup credit sync failed:', error instanceof Error ? error.message : error)
 })
+const eventStore = pool ? new MysqlEventStore() : undefined
+const shinagakiClassifier = eventStore && process.env.DEEPSEEK_API_KEY
+  ? new DeepSeekShinagakiClassifier(eventStore, process.env.DEEPSEEK_API_KEY)
+  : undefined
 const twitterStore = new MysqlTwitterStore()
 const twitterSource = new RettiwtSource({ toolkit: twitterToolkit })
 const twitter = new TwitterService(twitterStore, twitterSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'), undefined, undefined,
-  new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore()))
+  new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore(), undefined, eventStore, shinagakiClassifier))
 const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource({ toolkit: twitterToolkit }))
 const app = createApp({
   activity, twitterAccounts, twitterToolkit,

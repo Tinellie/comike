@@ -5,6 +5,7 @@ import { normalizeTwitterApiKey, TwitterToolkit } from './toolkit.js'
 import type { RettiwtClient, TwitterApiIoTweet, TwitterToolkitOptions } from './toolkit.js'
 
 export interface TwitterImage { id: string; url: string; tweetId: string; publishedAt: Date; mediaIndex: number }
+export interface ShinagakiCandidateTweet { tweetId: string; text: string; publishedAt: Date; images: TwitterImage[] }
 export type ShinagakiPeriod = 'c108' | 'latest'
 export const C108_SHINAGAKI_END = '2026-08-16T15:00:00Z'
 export interface TwitterSource {
@@ -13,6 +14,7 @@ export interface TwitterSource {
   download(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   large?(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   shinagaki?(username: string, id: string, signal: AbortSignal, period?: ShinagakiPeriod, summary?: string): Promise<TwitterImage[]>
+  shinagakiCandidates?(username: string, id: string, signal: AbortSignal, summary?: string, now?: Date): Promise<ShinagakiCandidateTweet[]>
   close?(): Promise<void>
 }
 export interface TwitterFollowingSource {
@@ -121,6 +123,63 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       cursors.add(result.next); cursor = result.next
     }
     throw new Error('Twitter 媒体分页超过安全上限')
+  }
+
+  async shinagakiCandidates(
+    username: string, id: string, signal: AbortSignal, summary?: string, now: Date = new Date(),
+  ): Promise<ShinagakiCandidateTweet[]> {
+    if (!/^[a-zA-Z0-9_]{1,15}$/.test(username) || !validPixivId(id)) throw new Error('Twitter 账号无效')
+    const cutoff = new Date(now.getTime() + 24 * 60 * 60_000)
+    const start = new Date(now.getTime())
+    start.setUTCFullYear(start.getUTCFullYear() - 5)
+    const sinceTime = Math.floor(start.getTime() / 1000)
+    const untilTime = Math.floor(cutoff.getTime() / 1000)
+    const query = `from:${username} (お品書き OR 品書き OR お品書 OR 品書) filter:media -filter:retweets -filter:replies since_time:${sinceTime} until_time:${untilTime}`
+    const rawTweets = await this.toolkit.searchTweets({
+      query,
+      queryType: 'Latest',
+      maxPages: 5,
+      maxTweets: 50,
+      summary: summary ?? `搜索 @${username} 近5年品书`,
+    }, signal)
+    recordActivityDetail('[品书搜索]', `@${username} (近5年 ${start.toISOString().slice(0, 10)}~${now.toISOString().slice(0, 10)}) 返回 ${rawTweets.length} 条 | query=${query}`)
+
+    const seen = new Set<string>()
+    const candidates: ShinagakiCandidateTweet[] = []
+    for (const tweet of rawTweets) {
+      const publishedAt = new Date(tweet.createdAt)
+      if (!validPixivId(tweet.id) || !Number.isFinite(publishedAt.getTime()) || typeof tweet.text !== 'string'
+        || !tweet.author || typeof tweet.author.id !== 'string') throw new Error('Twitter 推文格式无效')
+      const media = tweet.extendedEntities?.media ?? tweet.entities?.media
+      const mediaCount = Array.isArray(media) ? media.length : 0
+      const photoCount = Array.isArray(media) ? media.filter(item => item.type === 'photo').length : 0
+      if (rawTweets.length <= 10 || candidates.length < 5) {
+        const snippet = tweet.text.replace(/\s+/g, ' ').slice(0, 80)
+        recordActivityDetail('[品书候选]', `@${username} (近5年) id=${tweet.id} time=${publishedAt.toISOString()} author=${tweet.author.id} rt=${Boolean(tweet.isRetweet || tweet.retweeted_tweet)} reply=${Boolean(tweet.isReply || tweet.inReplyToId)} photos=${photoCount}/${mediaCount} text="${snippet}"`)
+      }
+      if (tweet.author.id !== id || tweet.isRetweet || tweet.retweeted_tweet || tweet.isReply || tweet.inReplyToId
+        || publishedAt < start || publishedAt >= cutoff || seen.has(tweet.id)) continue
+      if (!tweet.text.includes('品書') && !tweet.text.includes('品書き')) continue
+      if (media === undefined || media === null) continue
+      if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
+      const photos = media.filter(item => item.type === 'photo')
+      if (!photos.length) continue
+      seen.add(tweet.id)
+      const images = photos.map((item, mediaIndex) => {
+        const mediaId = typeof item.id_str === 'string' ? item.id_str : item.id !== undefined ? String(item.id) : ''
+        if (!validPixivId(mediaId) || typeof item.media_url_https !== 'string') throw new Error('Twitter 媒体 ID 无效')
+        return {
+          id: mediaId, url: this.thumbnail(item.media_url_https).href, tweetId: tweet.id,
+          publishedAt, mediaIndex,
+        }
+      })
+      candidates.push({ tweetId: tweet.id, text: tweet.text, publishedAt, images })
+      if (candidates.length === 30) break
+    }
+
+    candidates.sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime()
+      || (a.tweetId === b.tweetId ? 0 : BigInt(a.tweetId) > BigInt(b.tweetId) ? -1 : 1))
+    return candidates
   }
 
   async shinagaki(username: string, id: string, signal: AbortSignal, period: ShinagakiPeriod = 'c108', summary?: string) {
