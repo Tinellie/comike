@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import express from 'express'
-import { ActivityLog, activityMiddleware, recordUpstream, trackActivityTask } from '../src/activity.js'
+import { ActivityLog, activityMiddleware, recordActivityError, recordUpstream, trackActivityTask } from '../src/activity.js'
+import { formatErrorForLog, truncateMultiline } from '../src/errorFormat.js'
 import { createApp } from '../src/app.js'
 import { tokenHash } from '../src/auth/routes.js'
 import { MemoryAuthStore } from './authFixture.js'
@@ -149,4 +150,102 @@ test('queued Pixiv completion jobs keep their own user and call counts', async t
   assert.match(lines[1]!, /alice \(pixiv\).*共 1 次/)
   assert.match(lines[2]!, /bob \[补全账号\]/)
   assert.match(lines[3]!, /bob \(pixiv\).*共 1 次/)
+})
+
+test('image loading requests merge into a single batched entry with counts, upstream totals, and deduplicated errors', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'comike-activity-images-'))
+  const log = new ActivityLog(directory, undefined, { imageBatchWindowMs: 40, imageBatchMaxWaitMs: 200 })
+  log.setEnabled(true)
+  const app = express()
+  app.use(activityMiddleware(log, async () => ({ id: '1', username: 'alice', isAdmin: false })))
+  app.get('/api/booths/images/c109/:name', (_req, res) => { res.sendStatus(200) })
+  app.get('/api/social/twitter/live/images/:token', (req, res) => {
+    recordUpstream('twitter', '下载图片')
+    if (req.params.token.startsWith('bad')) {
+      recordActivityError(new Error('Twitter 图片请求失败（HTTP 503）'), {
+        status: 503,
+        body: { error: 'upstream overloaded', code: 'E_OVERLOAD' },
+      })
+      res.status(503).json({ message: 'Twitter 图片请求失败（HTTP 503）' })
+      return
+    }
+    res.sendStatus(200)
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    log.flush()
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    await rm(directory, { recursive: true })
+  })
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  t.mock.method(console, 'info', () => {})
+  t.mock.method(console, 'error', () => {})
+
+  await Promise.all([
+    fetch(`${base}/api/booths/images/c109/1.jpg`),
+    fetch(`${base}/api/booths/images/c109/2.jpg`),
+    fetch(`${base}/api/booths/images/c109/3.jpg`),
+    fetch(`${base}/api/social/twitter/live/images/ok1`),
+    fetch(`${base}/api/social/twitter/live/images/bad1`),
+    fetch(`${base}/api/social/twitter/live/images/bad2`),
+  ])
+  await new Promise(resolve => setTimeout(resolve, 90))
+
+  const lines = log.read().lines
+  assert.equal(lines.filter(line => line.includes('[加载图片] 社团图片')).length, 1)
+  assert.match(lines.find(line => line.includes('[加载图片] 社团图片'))!, /alice \[加载图片\] 社团图片 3 张$/)
+  const twitterBatchLine = lines.find(line => line.includes('[加载图片] twitter 缩略图'))
+  assert.ok(twitterBatchLine)
+  assert.match(twitterBatchLine, /alice \[加载图片\] twitter 缩略图 3 张（成功 1 张，失败 2 张：HTTP 503 × 2）$/)
+  const errorHeader = lines.find(line => line.includes('[错误详情]'))
+  assert.ok(errorHeader)
+  assert.match(errorHeader, /Twitter 图片请求失败（HTTP 503） \(× 2\)$/)
+  assert.ok(lines.some(line => line.includes('"code": "E_OVERLOAD"')))
+  const upstreamLine = lines.find(line => line.includes('(twitter)'))
+  assert.ok(upstreamLine)
+  assert.match(upstreamLine, /下载图片 3 次；共 3 次$/)
+})
+
+test('error logging prints raw response objects, redacts secrets, and truncates long output with total line count', async t => {
+  const truncated = truncateMultiline(Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join('\n'), 5)
+  assert.equal(truncated.length, 6)
+  assert.equal(truncated[0], 'line 1')
+  assert.equal(truncated[4], 'line 5')
+  assert.equal(truncated[5], '... (共 25 行)')
+
+  const formatted = formatErrorForLog(new Error('Upstream failed'), {
+    status: 502,
+    headers: { authorization: 'Bearer super-secret', cookie: 'comike_session=abc' },
+    apiKey: 'secret-key',
+    errors: Array.from({ length: 12 }, (_, i) => ({ code: i + 1, message: `err-${i + 1}` })),
+  }, 6)
+  assert.equal(formatted.headline, 'Upstream failed')
+  const joined = formatted.bodyLines.join('\n')
+  assert.doesNotMatch(joined, /super-secret|secret-key|comike_session=abc/)
+  assert.match(joined, /\[REDACTED\]/)
+  assert.match(formatted.bodyLines.at(-1)!, /^\.\.\. \(共 \d+ 行\)$/)
+
+  const directory = await mkdtemp(join(tmpdir(), 'comike-activity-err-'))
+  const log = new ActivityLog(directory)
+  log.setEnabled(true)
+  const app = express()
+  app.use(activityMiddleware(log, async () => ({ id: '1', username: 'alice', isAdmin: false })))
+  app.post('/api/social/twitter/shinagaki/booths/:id', (_req, res) => {
+    res.status(503).json({ message: '上游过载', code: 'UPSTREAM_503' })
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    await rm(directory, { recursive: true })
+  })
+  t.mock.method(console, 'info', () => {})
+  t.mock.method(console, 'error', () => {})
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/social/twitter/shinagaki/booths/123`
+  assert.equal((await fetch(url, { method: 'POST' })).status, 503)
+  const lines = log.read().lines
+  assert.match(lines[0]!, /alice \[品书检测\] booth 123 HTTP 503$/)
+  assert.match(lines[1]!, /alice \[错误详情\] 上游过载$/)
+  assert.ok(lines.some(line => line.includes('"code": "UPSTREAM_503"')))
 })

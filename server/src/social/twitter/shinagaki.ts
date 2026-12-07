@@ -4,7 +4,7 @@ import type { PixivStorage } from '../pixiv/storage.js'
 import type { TwitterStore } from './repository.js'
 import type { ShinagakiPeriod, TwitterSource } from './source.js'
 import { C108_SHINAGAKI_END, TwitterAccessError } from './source.js'
-import { trackActivityTask } from '../../activity.js'
+import { recordActivityError, trackActivityTask } from '../../activity.js'
 import { PixivConflictError } from '../pixiv/service.js'
 
 export class ShinagakiForbiddenError extends Error {}
@@ -207,6 +207,7 @@ export class ShinagakiService {
               job.state.failed++
               if (error instanceof TwitterAccessError || this.controller.signal.aborted) throw error
               console.error('Shinagaki booth check failed:', id, error)
+              recordActivityError(error)
               job.state.message = error instanceof Error ? error.message : '品书爬取失败'
             }
           } finally { job.state.completed++ }
@@ -215,6 +216,7 @@ export class ShinagakiService {
       } catch (error) {
         if (error instanceof TwitterAccessError) console.warn('Shinagaki batch failed:', error.message)
         else console.error('Shinagaki batch failed:', error)
+        recordActivityError(error)
         job.state.status = 'failed'
         job.state.message = error instanceof Error ? error.message : '品书爬取失败'
       } finally { this.active = false }

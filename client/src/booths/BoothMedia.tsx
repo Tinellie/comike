@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Badge, Box, IconButton, Tooltip } from '@mui/material'
 import type { BoothSummary } from './api'
+import { realCircleId } from './circleId'
 import { useShinagaki } from '../social/shinagakiContext'
 
 function BoothImage({ url, name, large }: { url: string; name: string; large: boolean }) {
@@ -24,8 +25,9 @@ export type BoothLinkField = 'circle_id' | 'pixiv_id' | 'twitter_id'
 
 export function BoothLinks({ booth, onEdit }: { booth: BoothSummary; onEdit?: (field: BoothLinkField) => void }) {
   const { indicators } = useShinagaki()
+  const circleId = realCircleId(booth.circle_id)
   const links = [
-    { key: 'circlems', field: 'circle_id' as const, label: 'Circle.ms', href: booth.circle_id ? `https://portal.circle.ms/Circle/Index/${encodeURIComponent(booth.circle_id)}` : null },
+    { key: 'circlems', field: 'circle_id' as const, label: 'Circle.ms', href: circleId ? `https://portal.circle.ms/Circle/Index/${encodeURIComponent(circleId)}` : null },
     { key: 'pixiv', field: 'pixiv_id' as const, label: 'Pixiv', href: booth.pixiv_id ? `https://www.pixiv.net/users/${encodeURIComponent(booth.pixiv_id)}` : null },
     { key: 'twitter', field: 'twitter_id' as const, label: 'Twitter / X', href: booth.twitter_id ? `https://x.com/${encodeURIComponent(booth.twitter_id)}/media?filter=photo` : null },
   ]

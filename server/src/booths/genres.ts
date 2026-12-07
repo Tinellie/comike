@@ -1,13 +1,14 @@
 import { readFile } from 'node:fs/promises'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { booths, mapGenreRegions, mapGenres } from '../db/schema.js'
+import { booths, circles, mapGenreRegions, mapGenres } from '../db/schema.js'
 import type { MapRectangle } from '../db/schema.js'
 import { mapGeometry, slotKey } from './mapGeometry.js'
 import { mergeVacancyRegions } from './regions.js'
 
 type Circle = Pick<typeof booths.$inferSelect,
-  'id' | 'weekday' | 'hall' | 'island_code' | 'booth_number' | 'booth_suffix' | 'genre' | 'genre_code'>
+  'id' | 'weekday' | 'hall' | 'island_code' | 'booth_number' | 'booth_suffix'>
+  & Pick<typeof circles.$inferSelect, 'genre' | 'genre_code'>
 
 export function genreKey(genre: string | null, code: string | null) {
   return `${code?.length ?? -1}:${code ?? ''}:${genre === null ? '-1:' : `${genre.length}:${genre}`}`
@@ -68,12 +69,12 @@ export async function organizeMapGenres(
   if (!connection) throw new Error('DATABASE_URL is not configured')
   const geometry = mapGeometry(JSON.parse(await readFile(file, 'utf8')))
   return connection.transaction(async transaction => {
-    const circles = await transaction.select({
+    const rows = await transaction.select({
       id: booths.id, weekday: booths.weekday, hall: booths.hall, island_code: booths.island_code,
-      booth_number: booths.booth_number, booth_suffix: booths.booth_suffix, genre: booths.genre, genre_code: booths.genre_code,
-    }).from(booths).where(eq(booths.event_id, eventId))
-    if (!circles.length) throw new Error('活动没有社团数据，无法整理 genre')
-    const projected = projectGenres(geometry, circles)
+      booth_number: booths.booth_number, booth_suffix: booths.booth_suffix, genre: circles.genre, genre_code: circles.genre_code,
+    }).from(booths).innerJoin(circles, eq(circles.circle_id, booths.circle_id)).where(eq(booths.event_id, eventId))
+    if (!rows.length) throw new Error('活动没有社团数据，无法整理 genre')
+    const projected = projectGenres(geometry, rows)
     if (!projected.categories.length) throw new Error('没有匹配地图的 genre，拒绝替换已有数据')
     const previous = await transaction.select({ key: mapGenres.genre_key, color: mapGenres.color })
       .from(mapGenres).where(eq(mapGenres.event_id, eventId))

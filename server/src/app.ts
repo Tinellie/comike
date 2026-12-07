@@ -30,7 +30,7 @@ import { genreIconRouter } from './genreIcons/routes.js'
 import type { GenreIconService } from './genreIcons/service.js'
 import type { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
 import { twitterCompletionRouter } from './social/pixiv/twitterCompletionRoutes.js'
-import { ActivityLog, activityMiddleware } from './activity.js'
+import { ActivityLog, activityMiddleware, recordActivityError } from './activity.js'
 import { TwitterAccountPool } from './social/twitter/accounts.js'
 import type { TwitterToolkit } from './social/twitter/toolkit.js'
 import { adminRouter } from './social/twitter/adminRoutes.js'
@@ -395,6 +395,7 @@ export function createApp({
       return
     }
     console.error('Request failed:', error)
+    recordActivityError(error)
     if (res.headersSent) {
       next(error)
       return

@@ -145,6 +145,7 @@ function shutdown() {
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     })
+    activity.flush()
     await pool?.end()
     clearTimeout(timeout)
   })().catch((error: unknown) => {

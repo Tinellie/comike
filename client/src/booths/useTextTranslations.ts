@@ -13,9 +13,10 @@ export function useTextTranslations(id: string | undefined, colour: string | nul
   const fields = (Object.keys(sources) as TextField[]).filter(field => sources[field]?.trim())
   const key = JSON.stringify([user?.id, enabled, language, id, colour, sources])
   const fieldsKey = JSON.stringify(fields)
-  const active = !!user && enabled && !!id && !!colour && visible && fields.length > 0
+  const displayActive = !!user && enabled && !!id && !!colour && fields.length > 0
+  const fetchActive = displayActive && visible
   useEffect(() => {
-    if (!active) return
+    if (!fetchActive) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let first = true
@@ -41,8 +42,8 @@ export function useTextTranslations(id: string | undefined, colour: string | nul
     }
     void poll().catch(fail)
     return () => { controller.abort(); if (timer) clearTimeout(timer) }
-  }, [active, key, id, fieldsKey, language, revision])
-  const current = active && result?.key === key ? result : null
+  }, [fetchActive, key, id, fieldsKey, language, revision])
+  const current = displayActive && result?.key === key ? result : null
   return {
     text: (field: TextField, source: string | null, truncated = false) =>
       translatedText(current?.rows ?? [], field, source, truncated),

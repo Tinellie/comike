@@ -19,8 +19,9 @@ export class MysqlTextStore implements TextStore {
   }
   async sources(userId: string, boothId: string, fields: Field[]) {
     const [rows] = await this.pool.query<(RowDataPacket & { tags: string | null; circle_appeal: string | null })[]>(
-      `SELECT b.tags, b.circle_appeal FROM booths b
-       INNER JOIN user_favorites f ON f.booth_id = b.id
+      `SELECT c.tags, c.circle_appeal FROM booths b
+       INNER JOIN circles c ON c.circle_id = b.circle_id
+       INNER JOIN user_favorites f ON f.circle_id = b.circle_id
        INNER JOIN users u ON u.internal_id = f.user_id
        WHERE u.id = ? AND b.id = ? AND f.colour IS NOT NULL LIMIT 1`, [userId, boothId])
     const row = rows[0]

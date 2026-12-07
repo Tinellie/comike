@@ -147,7 +147,9 @@ export default function Activity() {
     }} sx={{ p: 2, bgcolor: 'grey.900', color: 'grey.100', overflow: 'auto',
       minHeight: 120, maxHeight: 'min(60dvh, 500px)', fontFamily: 'monospace', fontSize: 13 }}>
       {lines.map((line, index) => <Box key={index} sx={{ whiteSpace: 'pre',
-        color: /\((?:pixiv|twitter)\)/.test(line) ? 'info.light' : undefined }}>{line}</Box>)}
+        color: /\[错误详情\]|^\s+\| |HTTP [45]\d\d|全部失败|失败 \d+ 张/.test(line)
+          ? 'error.light'
+          : /\((?:pixiv|twitter)\)/.test(line) ? 'info.light' : undefined }}>{line}</Box>)}
     </Box>
   </Stack>
 }

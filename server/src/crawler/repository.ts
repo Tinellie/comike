@@ -1,9 +1,10 @@
 import { desc, eq, inArray, sql } from 'drizzle-orm'
 import { db, checkDatabase } from '../db/index.js'
-import { booths, circleListCache, crawlJobs, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions } from '../db/schema.js'
-import type { Booth } from '../db/schema.js'
+import { booths, circles, circleListCache, crawlJobs, mapVacancies, mapVacancyRegions, mapGenres, mapGenreRegions } from '../db/schema.js'
+import type { Booth, BoothRow, Circle } from '../db/schema.js'
 import type { CircleListCache, CrawlJob, JobRepository } from './types.js'
 import { nameReading } from '../booths/reading.js'
+import { buildVirtualCircleId } from '../circles/virtualId.js'
 
 function database() {
   if (!db) throw new Error('DATABASE_URL is not configured; run db:init before crawling')
@@ -35,18 +36,51 @@ export class MysqlJobRepository implements JobRepository {
 
   async saveBooth(booth: Booth) {
     booth.circle_name_reading = await nameReading(booth.circle_name)
-    const catalogFields = { ...booth }
-    delete catalogFields.pixiv_images_updated_at
-    delete catalogFields.twitter_images_updated_at
-    delete catalogFields.shinagaki_updated_at
-    delete catalogFields.twitter_number_id
-    await database().insert(booths).values(catalogFields).onDuplicateKeyUpdate({ set: {
-      pixiv_images_updated_at: sql`if(${booths.pixiv_id} <=> ${booth.pixiv_id ?? null}, ${booths.pixiv_images_updated_at}, null)`,
-      twitter_images_updated_at: sql`if(lower(${booths.twitter_id}) <=> lower(${booth.twitter_id ?? null}), ${booths.twitter_images_updated_at}, null)`,
-      shinagaki_updated_at: sql`if(lower(${booths.twitter_id}) <=> lower(${booth.twitter_id ?? null}), ${booths.shinagaki_updated_at}, null)`,
-      twitter_number_id: sql`if(lower(${booths.twitter_id}) <=> lower(${booth.twitter_id ?? null}), ${booths.twitter_number_id}, null)`,
-      ...catalogFields,
-    } })
+    await database().transaction(async tx => {
+      let circleId = booth.circle_id?.trim() || ''
+      if (!circleId) {
+        const base = buildVirtualCircleId(booth.id)
+        const existing = await tx.select({ circle_id: circles.circle_id }).from(circles)
+          .where(sql`${circles.circle_id} like ${`${base}%`}`)
+        const taken = new Set(existing.map(row => row.circle_id))
+        circleId = buildVirtualCircleId(booth.id, candidate => taken.has(candidate))
+      }
+      booth.circle_id = circleId
+      const circleRecord: Circle = {
+        circle_id: circleId,
+        circle_name: booth.circle_name,
+        circle_name_reading: booth.circle_name_reading ?? null,
+        author_name: booth.author_name ?? null,
+        genre: booth.genre ?? null,
+        genre_code: booth.genre_code ?? null,
+        pixiv_id: booth.pixiv_id ?? null,
+        twitter_id: booth.twitter_id ?? null,
+        circle_appeal: booth.circle_appeal ?? null,
+        tags: booth.tags ?? null,
+        images: booth.images,
+      }
+      await tx.insert(circles).values(circleRecord).onDuplicateKeyUpdate({ set: {
+        pixiv_images_updated_at: sql`if(${circles.pixiv_id} <=> ${circleRecord.pixiv_id ?? null}, ${circles.pixiv_images_updated_at}, null)`,
+        twitter_images_updated_at: sql`if(lower(${circles.twitter_id}) <=> lower(${circleRecord.twitter_id ?? null}), ${circles.twitter_images_updated_at}, null)`,
+        shinagaki_updated_at: sql`if(lower(${circles.twitter_id}) <=> lower(${circleRecord.twitter_id ?? null}), ${circles.shinagaki_updated_at}, null)`,
+        twitter_number_id: sql`if(lower(${circles.twitter_id}) <=> lower(${circleRecord.twitter_id ?? null}), ${circles.twitter_number_id}, null)`,
+        ...circleRecord,
+      } })
+      const boothRecord: BoothRow = {
+        id: booth.id,
+        event_id: booth.event_id,
+        comiket: booth.comiket,
+        weekday: booth.weekday,
+        hall: booth.hall,
+        island_code: booth.island_code,
+        booth_number: booth.booth_number,
+        booth_suffix: booth.booth_suffix ?? null,
+        circle_id: circleId,
+        source_url: booth.source_url,
+        last_crawled_at: booth.last_crawled_at,
+      }
+      await tx.insert(booths).values(boothRecord).onDuplicateKeyUpdate({ set: boothRecord })
+    })
   }
 
   async resetRecords() {
@@ -102,9 +136,12 @@ export class MysqlJobRepository implements JobRepository {
         id: booths.id, event_id: booths.event_id, comiket: booths.comiket,
       }).from(booths).where(inArray(booths.id, ids.slice(offset, offset + 1000))))
     }
-    const [sample] = records.length
-      ? await database().select().from(booths).where(eq(booths.id, records[0]!.id)).limit(1)
+    const [sampleRow] = records.length
+      ? await database().select({ booth: booths, circle: circles })
+        .from(booths).innerJoin(circles, eq(circles.circle_id, booths.circle_id))
+        .where(eq(booths.id, records[0]!.id)).limit(1)
       : []
-    return { records, sample: sample ?? null }
+    const sample: Booth | null = sampleRow ? { ...sampleRow.circle, ...sampleRow.booth } : null
+    return { records, sample }
   }
 }

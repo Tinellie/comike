@@ -1,4 +1,4 @@
-import { boolean, char, datetime, double, index, int, json, longtext, mysqlTable, primaryKey, text, varchar } from 'drizzle-orm/mysql-core'
+import { boolean, char, date, datetime, double, index, int, json, longtext, mysqlTable, primaryKey, text, timestamp, varchar } from 'drizzle-orm/mysql-core'
 
 export const users = mysqlTable('users', {
   id: char('id', { length: 36 }).primaryKey(),
@@ -63,10 +63,10 @@ export const registrationEvents = mysqlTable('registration_events', {
 
 export const userFavorites = mysqlTable('user_favorites', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
-  booth_id: varchar('booth_id', { length: 32 }).notNull(),
+  circle_id: varchar('circle_id', { length: 32 }).notNull(),
   colour: char('colour', { length: 7 }),
   memo: text('memo').notNull(),
-}, table => [primaryKey({ columns: [table.user_id, table.booth_id] })])
+}, table => [primaryKey({ columns: [table.user_id, table.circle_id] })])
 
 export const userColourPriorities = mysqlTable('user_colour_priorities', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
@@ -90,21 +90,31 @@ export const userMapRoutes = mysqlTable('user_map_routes', {
 
 export interface MapRectangle { x: number; y: number; width: number; height: number }
 
-export const booths = mysqlTable('booths', {
+export const events = mysqlTable('events', {
   id: varchar('id', { length: 32 }).primaryKey(),
-  event_id: varchar('event_id', { length: 32 }).notNull(),
-  comiket: int('comiket').notNull(),
+  series_code: varchar('series_code', { length: 8 }).notNull(),
+  branch_code: varchar('branch_code', { length: 8 }),
+  edition_code: varchar('edition_code', { length: 12 }).notNull(),
+  name: varchar('name', { length: 128 }).notNull(),
+  short_name: varchar('short_name', { length: 32 }).notNull(),
+  start_date: date('start_date', { mode: 'string' }).notNull(),
+  end_date: date('end_date', { mode: 'string' }).notNull(),
+  venue_id: varchar('venue_id', { length: 32 }),
+  catalog_prefix: varchar('catalog_prefix', { length: 8 }),
+  created_at: timestamp('created_at').notNull().defaultNow(),
+  updated_at: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
+}, table => [index('idx_events_series_date').on(table.series_code, table.start_date)])
+
+export type EventRecord = typeof events.$inferSelect
+export type NewEventRecord = typeof events.$inferInsert
+
+export const circles = mysqlTable('circles', {
+  circle_id: varchar('circle_id', { length: 32 }).primaryKey(),
   circle_name: varchar('circle_name', { length: 255 }).notNull(),
   circle_name_reading: varchar('circle_name_reading', { length: 1024 }),
   author_name: varchar('author_name', { length: 255 }),
-  weekday: char('weekday', { length: 1 }).notNull(),
-  hall: varchar('hall', { length: 16 }).notNull(),
-  island_code: varchar('island_code', { length: 32 }).notNull(),
-  booth_number: char('booth_number', { length: 2 }).notNull(),
-  booth_suffix: varchar('booth_suffix', { length: 2 }),
   genre: varchar('genre', { length: 255 }),
   genre_code: varchar('genre_code', { length: 16 }),
-  circle_id: varchar('circle_id', { length: 32 }),
   // Drizzle emits updates in schema order; invalidate history before changing the Pixiv ID.
   pixiv_images_updated_at: datetime('pixiv_images_updated_at'),
   pixiv_id: varchar('pixiv_id', { length: 32 }),
@@ -115,12 +125,34 @@ export const booths = mysqlTable('booths', {
   circle_appeal: longtext('circle_appeal'),
   tags: longtext('tags'),
   images: text('images').notNull(),
+}, table => [
+  index('circles_pixiv_id_idx').on(table.pixiv_id),
+  index('circles_twitter_id_idx').on(table.twitter_id),
+  index('circles_twitter_number_id_idx').on(table.twitter_number_id),
+])
+
+export type Circle = typeof circles.$inferInsert
+
+export const booths = mysqlTable('booths', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  event_id: varchar('event_id', { length: 32 }).notNull(),
+  comiket: int('comiket').notNull(),
+  weekday: char('weekday', { length: 1 }).notNull(),
+  hall: varchar('hall', { length: 16 }).notNull(),
+  island_code: varchar('island_code', { length: 32 }).notNull(),
+  booth_number: char('booth_number', { length: 2 }).notNull(),
+  booth_suffix: varchar('booth_suffix', { length: 2 }),
+  circle_id: varchar('circle_id', { length: 32 }).notNull(),
   source_url: text('source_url').notNull(),
   last_crawled_at: datetime('last_crawled_at', { mode: 'string' }).notNull(),
 }, table => [
   index('booths_event_id_idx').on(table.event_id),
+  index('booths_circle_id_idx').on(table.circle_id),
   index('booths_location_idx').on(table.event_id, table.weekday, table.hall, table.island_code, table.booth_number, table.booth_suffix),
 ])
+
+export type BoothRow = typeof booths.$inferInsert
+export type Booth = BoothRow & Circle
 
 export const crawlJobs = mysqlTable('crawl_jobs', {
   id: varchar('id', { length: 36 }).primaryKey(),
@@ -132,8 +164,6 @@ export const circleListCache = mysqlTable('circle_list_cache', {
   id: varchar('id', { length: 32 }).primaryKey(),
   state: longtext('state').notNull(),
 })
-
-export type Booth = typeof booths.$inferInsert
 
 export const imagesPixiv = mysqlTable('images_pixiv', {
   image_id: varchar('image_id', { length: 32 }).primaryKey(),

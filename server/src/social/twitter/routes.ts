@@ -10,6 +10,7 @@ import { previewImages } from '../previewImages.js'
 import { ShinagakiForbiddenError } from './shinagaki.js'
 import { TwitterAccessError } from './source.js'
 import { TwitterQuotaError } from './accounts.js'
+import { recordActivityError } from '../../activity.js'
 
 export function twitterRouter(service: TwitterService, userFor: (request: Request) => AuthUser) {
   const router = Router()
@@ -132,6 +133,7 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
   })
   const errors: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (res.headersSent || res.destroyed) { next(error); return }
+    recordActivityError(error)
     if (error instanceof TwitterAccessError) console.warn('Twitter image request failed:', error.message)
     else console.error('Twitter image request failed:', error)
     if (error instanceof TwitterQuotaError) res.set('Retry-After', String(error.retryAfter))

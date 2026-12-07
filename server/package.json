@@ -13,6 +13,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "db:init": "tsx --env-file-if-exists=.env src/db/init.ts",
+    "db:seed-events": "tsx --env-file-if-exists=.env src/events/seed.ts",
+    "db:migrate-circles": "tsx --env-file-if-exists=.env src/circles/migrate.ts",
     "auth:admin": "tsx --env-file-if-exists=.env src/auth/admin.ts",
     "pixiv:compare": "tsx --env-file-if-exists=.env src/social/pixiv/compare.ts",
     "db:readings": "tsx --env-file-if-exists=.env src/booths/backfill.ts",

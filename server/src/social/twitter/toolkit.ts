@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { Rettiwt } from 'rettiwt-api'
 import { Dispatcher, getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } from 'undici'
 import { imageExtension } from '../../crawler/images.js'
-import { recordUpstream } from '../../activity.js'
+import { recordActivityError, recordUpstream } from '../../activity.js'
+import { readErrorResponseBody } from '../../errorFormat.js'
 import { roundUpCreditsToThousand } from '../../globalSettings.js'
 import type { GlobalSettings, GlobalSettingsStore } from '../../globalSettings.js'
 import { isTwitterAdmin, TwitterAccountUnavailableError, TwitterQuotaError } from './accounts.js'
@@ -190,6 +191,22 @@ export class TwitterToolkit {
       const details = errorRecord(error)
       const response = errorRecord(details?.response)
       const status = Number(response?.status ?? details?.status)
+      const rawError = {
+        ...(error instanceof Error ? { name: error.name, message: error.message } : {}),
+        ...(details?.code !== undefined ? { code: details.code } : {}),
+        ...(Number.isFinite(status) ? { status } : {}),
+        ...(response ? {
+          response: {
+            ...(response.status !== undefined ? { status: response.status } : {}),
+            ...(response.statusText !== undefined ? { statusText: response.statusText } : {}),
+            ...(response.data !== undefined ? { data: response.data } : {}),
+          },
+        } : {}),
+        ...(details?.data !== undefined ? { data: details.data } : {}),
+        ...(details?.errors !== undefined ? { errors: details.errors } : {}),
+        ...(details?.cause !== undefined ? { cause: details.cause } : {}),
+      }
+      recordActivityError(error, Object.keys(rawError).length ? rawError : error)
       if (this.accounts && !isTwitterAdmin()) {
         console.warn(`Twitter upstream request failed${Number.isInteger(status) && status >= 100 && status <= 599 ? ` (HTTP ${status})` : ''}`)
         throw new TwitterAccessError('Twitter 服务暂不可用，请稍后重试')
@@ -246,9 +263,17 @@ export class TwitterToolkit {
     recordUpstream('twitter', '下载图片')
     const response = await this.request(url, options)
     if (!response.ok) {
-      await response.body?.cancel()
-      if ([401, 403, 429].includes(response.status)) throw new TwitterAccessError(`Twitter 图片请求失败（HTTP ${response.status}）`)
-      throw new Error(`Twitter 图片请求失败（HTTP ${response.status}）`)
+      const errorBody = await readErrorResponseBody(response, 4096)
+      const err = [401, 403, 429].includes(response.status)
+        ? new TwitterAccessError(`Twitter 图片请求失败（HTTP ${response.status}）`)
+        : new Error(`Twitter 图片请求失败（HTTP ${response.status}）`)
+      recordActivityError(err, {
+        status: response.status,
+        statusText: response.statusText || undefined,
+        url: url.href,
+        ...(errorBody !== undefined ? { body: errorBody } : {}),
+      })
+      throw err
     }
     if (!response.body) throw new Error('Twitter 图片响应为空')
     const limit = 20 * 1024 * 1024
@@ -286,36 +311,49 @@ export class TwitterToolkit {
         signal.throwIfAborted()
         const details = errorRecord(error)
         const code = details?.code ?? errorRecord(details?.cause)?.code
-        if (typeof code === 'string') {
-          throw new Error(`TwitterAPI.io 网络请求失败（${code}），请检查网络或 TWITTER_PROXY_URL`)
-        }
-        throw new Error('TwitterAPI.io 网络请求失败，请检查网络连接')
+        const err = typeof code === 'string'
+          ? new Error(`TwitterAPI.io 网络请求失败（${code}），请检查网络或 TWITTER_PROXY_URL`)
+          : new Error('TwitterAPI.io 网络请求失败，请检查网络连接')
+        recordActivityError(err, { path, attempt, cause: error })
+        throw err
       }
       if (response.ok) {
         const data: unknown = await response.json()
         const record = errorRecord(data)
-        if (!record) throw new Error('TwitterAPI.io 响应格式无效')
+        if (!record) {
+          const err = new Error('TwitterAPI.io 响应格式无效')
+          recordActivityError(err, { path, body: data })
+          throw err
+        }
         return record
       }
-      await response.body?.cancel()
+      const errorBody = await readErrorResponseBody(response)
       if ([502, 503, 504].includes(response.status) && attempt < maxAttempts) {
         const delay = this.fixedApiIoIntervalMs === 0 ? 0 : Math.max(DEFAULT_API_IO_RETRY_DELAY_MS, this.currentApiIoIntervalMs())
-        console.warn(`TwitterAPI.io transient HTTP ${response.status} (attempt ${attempt}/${maxAttempts}), retrying...`)
+        console.warn(`TwitterAPI.io transient HTTP ${response.status} (attempt ${attempt}/${maxAttempts}), retrying...`, errorBody ?? '')
         await waitWithSignal(delay, signal)
         continue
       }
       if (response.status === 429 && attempt < maxAttempts) {
         const delay = this.fixedApiIoIntervalMs === 0 ? 0 : DEFAULT_FREE_API_IO_INTERVAL_MS
-        console.warn(`TwitterAPI.io HTTP 429 (attempt ${attempt}/${maxAttempts}), backing off...`)
+        console.warn(`TwitterAPI.io HTTP 429 (attempt ${attempt}/${maxAttempts}), backing off...`, errorBody ?? '')
         await waitWithSignal(delay, signal)
         continue
       }
-      if (response.status === 401) throw new TwitterAccessError('TwitterAPI.io 认证失败（HTTP 401），请检查 TWITTERAPI_IO_KEY')
-      if (response.status === 402) throw new TwitterAccessError('TwitterAPI.io 余额不足（HTTP 402），请检查账户 Credit 余量')
-      if (response.status === 403) throw new TwitterAccessError('TwitterAPI.io 访问被拒绝（HTTP 403），请检查账号权限')
-      if (response.status === 429) throw new TwitterAccessError('TwitterAPI.io 请求受限流（HTTP 429），请稍后重试')
-      if (response.status === 404) throw new TwitterAccessError('TwitterAPI.io 搜索接口不可用（HTTP 404），本轮检测已停止，请稍后重试')
-      throw new Error(`TwitterAPI.io 请求失败（HTTP ${response.status}）`)
+      const err = response.status === 401 ? new TwitterAccessError('TwitterAPI.io 认证失败（HTTP 401），请检查 TWITTERAPI_IO_KEY')
+        : response.status === 402 ? new TwitterAccessError('TwitterAPI.io 余额不足（HTTP 402），请检查账户 Credit 余量')
+        : response.status === 403 ? new TwitterAccessError('TwitterAPI.io 访问被拒绝（HTTP 403），请检查账号权限')
+        : response.status === 429 ? new TwitterAccessError('TwitterAPI.io 请求受限流（HTTP 429），请稍后重试')
+        : response.status === 404 ? new TwitterAccessError('TwitterAPI.io 搜索接口不可用（HTTP 404），本轮检测已停止，请稍后重试')
+        : new Error(`TwitterAPI.io 请求失败（HTTP ${response.status}）`)
+      recordActivityError(err, {
+        status: response.status,
+        statusText: response.statusText || undefined,
+        path,
+        attempt,
+        ...(errorBody !== undefined ? { body: errorBody } : {}),
+      })
+      throw err
     }
     throw new Error('TwitterAPI.io 请求失败')
   }
