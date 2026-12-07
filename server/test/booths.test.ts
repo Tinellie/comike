@@ -16,7 +16,7 @@ import { reconcileMapVacancies } from '../src/booths/reconcile.js'
 import { MysqlBoothRepository } from '../src/booths/repository.js'
 import type { BoothStore } from '../src/booths/repository.js'
 import { db, pool } from '../src/db/index.js'
-import { booths, mapVacancies, userFavorites, users, pixivTwitterAbsences } from '../src/db/schema.js'
+import { booths, circles, mapVacancies, userFavorites, users, pixivTwitterAbsences } from '../src/db/schema.js'
 import { MysqlColourStore } from '../src/colours/repository.js'
 import type { Booth } from '../src/db/schema.js'
 import { MemoryAuthStore } from './authFixture.js'
@@ -396,13 +396,16 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
     const connection = drizzle({ client: pool!, logger: { logQuery(query) { queries.push(query) } } })
     t.after(async () => { await pool!.end() })
     const eventId = `${Date.now()}${Math.floor(Math.random() * 1000)}`
-    const make = (index: number, patch: Partial<Booth> = {}): Booth => ({
-      id: `${patch.event_id ?? eventId}${String(index).padStart(2, '0')}`, event_id: eventId, comiket: 9999,
-      circle_name: `テスト${index}`, circle_name_reading: `てすと${index}`, author_name: null,
-      weekday: '土', hall: '東', island_code: 'ア', booth_number: '02', booth_suffix: 'a',
-      genre: 'test', images: '[]', source_url: 'https://example.invalid/',
-      last_crawled_at: '2026-01-01 00:00:00', ...patch,
-    })
+    const make = (index: number, patch: Partial<Booth> = {}): Booth => {
+      const id = `${patch.event_id ?? eventId}${String(index).padStart(2, '0')}`
+      return {
+        id, event_id: eventId, comiket: 9999, circle_id: `000${id}`,
+        circle_name: `テスト${index}`, circle_name_reading: `てすと${index}`, author_name: null,
+        weekday: '土', hall: '東', island_code: 'ア', booth_number: '02', booth_suffix: 'a',
+        genre: 'test', images: '[]', source_url: 'https://example.invalid/',
+        last_crawled_at: '2026-01-01 00:00:00', ...patch,
+      }
+    }
     const rows = [
       make(1, { booth_number: '10', booth_suffix: 'b', circle_name: 'ねこ', circle_name_reading: 'ねこ' }),
       make(2, { circle_name: 'アオ', circle_name_reading: 'あお', genre: 'Zeta' }),
@@ -425,7 +428,11 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
     ] }] }] }] }))
     const rollback = new Error('Rollback synthetic booth test records')
     await assert.rejects(connection.transaction(async transaction => {
-      await transaction.insert(booths).values(rows)
+      const insertBoothRows = async (list: Booth[]) => {
+        await transaction.insert(circles).values(list)
+        await transaction.insert(booths).values(list)
+      }
+      await insertBoothRows(rows)
       const store = new MysqlBoothRepository(async () => groups, transaction)
       const options = (await store.options(eventId))!
       assert.deepEqual(options.days.map(day => day.weekday), ['土', '日', '月'])
@@ -465,14 +472,14 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
         const [second] = await transaction.select().from(users).where(eq(users.id, secondId))
         const memo = 'private-first %_\\\n中文 <script>literal</script>'
         await transaction.insert(userFavorites).values([
-          { user_id: first!.internal_id, booth_id: rows[1]!.id, colour: '#FFF700', memo },
-          { user_id: first!.internal_id, booth_id: rows[3]!.id, colour: '#FF0000', memo: 'private-first Zeta' },
-          { user_id: first!.internal_id, booth_id: rows[4]!.id, colour: '#00B54A', memo: '' },
-          { user_id: first!.internal_id, booth_id: rows[9]!.id, colour: '#FF0000', memo: '' },
-          { user_id: first!.internal_id, booth_id: rows[5]!.id, colour: null, memo: 'memo-only' },
-          { user_id: first!.internal_id, booth_id: `${eventId}99`, colour: '#ABCDEF', memo: '' },
-          { user_id: second!.internal_id, booth_id: rows[1]!.id, colour: '#0000FF', memo: 'private-second' },
-          { user_id: second!.internal_id, booth_id: rows[2]!.id, colour: '#FF00FF', memo: 'private-second' },
+          { user_id: first!.internal_id, circle_id: rows[1]!.circle_id, colour: '#FFF700', memo },
+          { user_id: first!.internal_id, circle_id: rows[3]!.circle_id, colour: '#FF0000', memo: 'private-first Zeta' },
+          { user_id: first!.internal_id, circle_id: rows[4]!.circle_id, colour: '#00B54A', memo: '' },
+          { user_id: first!.internal_id, circle_id: rows[9]!.circle_id, colour: '#FF0000', memo: '' },
+          { user_id: first!.internal_id, circle_id: rows[5]!.circle_id, colour: null, memo: 'memo-only' },
+          { user_id: first!.internal_id, circle_id: `000${eventId}99`, colour: '#ABCDEF', memo: '' },
+          { user_id: second!.internal_id, circle_id: rows[1]!.circle_id, colour: '#0000FF', memo: 'private-second' },
+          { user_id: second!.internal_id, circle_id: rows[2]!.circle_id, colour: '#FF00FF', memo: 'private-second' },
         ])
         await t.test('statistics span events, count repeated accounts per booth and exclude memo-only or missing favorites', async () => {
           const before = await store.statistics(firstId)
@@ -485,12 +492,12 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
             make(14, { event_id: otherEvent, pixiv_id: '', twitter_id: 'twitter_only' }),
             make(15, { event_id: otherEvent, pixiv_id: ' ', twitter_id: ' ' }),
           ]
-          await transaction.insert(booths).values(extra)
+          await insertBoothRows(extra)
           await transaction.insert(userFavorites).values([
-            { user_id: first!.internal_id, booth_id: extra[0]!.id, colour: '#FF0000', memo: '' },
-            { user_id: first!.internal_id, booth_id: extra[1]!.id, colour: null, memo: 'memo only' },
-            { user_id: first!.internal_id, booth_id: extra[2]!.id, colour: '#FF0000', memo: '' },
-            { user_id: second!.internal_id, booth_id: extra[1]!.id, colour: '#0000FF', memo: '' },
+            { user_id: first!.internal_id, circle_id: extra[0]!.circle_id, colour: '#FF0000', memo: '' },
+            { user_id: first!.internal_id, circle_id: extra[1]!.circle_id, colour: null, memo: 'memo only' },
+            { user_id: first!.internal_id, circle_id: extra[2]!.circle_id, colour: '#FF0000', memo: '' },
+            { user_id: second!.internal_id, circle_id: extra[1]!.circle_id, colour: '#0000FF', memo: '' },
           ])
           const result = await store.statistics(firstId)
           assert.deepEqual(result.total, {
@@ -514,18 +521,18 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
             make(17, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: '' }),
             make(18, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: 'existing_user' }),
           ]
-          await transaction.insert(booths).values(candidates)
+          await insertBoothRows(candidates)
           const loadedIds = candidates.map(row => row.id)
           const unloaded = make(19, { event_id: otherEvent, pixiv_id: pixivId, twitter_id: null })
-          await transaction.insert(booths).values(unloaded)
+          await insertBoothRows([unloaded])
           assert.equal((await store.twitterCompletionCandidates(loadedIds)).filter(row => row.pixivId === pixivId).length, 2)
-          await transaction.update(booths).set({ pixiv_id: `${pixivId}1` }).where(eq(booths.id, candidates[1]!.id))
+          await transaction.update(circles).set({ pixiv_id: `${pixivId}1` }).where(eq(circles.circle_id, candidates[1]!.circle_id))
           assert.deepEqual(await store.completeTwitter(loadedIds, pixivId, 'New_user'),
             [{ id: candidates[0]!.id, pixivId, twitterId: 'New_user' }])
           assert.deepEqual(await store.completeTwitter(loadedIds, pixivId, 'Other_user'), [])
-          const [filled] = await transaction.select().from(booths).where(eq(booths.id, candidates[0]!.id))
-          const [changed] = await transaction.select().from(booths).where(eq(booths.id, candidates[1]!.id))
-          const [existing] = await transaction.select().from(booths).where(eq(booths.id, candidates[2]!.id))
+          const [filled] = await transaction.select().from(circles).where(eq(circles.circle_id, candidates[0]!.circle_id))
+          const [changed] = await transaction.select().from(circles).where(eq(circles.circle_id, candidates[1]!.circle_id))
+          const [existing] = await transaction.select().from(circles).where(eq(circles.circle_id, candidates[2]!.circle_id))
           assert.equal(filled!.twitter_id, 'New_user')
           assert.equal(filled!.twitter_number_id, null)
           assert.equal(filled!.twitter_images_updated_at, null)
@@ -533,7 +540,7 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
           assert.equal(filled!.circle_name, candidates[0]!.circle_name)
           assert.equal(changed!.twitter_id, '')
           assert.equal(existing!.twitter_id, 'existing_user')
-          const [notLoaded] = await transaction.select().from(booths).where(eq(booths.id, unloaded.id))
+          const [notLoaded] = await transaction.select().from(circles).where(eq(circles.circle_id, unloaded.circle_id))
           assert.equal(notLoaded!.twitter_id, null)
           await transaction.insert(pixivTwitterAbsences).values({ pixiv_id: `${pixivId}1`, checked_at: new Date(), source: 'app' })
           assert.deepEqual(await store.twitterCompletionCandidates([candidates[1]!.id]),
@@ -791,7 +798,7 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
       assert.ok(savedVacancies.every(row => !('id' in row)))
       assert.equal((await reconcileMapVacancies(mapFile, eventId, transaction)).vacancies, 10)
       assert.deepEqual(positions(await transaction.select().from(mapVacancies).where(eq(mapVacancies.event_id, eventId))), firstPositions)
-      await transaction.insert(booths).values(make(11, { booth_number: '99', booth_suffix: 'ab' }))
+      await insertBoothRows([make(11, { booth_number: '99', booth_suffix: 'ab' })])
       assert.equal((await reconcileMapVacancies(mapFile, eventId, transaction)).vacancies, 8)
       assert.equal((await store.atLocation(empty))!.circles[0]!.booth_suffix, 'ab')
       assert.equal((await store.atLocation(empty))!.vacancy, null)
@@ -800,7 +807,7 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
       await writeFile(mapFile, '{"halls":[]}')
       await assert.rejects(reconcileMapVacancies(mapFile, eventId, transaction), /Hall/)
       assert.equal((await transaction.select().from(mapVacancies).where(eq(mapVacancies.event_id, eventId))).length, 8)
-      await transaction.insert(booths).values([
+      await insertBoothRows([
         make(12, { island_code: 'A', booth_number: '01', booth_suffix: 'ab' }),
         make(13, { island_code: 'a', booth_number: '02', booth_suffix: 'ab' }),
         make(14, { island_code: 'ｱ', booth_number: '02', booth_suffix: 'ab' }),

@@ -25,7 +25,7 @@ import { MysqlTwitterStore, uniqueTwitterAccounts } from '../src/social/twitter/
 import type { TwitterBooth, TwitterStore } from '../src/social/twitter/repository.js'
 import { PixivStorage } from '../src/social/pixiv/storage.js'
 import { db, pool } from '../src/db/index.js'
-import { booths, imagesTwitter, shinagakiHistoryChecks, socialImageLists, users, userFavorites } from '../src/db/schema.js'
+import { booths, circles, imagesTwitter, shinagakiHistoryChecks, socialImageLists, users, userFavorites } from '../src/db/schema.js'
 import { MysqlJobRepository } from '../src/crawler/repository.js'
 import { IMAGE_LIST_INTERVAL, MysqlImageListStore } from '../src/social/imageLists.js'
 import { MemoryImageListStore } from './imageListFixture.js'
@@ -1104,12 +1104,12 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
       const [owner] = await db!.select().from(users).where(eq(users.id, userId))
       const catalog = new MysqlJobRepository(), store = new MysqlTwitterStore()
       const booth = {
-        id, event_id: '9999', comiket: 9999, circle_name: 'Synthetic Twitter fixture',
+        id, circle_id: `000${id}`, event_id: '9999', comiket: 9999, circle_name: 'Synthetic Twitter fixture',
         weekday: '土', hall: '東', island_code: 'ア', booth_number: '01',
         twitter_id: handle, images: '[]', source_url: 'https://example.invalid/', last_crawled_at: '2026-11-18 00:00:00',
       }
       await catalog.saveBooth(booth)
-      await db!.insert(userFavorites).values({ user_id: owner!.internal_id, booth_id: id, colour: '#FF0000', memo: '' })
+      await db!.insert(userFavorites).values({ user_id: owner!.internal_id, circle_id: booth.circle_id, colour: '#FF0000', memo: '' })
       assert.equal(await store.isFavorite(userId, id), true)
       assert.equal(await store.isFavorite(randomUUID(), id), false)
       assert.deepEqual(await store.favorites(userId, true), [id])
@@ -1174,5 +1174,6 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
       await db!.delete(socialImageLists).where(eq(socialImageLists.artist_id, twitterId))
       await db!.delete(users).where(eq(users.id, userId))
       await db!.delete(booths).where(eq(booths.id, id))
+      await db!.delete(circles).where(eq(circles.circle_id, `000${id}`))
     }
   })

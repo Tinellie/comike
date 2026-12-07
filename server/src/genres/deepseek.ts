@@ -59,7 +59,7 @@ export async function deepseekJson(
       && 'type' in part && part.type === 'output_text' && 'text' in part && typeof part.text === 'string'
       ? [part.text] : [])
   }).join('')
-  if (!text.trim()) throw new Error('DeepSeek 未返回最终内容')
+  if (!text.trim()) throw new Error('DeepSeek 未返回最终译文')
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i.exec(text.trim())
   try { return JSON.parse(fenced?.[1] ?? text) } catch {
     const err = new Error('DeepSeek 返回了无效 JSON')
