@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/index.js'
-import { booths, imagesPixiv, userFavorites, users } from '../../db/schema.js'
+import { booths, circles, imagesPixiv, userFavorites, users } from '../../db/schema.js'
 
 type Database = Pick<NonNullable<typeof db>, 'select' | 'transaction' | 'update'>
 export interface PixivBooth { id: string; pixivId: string | null; updatedAt: Date | null }
@@ -24,19 +24,21 @@ export class MysqlPixivStore implements PixivStore {
 
   async booth(id: string) {
     const [row] = await this.database.select({
-      id: booths.id, pixivId: booths.pixiv_id, updatedAt: booths.pixiv_images_updated_at,
-    }).from(booths).where(eq(booths.id, id)).limit(1)
+      id: booths.id, pixivId: circles.pixiv_id, updatedAt: circles.pixiv_images_updated_at,
+    }).from(booths).innerJoin(circles, eq(circles.circle_id, booths.circle_id))
+      .where(eq(booths.id, id)).limit(1)
     return row ?? null
   }
 
   async favorites(userId: string, missingOnly: boolean) {
     const rows = await this.database.select({ id: sql<string>`min(${booths.id})` })
       .from(userFavorites).innerJoin(users, eq(users.internal_id, userFavorites.user_id))
-      .innerJoin(booths, eq(booths.id, userFavorites.booth_id))
+      .innerJoin(booths, eq(booths.circle_id, userFavorites.circle_id))
+      .innerJoin(circles, eq(circles.circle_id, booths.circle_id))
       .where(and(eq(users.id, userId), isNotNull(userFavorites.colour),
-        isNotNull(booths.pixiv_id), sql`${booths.pixiv_id} <> ''`,
-        missingOnly ? isNull(booths.pixiv_images_updated_at) : undefined))
-      .groupBy(booths.pixiv_id).orderBy(booths.pixiv_id)
+        isNotNull(circles.pixiv_id), sql`${circles.pixiv_id} <> ''`,
+        missingOnly ? isNull(circles.pixiv_images_updated_at) : undefined))
+      .groupBy(circles.pixiv_id).orderBy(circles.pixiv_id)
     return rows.map(row => row.id)
   }
 
@@ -54,7 +56,7 @@ export class MysqlPixivStore implements PixivStore {
   }
 
   async touch(pixivId: string, date: Date) {
-    await this.database.update(booths).set({ pixiv_images_updated_at: date }).where(eq(booths.pixiv_id, pixivId))
+    await this.database.update(circles).set({ pixiv_images_updated_at: date }).where(eq(circles.pixiv_id, pixivId))
   }
 
   async saveImage(pixivId: string, imageId: string) {

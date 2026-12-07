@@ -30,6 +30,7 @@ import FavoriteColourMenu from './booth/FavoriteColourMenu'
 import { useLocationSettings } from '../locations/context'
 import { useAuth } from '../auth/context'
 import { setBoothGenreIcon } from '../genres/iconApi'
+import { recordActivity } from '../activity'
 
 const comiketStyle = {
   feature: mapStyle,
@@ -663,8 +664,8 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
             onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
             onInspect={inspectStop} onSelect={stop => onBoothClick(stop.hit, stop.suffix)}
             onReorder={editRoute} onRemoveWaypoint={removeWaypoint} />}
-            routeEnabled={routeEnabled} routeDisabled={!userId || !eventId || !weekday} onRouteChange={setRouteEnabled}
-            routePulsesEnabled={routePulsesEnabled} onRoutePulsesChange={setRoutePulsesEnabled}
+            routeEnabled={routeEnabled} routeDisabled={!userId || !eventId || !weekday} onRouteChange={checked => { setRouteEnabled(checked); recordActivity('地图设置', `route ${checked ? '开启' : '关闭'}`) }}
+            routePulsesEnabled={routePulsesEnabled} onRoutePulsesChange={checked => { setRoutePulsesEnabled(checked); recordActivity('地图设置', `route fx ${checked ? '开启' : '关闭'}`) }}
             routeLoad={routeLoad} routeLoadError={routeLoadError} onRetryLoad={() => setRouteAttempt(value => value + 1)}
             routeSaveErrors={[...routeSaveErrors.values()].filter(error => error.userId === userId)}
             onRetrySave={error => persistRoute(error.route, error.userId, error.eventId, error.weekday, error.scope, () => {
@@ -672,7 +673,7 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
             })}
             userId={userId} colours={plannerColours} side={plannerSide}
             stops={routeStops} favorites={favorites} favoritesReady={favoritesReady}
-            onSideChange={side => { setPlannerSide(side); setPlannerIssue(null) }}
+            onSideChange={side => { setPlannerSide(side); setPlannerIssue(null); recordActivity('地图设置', `路线区域 ${side}`) }}
             calculationDisabled={calculationDisabled} hasRoute={hasRoute} onCalculate={() => {
               if (!routeEnabled) { setRouteEnabled(true); return }
               if (hasRoute) { setRecalculateScope(favoriteScope); return }

@@ -8,6 +8,7 @@ import { BasemapRenderer } from './BasemapRenderer'
 import type { BasemapData, BasemapLayer, BasemapStyle, MapPointer } from './BasemapRenderer'
 import { mapRotationFromOrientation, smoothMapRotation } from './deviceHeading'
 import MapSwitch from '../ui/MapSwitch'
+import { recordActivity } from '../../activity'
 
 const defaultRotation = 34
 
@@ -361,12 +362,12 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
 
   const controls = <>
     <MapSwitch label="卫星底图" checked={satelliteVisible}
-      onChange={checked => { setSatelliteVisible(checked); setSatelliteError(false) }} />
+      onChange={checked => { setSatelliteVisible(checked); setSatelliteError(false); recordActivity('地图设置', `卫星底图 ${checked ? '开启' : '关闭'}`) }} />
     {satelliteVisible && satelliteError && <Alert severity="warning">部分卫星瓦片加载失败
       <Button size="small" onClick={() => mapRef.current?.retrySatellite()}>重试</Button>
     </Alert>}
     <MapSwitch label="定位" checked={locationEnabled}
-      onChange={checked => { setLocationPoint(null); setLocationError(null); setLocationEnabled(checked) }} />
+      onChange={checked => { setLocationPoint(null); setLocationError(null); setLocationEnabled(checked); recordActivity('地图设置', `定位 ${checked ? '开启' : '关闭'}`) }} />
     {locationEnabled && !locationPoint && !locationWarning && <LinearProgress aria-label="正在定位" />}
     {locationEnabled && locationWarning && <Alert severity="warning">
       {locationWarning}
@@ -378,17 +379,18 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
         <Typography variant="body2">rotation</Typography>
         <Checkbox size="small" checked={directionState !== 'off'}
           slotProps={{ input: { 'aria-label': '对齐设备方向' } }}
-          onChange={(_, checked) => { void changeDirection(checked) }} />
+          onChange={(_, checked) => { void changeDirection(checked); recordActivity('地图设置', `对齐设备方向 ${checked ? '开启' : '关闭'}`) }} />
       </Box>
       <Slider size="small" aria-label="rotation" value={rotation} min={-180} max={180}
         disabled={directionState !== 'off'}
         step={1} valueLabelDisplay="auto" valueLabelFormat={value => `${Math.round(value)}°`}
         onChange={(_, value) => {
           if (typeof value === 'number') setRotation(mapRef.current?.setRotation(value) ?? value)
-        }} />
+        }} onChangeCommitted={(_, value) => { if (typeof value === 'number') recordActivity('地图设置', `旋转 ${value} 度`) }} />
       <Button size="small" onClick={() => {
         void changeDirection(false)
         setRotation(mapRef.current?.setRotation(defaultRotation) ?? defaultRotation)
+        recordActivity('地图设置', '重置旋转')
       }}>重置</Button>
       {directionError && <Alert severity="warning">{directionError}</Alert>}
     </Box>

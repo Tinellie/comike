@@ -162,6 +162,41 @@
       "when": 1795968340309,
       "tag": "0022_pixiv-twitter-web-source",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "5",
+      "when": 1796550000000,
+      "tag": "0023_twitter_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1796567072031,
+      "tag": "0024_shinagaki_skip_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1796571581554,
+      "tag": "0025_global_settings_and_twitterapi_io",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "5",
+      "when": 1796610400000,
+      "tag": "0026_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "5",
+      "when": 1796612000000,
+      "tag": "0027_split_circles_booths_favorites",
+      "breakpoints": true
     }
   ]
 }

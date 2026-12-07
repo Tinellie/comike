@@ -33,6 +33,13 @@ import { GenreService, MysqlGenreStore } from './genres/service.js'
 import { TextService } from './boothTranslations/service.js'
 import { MysqlTextStore } from './boothTranslations/repository.js'
 import { GenreIconService } from './genreIcons/service.js'
+import { ActivityLog } from './activity.js'
+import { MysqlGlobalSettingsStore } from './globalSettings.js'
+import { TwitterAccountPool } from './social/twitter/accounts.js'
+import { MysqlTwitterApiIoLogStore } from './social/twitter/apiIoLogs.js'
+import { TwitterToolkit } from './social/twitter/toolkit.js'
+import { MysqlEventStore } from './events/repository.js'
+import { DeepSeekShinagakiClassifier } from './social/twitter/shinagakiClassifier.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -54,6 +61,11 @@ const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
 const mediaRoot = resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')
 const boothStore = new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json')))
 const privateRoot = resolve(projectRoot, process.env.CRAWLER_STATE_DIR ?? '.local/crawler')
+const globalSettings = pool ? new MysqlGlobalSettingsStore() : undefined
+const activity = new ActivityLog(resolve(privateRoot, 'activity'), globalSettings)
+void activity.syncFromStore().catch(error => {
+  console.warn('Activity log setting sync failed:', error instanceof Error ? error.message : error)
+})
 const crawler = new CrawlerService(
   new RemoteLogin(resolve(privateRoot, 'auth.json')),
   new MysqlJobRepository(),
@@ -73,16 +85,30 @@ const pixivSource = new PixivAppSource(pixivAppOptions())
 const twitterCompletion = new TwitterCompletionService(boothStore, pixivSource)
 const pixiv = new PixivService(new MysqlPixivStore(), pixivSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')))
-const twitterOptions = {
-  apiKey: process.env.TWITTER_API_KEY, proxyUrl: process.env.TWITTER_PROXY_URL,
-}
+const twitterAccounts = new TwitterAccountPool(pool, privateRoot,
+  [process.env.TWITTER_API_KEY, process.env.TWITTER_API_KEY2, process.env.TWITTER_API_KEY3])
+const twitterToolkit = new TwitterToolkit({
+  accounts: twitterAccounts,
+  proxyUrl: process.env.TWITTER_PROXY_URL,
+  twitterApiIoKey: process.env.TWITTERAPI_IO_KEY,
+  globalSettings,
+  apiIoLogs: pool ? new MysqlTwitterApiIoLogStore() : undefined,
+})
+void twitterToolkit.initializeTwitterApiIoCredits().catch(error => {
+  console.warn('TwitterAPI.io startup credit sync failed:', error instanceof Error ? error.message : error)
+})
+const eventStore = pool ? new MysqlEventStore() : undefined
+const shinagakiClassifier = eventStore && process.env.DEEPSEEK_API_KEY
+  ? new DeepSeekShinagakiClassifier(eventStore, process.env.DEEPSEEK_API_KEY)
+  : undefined
 const twitterStore = new MysqlTwitterStore()
-const twitterSource = new RettiwtSource(twitterOptions)
+const twitterSource = new RettiwtSource({ toolkit: twitterToolkit })
 const twitter = new TwitterService(twitterStore, twitterSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'), undefined, undefined,
-  new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore()))
-const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource(twitterOptions))
+  new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore(), undefined, eventStore, shinagakiClassifier))
+const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource({ toolkit: twitterToolkit }))
 const app = createApp({
+  activity, twitterAccounts, twitterToolkit,
   genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
@@ -121,10 +147,11 @@ function shutdown() {
   timeout.unref()
 
   void (async () => {
-    await Promise.all([crawler.close(), favorites.close(), twitterFavorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close()])
+    await Promise.all([crawler.close(), favorites.close(), twitterFavorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close(), twitterToolkit.close()])
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     })
+    activity.flush()
     await pool?.end()
     clearTimeout(timeout)
   })().catch((error: unknown) => {

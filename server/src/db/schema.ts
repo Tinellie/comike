@@ -1,11 +1,11 @@
-import { boolean, char, datetime, double, index, int, json, longtext, mysqlTable, primaryKey, text, varchar } from 'drizzle-orm/mysql-core'
+import { boolean, char, date, datetime, double, index, int, json, longtext, mysqlTable, primaryKey, text, timestamp, varchar } from 'drizzle-orm/mysql-core'
 
 export const users = mysqlTable('users', {
   id: char('id', { length: 36 }).primaryKey(),
   internal_id: int('internal_id').autoincrement().notNull().unique(),
   username: varchar('username', { length: 32 }).notNull().unique(),
   password_hash: varchar('password_hash', { length: 255 }).notNull(),
-  is_admin: boolean('is_admin').notNull().default(false),
+  permission_level: int('permission_level').notNull().default(0),
   created_at: datetime('created_at').notNull(),
 })
 
@@ -15,12 +15,58 @@ export const sessions = mysqlTable('sessions', {
   expires_at: datetime('expires_at').notNull(),
 }, table => [index('sessions_expiry_idx').on(table.expires_at)])
 
+export const twitterAccounts = mysqlTable('twitter_accounts', {
+  id: int('id').primaryKey(),
+  api_key: text('api_key'),
+  enabled: boolean('enabled').notNull().default(true),
+  usage_count: int('usage_count').notNull().default(0),
+  locked: boolean('locked').notNull().default(false),
+  refill_at: datetime('refill_at', { fsp: 3 }).notNull(),
+  admin_warning_at: datetime('admin_warning_at', { fsp: 3 }),
+  admin_warning_user_id: char('admin_warning_user_id', { length: 36 }),
+})
+
+export const twitterUserUsage = mysqlTable('twitter_user_usage', {
+  identity: char('identity', { length: 64 }).primaryKey(),
+  usage_count: int('usage_count').notNull().default(0),
+  refill_at: datetime('refill_at', { fsp: 3 }).notNull(),
+})
+
+export const registrationGate = mysqlTable('registration_gate', {
+  id: int('id').primaryKey(),
+})
+
+export const globalSettings = mysqlTable('global_settings', {
+  id: int('id').primaryKey(),
+  activity_log_enabled: boolean('activity_log_enabled').notNull().default(false),
+  twitterapi_io_credits: int('twitterapi_io_credits'),
+  twitterapi_io_max_credits: int('twitterapi_io_max_credits'),
+  twitterapi_io_credits_updated_at: datetime('twitterapi_io_credits_updated_at', { fsp: 3 }),
+})
+
+export const twitterApiIoLogs = mysqlTable('twitterapi_io_logs', {
+  id: int('id').autoincrement().primaryKey(),
+  summary: varchar('summary', { length: 255 }).notNull(),
+  created_at: datetime('created_at', { fsp: 3 }).notNull(),
+  credits_used: int('credits_used').notNull(),
+  status: varchar('status', { length: 16 }).notNull(),
+  result_count: int('result_count').notNull().default(0),
+  error_message: varchar('error_message', { length: 500 }),
+}, table => [index('twitterapi_io_logs_created_idx').on(table.created_at)])
+
+export const registrationEvents = mysqlTable('registration_events', {
+  id: int('id').primaryKey().autoincrement(),
+  ip_hash: char('ip_hash', { length: 64 }).notNull(),
+  created_at: datetime('created_at', { fsp: 3 }).notNull(),
+}, table => [index('registration_events_created_idx').on(table.created_at),
+  index('registration_events_ip_idx').on(table.ip_hash, table.created_at)])
+
 export const userFavorites = mysqlTable('user_favorites', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
-  booth_id: varchar('booth_id', { length: 32 }).notNull(),
+  circle_id: varchar('circle_id', { length: 32 }).notNull(),
   colour: char('colour', { length: 7 }),
   memo: text('memo').notNull(),
-}, table => [primaryKey({ columns: [table.user_id, table.booth_id] })])
+}, table => [primaryKey({ columns: [table.user_id, table.circle_id] })])
 
 export const userColourPriorities = mysqlTable('user_colour_priorities', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
@@ -44,36 +90,69 @@ export const userMapRoutes = mysqlTable('user_map_routes', {
 
 export interface MapRectangle { x: number; y: number; width: number; height: number }
 
-export const booths = mysqlTable('booths', {
+export const events = mysqlTable('events', {
   id: varchar('id', { length: 32 }).primaryKey(),
-  event_id: varchar('event_id', { length: 32 }).notNull(),
-  comiket: int('comiket').notNull(),
+  series_code: varchar('series_code', { length: 8 }).notNull(),
+  branch_code: varchar('branch_code', { length: 8 }),
+  edition_code: varchar('edition_code', { length: 12 }).notNull(),
+  name: varchar('name', { length: 128 }).notNull(),
+  short_name: varchar('short_name', { length: 32 }).notNull(),
+  start_date: date('start_date', { mode: 'string' }).notNull(),
+  end_date: date('end_date', { mode: 'string' }).notNull(),
+  venue_id: varchar('venue_id', { length: 32 }),
+  catalog_prefix: varchar('catalog_prefix', { length: 8 }),
+  created_at: timestamp('created_at').notNull().defaultNow(),
+  updated_at: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
+}, table => [index('idx_events_series_date').on(table.series_code, table.start_date)])
+
+export type EventRecord = typeof events.$inferSelect
+export type NewEventRecord = typeof events.$inferInsert
+
+export const circles = mysqlTable('circles', {
+  circle_id: varchar('circle_id', { length: 32 }).primaryKey(),
   circle_name: varchar('circle_name', { length: 255 }).notNull(),
   circle_name_reading: varchar('circle_name_reading', { length: 1024 }),
   author_name: varchar('author_name', { length: 255 }),
-  weekday: char('weekday', { length: 1 }).notNull(),
-  hall: varchar('hall', { length: 16 }).notNull(),
-  island_code: varchar('island_code', { length: 32 }).notNull(),
-  booth_number: char('booth_number', { length: 2 }).notNull(),
-  booth_suffix: varchar('booth_suffix', { length: 2 }),
   genre: varchar('genre', { length: 255 }),
   genre_code: varchar('genre_code', { length: 16 }),
-  circle_id: varchar('circle_id', { length: 32 }),
   // Drizzle emits updates in schema order; invalidate history before changing the Pixiv ID.
   pixiv_images_updated_at: datetime('pixiv_images_updated_at'),
   pixiv_id: varchar('pixiv_id', { length: 32 }),
   twitter_images_updated_at: datetime('twitter_images_updated_at'),
+  shinagaki_updated_at: datetime('shinagaki_updated_at', { fsp: 3 }),
   twitter_number_id: varchar('twitter_number_id', { length: 32 }),
   twitter_id: varchar('twitter_id', { length: 64 }),
   circle_appeal: longtext('circle_appeal'),
   tags: longtext('tags'),
   images: text('images').notNull(),
+}, table => [
+  index('circles_pixiv_id_idx').on(table.pixiv_id),
+  index('circles_twitter_id_idx').on(table.twitter_id),
+  index('circles_twitter_number_id_idx').on(table.twitter_number_id),
+])
+
+export type Circle = typeof circles.$inferInsert
+
+export const booths = mysqlTable('booths', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  event_id: varchar('event_id', { length: 32 }).notNull(),
+  comiket: int('comiket').notNull(),
+  weekday: char('weekday', { length: 1 }).notNull(),
+  hall: varchar('hall', { length: 16 }).notNull(),
+  island_code: varchar('island_code', { length: 32 }).notNull(),
+  booth_number: char('booth_number', { length: 2 }).notNull(),
+  booth_suffix: varchar('booth_suffix', { length: 2 }),
+  circle_id: varchar('circle_id', { length: 32 }).notNull(),
   source_url: text('source_url').notNull(),
   last_crawled_at: datetime('last_crawled_at', { mode: 'string' }).notNull(),
 }, table => [
   index('booths_event_id_idx').on(table.event_id),
+  index('booths_circle_id_idx').on(table.circle_id),
   index('booths_location_idx').on(table.event_id, table.weekday, table.hall, table.island_code, table.booth_number, table.booth_suffix),
 ])
+
+export type BoothRow = typeof booths.$inferInsert
+export type Booth = BoothRow & Circle
 
 export const crawlJobs = mysqlTable('crawl_jobs', {
   id: varchar('id', { length: 36 }).primaryKey(),
@@ -85,8 +164,6 @@ export const circleListCache = mysqlTable('circle_list_cache', {
   id: varchar('id', { length: 32 }).primaryKey(),
   state: longtext('state').notNull(),
 })
-
-export type Booth = typeof booths.$inferInsert
 
 export const imagesPixiv = mysqlTable('images_pixiv', {
   image_id: varchar('image_id', { length: 32 }).primaryKey(),
@@ -105,6 +182,12 @@ export const socialImageLists = mysqlTable('social_image_lists', {
   checked_at: datetime('checked_at', { fsp: 3 }).notNull(),
   images: json('images').$type<unknown>().notNull(),
 }, table => [primaryKey({ columns: [table.provider, table.artist_id] })])
+
+export const shinagakiHistoryChecks = mysqlTable('shinagaki_history_checks', {
+  twitter_number_id: varchar('twitter_number_id', { length: 32 }).notNull(),
+  event_key: varchar('event_key', { length: 32 }).notNull(),
+  checked_at: datetime('checked_at', { fsp: 3 }).notNull(),
+}, table => [primaryKey({ columns: [table.twitter_number_id, table.event_key] })])
 
 export const imagesTwitter = mysqlTable('images_twitter', {
   image_id: varchar('image_id', { length: 32 }).primaryKey(),

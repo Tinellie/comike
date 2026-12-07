@@ -30,6 +30,10 @@ import { genreIconRouter } from './genreIcons/routes.js'
 import type { GenreIconService } from './genreIcons/service.js'
 import type { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
 import { twitterCompletionRouter } from './social/pixiv/twitterCompletionRoutes.js'
+import { ActivityLog, activityMiddleware, recordActivityError } from './activity.js'
+import { TwitterAccountPool } from './social/twitter/accounts.js'
+import type { TwitterToolkit } from './social/twitter/toolkit.js'
+import { adminRouter } from './social/twitter/adminRoutes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -58,13 +62,16 @@ export interface AppOptions {
   boothTranslations?: TextService
   genreIcons?: GenreIconService
   twitterCompletion?: TwitterCompletionService
+  activity?: ActivityLog
+  twitterAccounts?: TwitterAccountPool
+  twitterToolkit?: TwitterToolkit
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -72,8 +79,55 @@ export function createApp({
   app.use('/api/planner-route', express.json({ limit: '1mb' }))
   app.use('/api/genre-icons', express.json({ limit: '1mb' }))
   app.use(express.json())
-  const auth = createAuth(authStore, secureCookie)
+  const auth = createAuth(authStore, secureCookie,
+    twitterAccounts ? ip => twitterAccounts.hashRegistrationIp(ip) : undefined)
   const originCheck = sameOrigin(hallEditorOrigin)
+  if (activity) {
+    app.use(activityMiddleware(activity, auth.currentUser))
+    app.post('/api/activity/event', originCheck, async (req, res, next) => {
+      const body: unknown = req.body
+      if (!body || typeof body !== 'object' || Array.isArray(body)
+        || !('action' in body) || typeof body.action !== 'string'
+        || !['访问网站', '切换页面', '查看详情', '地图设置', '网站设置'].includes(body.action)
+        || !('detail' in body) || typeof body.detail !== 'string' || body.detail.length > 200
+        || Object.keys(body).some(key => key !== 'action' && key !== 'detail')) {
+        res.status(400).json({ message: '日志事件无效' }); return
+      }
+      try {
+        if (activity.enabled) {
+          const user = await auth.currentUser(req)
+          activity.write(user?.username ?? '访客', `[${body.action}]`, body.detail)
+        }
+        res.status(204).end()
+      } catch (error) { next(error) }
+    })
+    app.get('/api/activity', auth.requireAdmin, (req, res) => {
+      const { before, after } = req.query
+      if ((before !== undefined && (typeof before !== 'string' || !/^\d{1,15}$/.test(before)))
+        || (after !== undefined && (typeof after !== 'string' || !/^\d{1,15}$/.test(after)))
+        || (before !== undefined && after !== undefined)) {
+        res.status(400).json({ message: '日志位置无效' }); return
+      }
+      res.set('Cache-Control', 'private, no-store').json({
+        enabled: activity.enabled, ...activity.read(before === undefined ? undefined : Number(before), after === undefined ? undefined : Number(after)),
+      })
+    })
+    app.put('/api/activity', auth.requireAdmin, originCheck, (req, res) => {
+      const body: unknown = req.body
+      if (!body || typeof body !== 'object' || Array.isArray(body) || !('enabled' in body)
+        || typeof body.enabled !== 'boolean' || Object.keys(body).length !== 1) {
+        res.status(400).json({ message: '日志开关无效' }); return
+      }
+      activity.setEnabled(body.enabled)
+      res.json({ enabled: activity.enabled })
+    })
+  }
+  if (twitterAccounts) {
+    const identity = twitterAccounts.middleware(auth.currentUser)
+    app.use('/api/social/twitter', identity)
+    app.use('/api/import/twitter', identity)
+    app.use('/api/admin', auth.requireAdmin, originCheck, adminRouter(twitterAccounts, auth.userFor, twitterToolkit))
+  }
   if (twitterCompletion) app.use('/api/booths/twitter-completion', auth.requireUser,
     (req, res, next) => {
       if (req.method === 'GET' || req.method === 'HEAD') next()
@@ -109,7 +163,9 @@ export function createApp({
   })
   if (pixiv) app.use('/api/social/pixiv', pixivRouter(pixiv, auth.userFor))
   app.use('/api/social/twitter', (req, res, next) => {
-    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(?:booths|images)\//i.test(req.path)) next()
+    if ((req.method === 'GET' || req.method === 'HEAD')
+      && (/^\/(?:booths|images)\//i.test(req.path)
+        || (twitterAccounts && /^\/live\/(?:booths|images)\//i.test(req.path)))) next()
     else auth.requireUser(req, res, next)
   }, (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
@@ -339,6 +395,7 @@ export function createApp({
       return
     }
     console.error('Request failed:', error)
+    recordActivityError(error)
     if (res.headersSent) {
       next(error)
       return

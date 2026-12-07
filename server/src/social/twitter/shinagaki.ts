@@ -1,19 +1,22 @@
 import { validPixivId } from '../pixiv/source.js'
-import { IMAGE_LIST_INTERVAL } from '../imageLists.js'
-import type { ImageList, ImageListStore } from '../imageLists.js'
+import type { ImageList, ImageListStore, ListImage } from '../imageLists.js'
 import type { PixivStorage } from '../pixiv/storage.js'
 import type { TwitterStore } from './repository.js'
 import type { ShinagakiPeriod, TwitterSource } from './source.js'
 import { C108_SHINAGAKI_END, TwitterAccessError } from './source.js'
+import { recordActivityError, trackActivityTask } from '../../activity.js'
 import { PixivConflictError } from '../pixiv/service.js'
+import type { EventStore } from '../../events/repository.js'
+import type { ShinagakiClassifier } from './shinagakiClassifier.js'
 
 export class ShinagakiForbiddenError extends Error {}
+export const SHINAGAKI_LATEST_INTERVAL = 60 * 60_000
 
 const providers = { c108: 'shinagaki-v2', latest: 'shinagaki-new' } as const
 
 export class ShinagakiService {
   private readonly controller = new AbortController()
-  private readonly pending = new Map<string, Promise<void>>()
+  private readonly pending = new Map<string, Promise<boolean>>()
   private readonly jobs = new Map<string, { state: ShinagakiJobStatus; task: Promise<void> }>()
   private active = false
   private readonly store: TwitterStore
@@ -21,11 +24,16 @@ export class ShinagakiService {
   readonly storage: PixivStorage
   private readonly lists: ImageListStore
   private readonly now: () => Date
+  private readonly events: EventStore | undefined
+  private readonly classifier: ShinagakiClassifier | undefined
   constructor(
     store: TwitterStore, source: TwitterSource, storage: PixivStorage, lists: ImageListStore,
     now: () => Date = () => new Date(),
+    events?: EventStore,
+    classifier?: ShinagakiClassifier,
   ) {
     this.store = store; this.source = source; this.storage = storage; this.lists = lists; this.now = now
+    this.events = events; this.classifier = classifier
   }
 
   private async booth(userId: string, boothId: string) {
@@ -35,15 +43,32 @@ export class ShinagakiService {
 
   private async manifest(numberId: string, username: string, lists: { c108: ImageList | null; latest: ImageList | null }) {
     const files = await this.storage.list(numberId)
+    const eventShortNames = new Map<string, string>()
+    if (this.events) {
+      const eventIds = new Set(
+        (['latest', 'c108'] as const).flatMap(period => (lists[period]?.images ?? []).flatMap(img => img.eventId ? [img.eventId] : [])),
+      )
+      if (eventIds.size) {
+        const allEvents = await this.events.list()
+        for (const event of allEvents) eventShortNames.set(event.id, event.short_name)
+      }
+    }
+    const seenIds = new Set<string>()
     const images = (['latest', 'c108'] as const).flatMap(period => (lists[period]?.images ?? []).flatMap(image => {
       if (!image.tweetId || !validPixivId(image.tweetId)) throw new Error('品书图片缺少有效的推文 ID')
+      if (seenIds.has(image.id)) return []
+      seenIds.add(image.id)
       const file = files.find(item => item.id === image.id)
+      const badge = (image.eventId ? eventShortNames.get(image.eventId) : undefined)
+        ?? image.eventShortName
+        ?? (period === 'c108' ? 'C108' : undefined)
       return file ? [{
         id: image.id, url: `/api/social/twitter/shinagaki/images/${numberId}/${file.name}`,
-        postUrl: `https://x.com/${username}/status/${image.tweetId}`, ...(period === 'c108' ? { badge: 'C108' } : {}),
+        postUrl: `https://x.com/${username}/status/${image.tweetId}`,
+        ...(badge ? { badge } : {}),
       }] : []
     }))
-    return { images, missingCount: (lists.latest?.images.length ?? 0) + (lists.c108?.images.length ?? 0) - images.length }
+    return { images, missingCount: seenIds.size - images.length }
   }
 
   async gallery(userId: string, boothId: string, refresh: boolean, periods: readonly ShinagakiPeriod[] = ['latest', 'c108']) {
@@ -64,7 +89,7 @@ export class ShinagakiService {
     if (!numberId) return { images: [], missingCount: 0 }
     if (!validPixivId(numberId)) throw new Error('Twitter 数字 ID 无效')
     if (refresh) {
-      await this.refresh(boothId, username, numberId, periods)
+      await this.refresh(boothId, username, numberId, periods, booth.shinagakiUpdatedAt)
       booth = await this.booth(userId, boothId)
       if (booth?.numberId !== numberId || booth.username?.toLowerCase() !== username.toLowerCase()) {
         throw new Error('社团 Twitter 账号已变更，请重试')
@@ -77,17 +102,42 @@ export class ShinagakiService {
     return this.manifest(numberId, username, { c108, latest })
   }
 
-  private async refresh(boothId: string, username: string, numberId: string, periods: readonly ShinagakiPeriod[]) {
+  private async crawlBooth(userId: string, boothId: string, periods: readonly ShinagakiPeriod[]): Promise<boolean> {
+    let booth = await this.booth(userId, boothId)
+    if (!booth?.username) return false
+    const username = booth.username
+    if (!/^[a-zA-Z0-9_]{1,15}$/.test(username)) throw new Error('Twitter 用户名无效')
+    let numberId = booth.numberId
+    if (!numberId) {
+      numberId = await this.source.resolve(username, this.controller.signal)
+      await this.store.resolve(username, numberId)
+      booth = await this.booth(userId, boothId)
+      if (booth?.numberId !== numberId || booth.username?.toLowerCase() !== username.toLowerCase()) {
+        throw new Error('社团 Twitter 账号已变更，请重试')
+      }
+    }
+    if (!validPixivId(numberId)) throw new Error('Twitter 数字 ID 无效')
+    return this.refresh(boothId, username, numberId, periods, booth.shinagakiUpdatedAt)
+  }
+
+  private async refresh(
+    boothId: string, username: string, numberId: string, periods: readonly ShinagakiPeriod[], latestUpdatedAt: Date | null,
+  ): Promise<boolean> {
+    const activePeriods: readonly ShinagakiPeriod[] = this.classifier && this.source.shinagakiCandidates
+      ? ['latest']
+      : periods
     const failures: unknown[] = []
-    for (const period of periods) {
+    let checked = false
+    for (const period of activePeriods) {
       try {
         const key = `${numberId}:${period}`
         const existing = this.pending.get(key)
-        if (existing) await existing
-        else {
-          const task = this.refreshPeriod(boothId, username, numberId, period)
+        if (existing) {
+          if (await existing) checked = true
+        } else {
+          const task = this.refreshPeriod(boothId, username, numberId, period, latestUpdatedAt)
           this.pending.set(key, task)
-          try { await task } finally { this.pending.delete(key) }
+          try { if (await task) checked = true } finally { this.pending.delete(key) }
         }
       } catch (error) {
         if (error instanceof TwitterAccessError || this.controller.signal.aborted) throw error
@@ -96,26 +146,81 @@ export class ShinagakiService {
     }
     if (failures.length === 1) throw failures[0]
     if (failures.length) throw new AggregateError(failures, '品书采集失败')
+    return checked
   }
 
-  private async refreshPeriod(boothId: string, username: string, numberId: string, period: ShinagakiPeriod) {
+  private async refreshPeriod(
+    boothId: string, username: string, numberId: string, period: ShinagakiPeriod, latestUpdatedAt: Date | null,
+  ): Promise<boolean> {
     const provider = providers[period]
     const currentCache = await this.lists.read(provider, numberId)
     const cached = currentCache ?? (period === 'c108' ? await this.lists.read('shinagaki', numberId) : null)
     if (!this.source.shinagaki || !this.source.large) throw new Error('Twitter 数据源不支持品书采集')
-    const now = this.now().getTime()
-    const fresh = currentCache && (period === 'c108' && now >= Date.parse(C108_SHINAGAKI_END)
-      ? currentCache.checkedAt.getTime() >= Date.parse(C108_SHINAGAKI_END)
-      : now - currentCache.checkedAt.getTime() <= IMAGE_LIST_INTERVAL)
+    const useFiveYearAi = Boolean(this.classifier && this.source.shinagakiCandidates)
+    const nowDate = this.now()
+    const now = nowDate.getTime()
+    const hasImages = (cached?.images.length ?? 0) > 0
+    const skipSearch = useFiveYearAi
+      ? latestUpdatedAt !== null && now - latestUpdatedAt.getTime() <= SHINAGAKI_LATEST_INTERVAL
+      : hasImages || (period === 'latest'
+        ? latestUpdatedAt !== null && now - latestUpdatedAt.getTime() <= SHINAGAKI_LATEST_INTERVAL
+        : await this.store.hasShinagakiHistoryCheck(numberId, period))
     const files = await this.storage.list(numberId)
-    if (fresh && currentCache.images.every(image => files.some(file => file.id === image.id))) return
-    const fetched = fresh ? [] : await this.source.shinagaki(username, numberId, this.controller.signal, period)
-    const candidate = fetched[0]
+    const missingFiles = (cached?.images ?? []).some(image => !files.some(file => file.id === image.id))
+    if (skipSearch && !missingFiles) {
+      if (period === 'c108' && !currentCache && cached && hasImages) {
+        await this.lists.save(provider, numberId, { images: cached.images, checkedAt: cached.checkedAt })
+        if (now >= Date.parse(C108_SHINAGAKI_END)) {
+          await this.store.markShinagakiHistoryChecked(numberId, period, new Date(now))
+        }
+      }
+      return false
+    }
+    const periodLabel = useFiveYearAi ? '近5年' : period === 'c108' ? 'C108 历史' : '最新'
+    const summary = `搜索 @${username} (booth ${boothId}) 的${periodLabel}品书`
+    let fetchedList: ListImage[] = []
+    if (!skipSearch) {
+      if (useFiveYearAi && this.classifier && this.source.shinagakiCandidates) {
+        const candidates = await this.source.shinagakiCandidates(username, numberId, this.controller.signal, summary, nowDate)
+        const classified = await this.classifier.classify(username, candidates, this.controller.signal)
+        const seenImageIds = new Set<string>()
+        for (const item of classified) {
+          for (const img of item.tweet.images) {
+            if (seenImageIds.has(img.id)) continue
+            seenImageIds.add(img.id)
+            fetchedList.push({
+              id: img.id,
+              url: img.url,
+              tweetId: img.tweetId,
+              publishedAt: img.publishedAt.toISOString(),
+              mediaIndex: img.mediaIndex,
+              eventId: item.event.id,
+              eventShortName: item.event.short_name,
+            })
+            if (fetchedList.length >= 30) break
+          }
+          if (fetchedList.length >= 30) break
+        }
+      } else {
+        const fetched = await this.source.shinagaki(username, numberId, this.controller.signal, period, summary)
+        fetchedList = fetched.map(image => ({
+          id: image.id,
+          url: image.url,
+          tweetId: image.tweetId,
+          publishedAt: image.publishedAt.toISOString(),
+          mediaIndex: image.mediaIndex,
+          ...(period === 'c108' ? { eventId: 'c108', eventShortName: 'C108' } : {}),
+        }))
+      }
+    }
+    const candidate = fetchedList[0]
     const previous = cached?.images[0]
-    const older = candidate && previous?.publishedAt && previous.tweetId
-      && (candidate.publishedAt.getTime() < Date.parse(previous.publishedAt)
-        || (candidate.publishedAt.getTime() === Date.parse(previous.publishedAt) && BigInt(candidate.tweetId) < BigInt(previous.tweetId)))
-    const images = candidate && !older ? fetched.map(image => ({ ...image, publishedAt: image.publishedAt.toISOString() })) : cached?.images ?? []
+    const older = !useFiveYearAi && candidate && previous?.publishedAt && previous.tweetId
+      && (Date.parse(candidate.publishedAt!) < Date.parse(previous.publishedAt)
+        || (Date.parse(candidate.publishedAt!) === Date.parse(previous.publishedAt) && BigInt(candidate.tweetId!) < BigInt(previous.tweetId)))
+    const images = useFiveYearAi
+      ? (skipSearch ? cached?.images ?? [] : fetchedList)
+      : (candidate && !older ? fetchedList : cached?.images ?? [])
     if (new Set(images.map(image => image.id)).size !== images.length) throw new Error('品书图片列表存在重复条目')
     const staged: Awaited<ReturnType<PixivStorage['stage']>>[] = []
     try {
@@ -129,10 +234,19 @@ export class ShinagakiService {
         throw new Error('社团 Twitter 账号已变更，请重试')
       }
       for (const file of staged) await file.commit()
-      await this.lists.save(provider, numberId, {
-        images, checkedAt: fresh ? currentCache.checkedAt : period === 'c108' ? new Date(now) : this.now(),
-      })
+      const checkedAt = skipSearch && currentCache ? currentCache.checkedAt : period === 'c108' ? new Date(now) : this.now()
+      await this.lists.save(provider, numberId, { images, checkedAt })
+      if (!skipSearch) {
+        if (period === 'latest') await this.store.markShinagakiLatestChecked(numberId, checkedAt)
+        else if (now >= Date.parse(C108_SHINAGAKI_END)) await this.store.markShinagakiHistoryChecked(numberId, period, checkedAt)
+      }
+      return !skipSearch || staged.length > 0
     } finally { for (const file of staged) await file.clean() }
+  }
+
+  async clearHistory(userId: string) {
+    if (this.active || this.controller.signal.aborted) throw new PixivConflictError('品书爬取正在执行或服务正在关闭')
+    return { cleared: await this.store.clearShinagakiHistoryChecks(userId) }
   }
 
   indicators(userId: string) { return this.store.shinagakiIndicators(userId) }
@@ -142,25 +256,26 @@ export class ShinagakiService {
   }
 
   start(userId: string) {
-    if (this.active || this.controller.signal.aborted) throw new PixivConflictError('品书检测正在执行或服务正在关闭')
+    if (this.active || this.controller.signal.aborted) throw new PixivConflictError('品书爬取正在执行或服务正在关闭')
     const job: { state: ShinagakiJobStatus; task: Promise<void> } = { state: { ...idle(), status: 'running' }, task: Promise.resolve() }
     this.jobs.set(userId, job)
     this.active = true
-    job.task = (async () => {
+    job.task = trackActivityTask((async () => {
       try {
         const ids = await this.store.shinagakiFavorites(userId)
         job.state.total = ids.length
         for (const id of ids) {
           this.controller.signal.throwIfAborted()
           try {
-            if (!await this.gallery(userId, id, true, ['c108'])) job.state.skipped++
+            if (!await this.crawlBooth(userId, id, ['latest', 'c108'])) job.state.skipped++
           } catch (error) {
             if (error instanceof ShinagakiForbiddenError) job.state.skipped++
             else {
               job.state.failed++
               if (error instanceof TwitterAccessError || this.controller.signal.aborted) throw error
               console.error('Shinagaki booth check failed:', id, error)
-              job.state.message = error instanceof Error ? error.message : '品书检测失败'
+              recordActivityError(error)
+              job.state.message = error instanceof Error ? error.message : '品书爬取失败'
             }
           } finally { job.state.completed++ }
         }
@@ -168,10 +283,11 @@ export class ShinagakiService {
       } catch (error) {
         if (error instanceof TwitterAccessError) console.warn('Shinagaki batch failed:', error.message)
         else console.error('Shinagaki batch failed:', error)
+        recordActivityError(error)
         job.state.status = 'failed'
-        job.state.message = error instanceof Error ? error.message : '品书检测失败'
+        job.state.message = error instanceof Error ? error.message : '品书爬取失败'
       } finally { this.active = false }
-    })()
+    })())
   }
 
   async close() {

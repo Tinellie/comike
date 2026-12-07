@@ -1,9 +1,10 @@
 import { genreKey } from '../booths/genres.js'
-import type { booths } from '../db/schema.js'
+import type { booths, circles } from '../db/schema.js'
 
 export interface GenreIconEvent { key: string; eventId: string; comiket: number }
 export type IconBooth = Pick<typeof booths.$inferSelect,
-  'id' | 'event_id' | 'comiket' | 'weekday' | 'hall' | 'island_code' | 'booth_number' | 'booth_suffix' | 'genre' | 'genre_code' | 'images'>
+  'id' | 'event_id' | 'comiket' | 'weekday' | 'hall' | 'island_code' | 'booth_number' | 'booth_suffix'>
+  & Pick<typeof circles.$inferSelect, 'genre' | 'genre_code' | 'images'>
 
 export function genreTableCandidates(ordered: IconBooth[]) {
   const tables = new Map<string, IconBooth[]>()

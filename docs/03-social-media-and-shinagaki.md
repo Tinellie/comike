@@ -74,7 +74,7 @@ flowchart TD
 ### 4.1 背后运作机理
 
 1. **数据源（`server/src/social/twitter/source.ts`）**：
-   - 基于 `rettiwt-api`（仓库在 `patches/rettiwt-api+7.2.0.patch` 中打了补丁，由 `npm install` 的 `postinstall` 自动应用），使用 `TWITTER_API_KEY` 与可选 `TWITTER_PROXY_URL`。
+   - 基于 `rettiwt-api`（仓库在 `patches/rettiwt-api+7.2.0.patch` 中打了补丁，由 `npm install` 的 `postinstall` 自动应用），通过账户池使用最多三个 Key 与可选 `TWITTER_PROXY_URL`；额度和轮换见 [账号与限流说明](./01-architecture-and-auth.md)。
 2. **用户名 → 不可变数字 ID 解析**：
    - Twitter 用户名（`@aozora_kobo`）可能改名，系统同时记录数字 ID（`twitter_number_id`，如 `"1450000000000000001"`）以关联账户和图片。
    - 抓图前会先解析并把 `twitter_number_id` 存回 `booths` 表；本地图片目录 `storage/twitter/{twitter_number_id}/` 和数据库表 `images_twitter` 全部以数字 ID 归档。
@@ -90,17 +90,18 @@ Comiket 开场前几天，画师都会在 Twitter 发布带有“お品書き（
 ### 5.1 用户角度能做什么
 
 - 在社团列表、详情页和地图悬停/详情中，**已收藏且已检出有品书的社团**会显示品书指示标记。
-- 可以点击**批量检测品书**（`ShinagakiBatchButton`），检查已收藏社团的 C108 品书；打开单个社团详情时会先读取已有结果，再刷新最新及 C108 两个周期。
+- 可以点击**爬取品书**（`ShinagakiBatchButton`）批量爬取已收藏社团的最新与历史品书，或点击旁边的**清除历史品书**清空历史活动检测记录以便重爬；打开单个社团详情时会先读取已有结果，再按跳过规则刷新两个周期。
 - 品书画廊会按时间倒序展示**本期最新品书**与**往期参考品书**（往期会贴上 `C108` 徽标，方便对比画师往届定价和出本风格）。
 
 ### 5.2 背后运作机理（`server/src/social/twitter/shinagaki.ts`）
 
 1. **权限边界**：每次读取或刷新品书，都会先校验 `store.isFavorite(userId, boothId)`；未收藏的社团直接返回 `403 仅可采集已收藏社团的品书`，避免无节制消耗 Twitter API 配额。
-2. **双周期缓存键（存入 `social_image_lists` 表）**：
-   | 周期 (`period`) | 表内 `provider` 标识 | 含义与缓存新鲜度判定 |
+2. **双周期缓存与自动跳过规则**：
+   | 周期 (`period`) | 表内 `provider` 标识 | 自动跳过与记录机制 |
    | :--- | :--- | :--- |
-   | `latest` | `shinagaki-new` | 当前届最新品书；在 `IMAGE_LIST_INTERVAL` 有效期内且本地文件完整时直接复用缓存 |
-   | `c108` | `shinagaki-v2`（兼容旧键 `shinagaki`） | C108 历史品书；一旦过了 `C108_SHINAGAKI_END` 且已在截止时间之后检查过，就永久视作新鲜，不再重复拉取 |
+   | `latest` | `shinagaki-new` | 当前届最新品书；已有品书时直接跳过；否则检查 `booths.shinagaki_updated_at`，距离上次检测未满 **1 小时**跳过，超过 1 小时才重新检测 |
+   | `c108` | `shinagaki-v2`（兼容旧键 `shinagaki`） | 历史活动品书；已有品书或在 `shinagaki_history_checks` 表中有检测记录时直接跳过，不再重复检测；点击“清除历史品书”会删除当前用户收藏社团的 `shinagaki_history_checks` 记录以允许重爬 |
+   两个周期相互独立判断，不会因为其中一个周期未检测过而重新检测另一个周期。
 3. **防数据倒退保护**：
    - 如果新拉取到的最新一条品书推文，其发布时间 `publishedAt`（或相同时间下的 `tweetId`）比缓存里已有的第一条更早，或者没有找到新候选，系统会保留旧缓存而不是覆写。
 4. **缩小示例**：

@@ -3,6 +3,7 @@ import { Checkbox, FormControlLabel, FormGroup, Typography } from '@mui/material
 import type { OsmMapData } from '../basemap/osm'
 import { hallRouteColor } from '../hall/HallMapLayer'
 import MapAccordion from '../ui/MapAccordion'
+import { recordActivity } from '../../activity'
 
 interface Props {
   namedRoutes: OsmMapData['namedRoutes']
@@ -22,6 +23,7 @@ export default function MapFilters({ namedRoutes, levels, setLevels, selectedRou
           <FormControlLabel key={level} label={String(level)}
             control={<Checkbox size="small" checked={levels.includes(level)} onChange={(_, checked) => {
               setLevels(previous => checked ? [...previous, level] : previous.filter(value => value !== level))
+              recordActivity('地图设置', `level ${level} ${checked ? '显示' : '隐藏'}`)
             }} />} />
         ))}
       </FormGroup>
@@ -34,12 +36,15 @@ export default function MapFilters({ namedRoutes, levels, setLevels, selectedRou
             <FormControlLabel key={id} label={name}
               control={<Checkbox size="small" checked={selectedRoutes.has(id)}
                 sx={{ '&.Mui-checked': { color: hallRouteColor(hall) } }}
-                onChange={(_, checked) => setSelectedRoutes(previous => {
-                  const next = new Set(previous)
-                  if (checked) next.add(id)
-                  else next.delete(id)
-                  return next
-                })} />} />
+                onChange={(_, checked) => {
+                  setSelectedRoutes(previous => {
+                    const next = new Set(previous)
+                    if (checked) next.add(id)
+                    else next.delete(id)
+                    return next
+                  })
+                  recordActivity('地图设置', `路线 ${name} ${checked ? '显示' : '隐藏'}`)
+                }} />} />
           ))}
         </FormGroup>
       </MapAccordion>

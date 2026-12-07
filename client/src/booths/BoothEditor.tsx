@@ -4,6 +4,7 @@ import type { BoothListItem } from './api'
 import { saveBoothFavorite } from './api'
 import { BoothLinks } from './BoothMedia'
 import type { BoothLinkField } from './BoothMedia'
+import { realCircleId } from './circleId'
 import { useShinagaki } from '../social/shinagakiContext'
 
 type Patch = Partial<Pick<BoothListItem, 'colour' | 'memo' | BoothLinkField>>
@@ -31,7 +32,7 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const applied = useRef<Patch>({ colour: booth.colour, memo: booth.memo ?? '',
-    circle_id: booth.circle_id, pixiv_id: booth.pixiv_id, twitter_id: booth.twitter_id })
+    circle_id: realCircleId(booth.circle_id), pixiv_id: booth.pixiv_id, twitter_id: booth.twitter_id })
   const queue = useRef<Promise<boolean>>(Promise.resolve(true))
   const failures = useRef(new Map<string, { edit: Edit; message: string }>())
 
@@ -71,8 +72,13 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
             body: JSON.stringify({ field: edit.field, value: edit.value }),
             signal: AbortSignal.timeout(20_000),
           })
-          const result: { message?: string } = await response.json()
+          const result: { circle_id?: string | null; message?: string } = await response.json()
           if (!response.ok) throw new Error(result.message ?? `保存失败（HTTP ${response.status}）`)
+          if (edit.field === 'circle_id' && result.circle_id !== undefined) {
+            const nextPatch: Patch = { circle_id: result.circle_id }
+            setLinks(previous => ({ ...previous, ...nextPatch }))
+            onChange(nextPatch, colours)
+          }
         }
         if ((edit.kind === 'favorite' && edit.patch.colour !== undefined) || (edit.kind === 'link' && edit.field === 'twitter_id')) {
           void refreshShinagaki()
@@ -119,7 +125,7 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
       <TextField label="Memo" multiline minRows={4} maxRows={12} value={memo}
         onChange={event => { setMemo(event.target.value); setSaved(false) }} onBlur={() => { void saveMemo() }} />
       {isAdmin && <>
-        <BoothLinks booth={links} onEdit={next => { setField(next); setLinkValue(links[next] ?? '') }} />
+        <BoothLinks booth={links} onEdit={next => { setField(next); setLinkValue((next === 'circle_id' ? realCircleId(links.circle_id) : links[next]) ?? '') }} />
         {field && <Box component="form" onSubmit={event => {
           event.preventDefault()
           void save({ kind: 'link', field, value: linkValue.trim() || null })

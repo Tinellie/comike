@@ -12,14 +12,20 @@ import { createApp } from '../src/app.js'
 import { tokenHash } from '../src/auth/routes.js'
 import { MemoryAuthStore } from './authFixture.js'
 import { normalizeTwitterApiKey, RettiwtSource, TwitterAccessError } from '../src/social/twitter/source.js'
+import { TwitterToolkit } from '../src/social/twitter/toolkit.js'
+import { aggregateTwitterApiIoMetrics } from '../src/social/twitter/apiIoLogs.js'
+import type { TwitterApiIoLogEntry, TwitterApiIoLogRecord, TwitterApiIoLogStore } from '../src/social/twitter/apiIoLogs.js'
+import { roundUpCreditsToThousand } from '../src/globalSettings.js'
+import type { GlobalSettings, GlobalSettingsStore } from '../src/globalSettings.js'
+import { TwitterQuotaError } from '../src/social/twitter/accounts.js'
 import type { TwitterClient, TwitterImage, TwitterSource } from '../src/social/twitter/source.js'
 import { TwitterService } from '../src/social/twitter/service.js'
-import { ShinagakiForbiddenError, ShinagakiService } from '../src/social/twitter/shinagaki.js'
+import { SHINAGAKI_LATEST_INTERVAL, ShinagakiForbiddenError, ShinagakiService } from '../src/social/twitter/shinagaki.js'
 import { MysqlTwitterStore, uniqueTwitterAccounts } from '../src/social/twitter/repository.js'
 import type { TwitterBooth, TwitterStore } from '../src/social/twitter/repository.js'
 import { PixivStorage } from '../src/social/pixiv/storage.js'
 import { db, pool } from '../src/db/index.js'
-import { booths, imagesTwitter, socialImageLists, users, userFavorites } from '../src/db/schema.js'
+import { booths, imagesTwitter, shinagakiHistoryChecks, socialImageLists, users, userFavorites } from '../src/db/schema.js'
 import { MysqlJobRepository } from '../src/crawler/repository.js'
 import { IMAGE_LIST_INTERVAL, MysqlImageListStore } from '../src/social/imageLists.js'
 import { MemoryImageListStore } from './imageListFixture.js'
@@ -30,13 +36,32 @@ const twitterImage = (id: string, mediaIndex = 0): TwitterImage => ({
   tweetId: '100', publishedAt: new Date('2026-11-18T00:00:00Z'), mediaIndex,
 })
 class MemoryStore implements TwitterStore {
-  row: TwitterBooth = { id: '1', username: 'artist', numberId: null, updatedAt: null }
+  row: TwitterBooth = { id: '1', username: 'artist', numberId: null, updatedAt: null, shinagakiUpdatedAt: null }
   records: string[] = []
   scopes: { userId: string; missingOnly: boolean }[] = []
+  historyChecks = new Set<string>()
   async booth(id: string) { return id === '1' ? { ...this.row } : null }
   async isFavorite() { return true }
   async shinagakiIndicators() { return {} }
   async shinagakiFavorites(userId: string) { return this.favorites(userId, false) }
+  async markShinagakiLatestChecked(numberId: string, date: Date) {
+    if (this.row.numberId === numberId) this.row.shinagakiUpdatedAt = date
+  }
+  async hasShinagakiHistoryCheck(numberId: string, eventKey: string) {
+    return this.historyChecks.has(`${numberId}:${eventKey}`)
+  }
+  async markShinagakiHistoryChecked(numberId: string, eventKey: string) {
+    this.historyChecks.add(`${numberId}:${eventKey}`)
+  }
+  async clearShinagakiHistoryChecks() {
+    if (!this.row.numberId) return 0
+    const prefix = `${this.row.numberId}:`
+    let removed = 0
+    for (const key of [...this.historyChecks]) {
+      if (key.startsWith(prefix)) { this.historyChecks.delete(key); removed++ }
+    }
+    return removed
+  }
   async favorites(userId: string, missingOnly: boolean) {
     this.scopes.push({ userId, missingOnly })
     return missingOnly && this.row.updatedAt ? [] : ['1']
@@ -70,149 +95,198 @@ async function finished(service: TwitterService) {
   throw new Error('Twitter job did not finish')
 }
 
-test('品書 timeline filters dates, media, replies and retweets and caps the latest eligible posts at 30', async () => {
+test('品書 search uses twitterapi.io, filters dates/media/replies/retweets, tracks credits and records caller summary', async () => {
   const tweet = (id: string, text: string,
     date = new Date(Date.parse('2026-08-16T14:59:59Z') - Number(id) * 1000).toISOString(), type = 'photo') => ({
-    id, fullText: text, createdAt: date, tweetBy: { id: '11' },
-    raw: { legacy: { extended_entities: { media: [
+    id, text, createdAt: date, author: { id: '11', userName: 'artist' },
+    extendedEntities: { media: [
       { id_str: `${id}1`, media_url_https: `https://pbs.twimg.com/media/${id}1.jpg`, type },
       { id_str: `${id}2`, media_url_https: `https://pbs.twimg.com/media/${id}2.jpg`, type },
-    ] } } },
+    ] },
   })
-  const client: TwitterClient = {
-    async details() { return { id: '11' } },
-    async media() { throw new Error('not used') },
-    async timeline(id, count, cursor) {
-      assert.equal(id, '11')
-      assert.equal(count, 20)
-      if (!cursor) return { list: [
+  let settings: GlobalSettings = {
+    activityLogEnabled: false, twitterApiIoCredits: null, twitterApiIoMaxCredits: null, twitterApiIoCreditsUpdatedAt: null,
+  }
+  const settingsStore: GlobalSettingsStore = {
+    async read() { return { ...settings } },
+    async setActivityLogEnabled(enabled) { settings.activityLogEnabled = enabled },
+    async updateTwitterApiIoCredits(credits, maxCredits, updatedAt = new Date()) {
+      settings = {
+        ...settings, twitterApiIoCredits: credits,
+        twitterApiIoMaxCredits: maxCredits ?? settings.twitterApiIoMaxCredits ?? roundUpCreditsToThousand(credits),
+        twitterApiIoCreditsUpdatedAt: updatedAt,
+      }
+      return { ...settings }
+    },
+  }
+  const recorded: TwitterApiIoLogRecord[] = []
+  const logStore: TwitterApiIoLogStore = {
+    async record(entry: TwitterApiIoLogEntry) {
+      recorded.push({ ...entry, id: recorded.length + 1, errorMessage: entry.errorMessage ?? null })
+    },
+    async since() { return [...recorded] },
+    async recent() { return [...recorded] },
+  }
+  let balance = 12345
+  let handler!: (url: URL) => Response
+  const toolkit = new TwitterToolkit(
+    { twitterApiIoKey: 'test-api-io-key', apiIoMinIntervalMs: 0, globalSettings: settingsStore, apiIoLogs: logStore, now: () => new Date('2026-12-06T12:00:00Z') },
+    { async details() { return { id: '11' } }, async media() { throw new Error('not used') } },
+    async (input, init) => {
+      const url = new URL(String(input))
+      assert.equal(new Headers(init?.headers).get('x-api-key'), 'test-api-io-key')
+      if (url.pathname === '/oapi/my/info') return Response.json({ recharge_credits: 0, total_bonus_credits: balance })
+      return handler(url)
+    },
+  )
+  await toolkit.initializeTwitterApiIoCredits()
+  assert.equal(settings.twitterApiIoCredits, 12345)
+  assert.equal(settings.twitterApiIoMaxCredits, 13000)
+
+  const source = new RettiwtSource({ toolkit })
+  const signal = new AbortController().signal
+
+  handler = url => {
+    const query = url.searchParams.get('query') ?? ''
+    assert.match(query, /from:artist/)
+    assert.match(query, /\(お品書き OR 品書き OR お品書 OR 品書\)/)
+    assert.match(query, /filter:media/)
+    assert.match(query, /-filter:retweets/)
+    assert.match(query, /-filter:replies/)
+    assert.match(query, /since_time:1771167600/)
+    assert.match(query, /until_time:1786892400/)
+    assert.equal(url.searchParams.get('queryType'), 'Latest')
+    balance -= 30
+    if (!url.searchParams.get('cursor')) return Response.json({
+      tweets: [
         tweet('1', '品書', '2026-08-16T15:00:00Z'),
         tweet('2', '品書', '2026-02-15T14:59:59Z'),
-        { ...tweet('3', '品書'), replyTo: '99' },
-        { ...tweet('4', '品書'), retweetedTweet: {} },
-        { ...tweet('5', '品書'), raw: { legacy: {} } },
+        { ...tweet('3', '品書'), inReplyToId: '99', isReply: true },
+        { ...tweet('4', '品書'), retweeted_tweet: {}, isRetweet: true },
+        { ...tweet('5', '品書'), extendedEntities: null },
         tweet('6', '品書', undefined, 'video'),
-      ], next: 'page2' }
-      return { list: [tweet('13', '品書', '2026-02-15T15:00:00Z')], next: '' }
-    },
+      ],
+      has_next_page: true, next_cursor: 'page2',
+    })
+    return Response.json({ tweets: [tweet('13', '品書', '2026-02-15T15:00:00Z')], has_next_page: false, next_cursor: '' })
   }
-  const source = new RettiwtSource({}, client)
-  const signal = new AbortController().signal
-  assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['131', '132'])
-  client.timeline = async () => ({
-    list: [...Array.from({ length: 30 }, (_, i) => tweet(String(i + 1), 'other')), tweet('31', '品書')], next: '',
+  assert.deepEqual((await source.shinagaki('artist', '11', signal, 'c108', '搜索 @artist 的 C108 品书')).map(image => image.id), ['131', '132'])
+  assert.equal(settings.twitterApiIoCredits, 12285)
+  assert.equal(recorded.length, 1)
+  assert.equal(recorded[0]!.summary, '搜索 @artist 的 C108 品书')
+  assert.equal(recorded[0]!.creditsUsed, 60)
+  assert.equal(recorded[0]!.status, 'succeeded')
+  assert.equal(recorded[0]!.resultCount, 7)
+
+  handler = () => Response.json({
+    tweets: [...Array.from({ length: 30 }, (_, i) => tweet(String(i + 1), 'other')), tweet('31', '品書')],
+    has_next_page: false, next_cursor: '',
   })
   assert.deepEqual(await source.shinagaki('artist', '11', signal), [])
-  client.timeline = async () => ({
-    list: [...Array.from({ length: 29 }, (_, i) => tweet(String(i + 1), 'other')), tweet('30', '品書')], next: '',
+
+  handler = () => Response.json({
+    tweets: [...Array.from({ length: 29 }, (_, i) => tweet(String(i + 1), 'other')), tweet('30', '品書')],
+    has_next_page: false, next_cursor: '',
   })
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['301', '302'])
-  client.timeline = async () => ({
-    list: [
-      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 1), '品書'), replyTo: '99' })),
-      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 31), '品書'), raw: { legacy: {} } })),
+
+  handler = () => Response.json({
+    tweets: [
+      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 1), '品書'), inReplyToId: '99' })),
+      ...Array.from({ length: 30 }, (_, i) => ({ ...tweet(String(i + 31), '品書'), extendedEntities: null })),
       tweet('61', '品書', '2026-03-01T00:00:00Z'),
       tweet('62', '品書', '2026-04-01T00:00:00Z'),
-    ], next: '',
+    ],
+    has_next_page: false, next_cursor: '',
   })
   assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['621', '622'])
-  client.timeline = async () => {
-    return { list: [
-      tweet('71', '品書', '2026-09-30T14:59:59Z'),
-      tweet('72', '品書', '2026-09-30T15:00:00Z'),
-      tweet('73', '品書', '2026-12-31T14:59:59Z'),
-      tweet('74', '品書', '2026-12-31T15:00:00Z'),
-    ], next: '' }
+
+  handler = url => {
+    const query = url.searchParams.get('query') ?? ''
+    assert.match(query, /since_time:1790780400/)
+    assert.match(query, /until_time:1798729200/)
+    return Response.json({
+      tweets: [
+        tweet('71', '品書', '2026-09-30T14:59:59Z'),
+        tweet('72', '品書', '2026-09-30T15:00:00Z'),
+        tweet('73', '品書', '2026-12-31T14:59:59Z'),
+        tweet('74', '品書', '2026-12-31T15:00:00Z'),
+      ],
+      has_next_page: false, next_cursor: '',
+    })
   }
   assert.deepEqual((await source.shinagaki('artist', '11', signal, 'latest')).map(image => image.id), ['731', '732'])
-  client.timeline = async () => ({ list: [tweet('1', 'other')], next: 'same' })
+
+  let pageCalls = 0
+  handler = () => {
+    pageCalls++
+    if (pageCalls === 1) return new Response(null, { status: 503 })
+    return Response.json({
+      tweets: [tweet('88', 'C108お品書き', '2026-08-11T08:05:26Z')],
+      has_next_page: true, next_cursor: 'unneeded-page-2',
+    })
+  }
+  assert.deepEqual((await source.shinagaki('artist', '11', signal)).map(image => image.id), ['881', '882'])
+  assert.equal(pageCalls, 2, 'Retry transient HTTP 503 and stop after page 1 once a matching shinagaki photo is found')
+
+  handler = () => Response.json({ tweets: [tweet('1', 'other')], has_next_page: true, next_cursor: 'same' })
   await assert.rejects(source.shinagaki('artist', '11', signal), /分页无进展/)
+  assert.equal(recorded.at(-1)!.status, 'failed')
 })
 
-test('品書 timeline skips newer pages and confirms old pinned posts and date boundaries before stopping', async () => {
-  const tweet = (id: string, createdAt: string, fullText = '品書') => ({
-    id, fullText, createdAt, tweetBy: { id: '11' },
-    raw: { legacy: { extended_entities: { media: [
-      { id_str: `${id}1`, media_url_https: `https://pbs.twimg.com/media/${id}.jpg`, type: 'photo' },
-    ] } } },
-  })
-  const pages = [
-    [tweet('1', '2026-01-01T00:00:00Z')],
-    [tweet('2', '2026-12-01T00:00:00Z')],
-    [tweet('3', '2026-08-08T00:00:00Z'), tweet('4', '2026-03-01T00:00:00Z')],
-    [tweet('5', '2026-02-15T14:59:59Z')],
-    [tweet('6', '2026-01-02T00:00:00Z')],
+test('TwitterAPI.io metrics aggregate 24h and 1h buckets with calls and credits', () => {
+  const now = new Date('2026-12-06T12:23:00Z')
+  const records: TwitterApiIoLogRecord[] = [
+    { id: 1, summary: 'a', createdAt: new Date('2026-12-06T12:21:00Z'), creditsUsed: 30, status: 'succeeded', resultCount: 2, errorMessage: null },
+    { id: 2, summary: 'b', createdAt: new Date('2026-12-06T12:22:00Z'), creditsUsed: 15, status: 'succeeded', resultCount: 0, errorMessage: null },
+    { id: 3, summary: 'c', createdAt: new Date('2026-12-06T11:30:00Z'), creditsUsed: 45, status: 'failed', resultCount: 0, errorMessage: 'err' },
+    { id: 4, summary: 'old', createdAt: new Date('2026-12-05T10:00:00Z'), creditsUsed: 99, status: 'succeeded', resultCount: 1, errorMessage: null },
   ]
-  let calls = 0
-  const source = new RettiwtSource({}, {
-    async details() { return { id: '11' } },
-    async media() { throw new Error('Must read the account timeline, not media or search') },
-    async timeline(id, count, cursor) {
-      assert.equal(id, '11'); assert.equal(count, 20)
-      assert.equal(cursor, calls ? String(calls) : undefined)
-      const list = pages[calls++]
-      assert.ok(list, 'Stop after confirming that the timeline predates the requested range')
-      return { list, next: String(calls) }
-    },
-  })
-  assert.deepEqual((await source.shinagaki('artist', '11', new AbortController().signal)).map(image => image.id), ['31'])
-  assert.equal(calls, 5)
+  const day = aggregateTwitterApiIoMetrics(records, '24h', now)
+  assert.equal(day.buckets.length, 24)
+  assert.equal(day.totalCalls, 3)
+  assert.equal(day.totalCredits, 90)
+  assert.equal(day.buckets.at(-1)!.calls, 2)
+  assert.equal(day.buckets.at(-1)!.credits, 45)
+  const hour = aggregateTwitterApiIoMetrics(records, '1h', now)
+  assert.equal(hour.buckets.length, 12)
+  assert.equal(hour.totalCalls, 3)
+  assert.equal(hour.totalCredits, 90)
+  assert.equal(roundUpCreditsToThousand(0), 0)
+  assert.equal(roundUpCreditsToThousand(1), 1000)
+  assert.equal(roundUpCreditsToThousand(5000), 5000)
+  assert.equal(roundUpCreditsToThousand(5001), 6000)
 })
 
-test('品書 timeline sorts pinned media across pages before applying the 30-post limit', async t => {
-  for (const match of [30, 31]) await t.test(`matching post ${match}`, async () => {
-    const tweet = (index: number) => ({
-      id: String(100 - index), createdAt: new Date(Date.UTC(2026, 7, 16, 14) - index * 1000).toISOString(),
-      fullText: index === match ? '品書' : 'other', tweetBy: { id: '11' },
-      raw: { legacy: { extended_entities: { media: [
-        { id_str: String(100 - index), media_url_https: `https://pbs.twimg.com/media/${index}.jpg`, type: 'photo' },
-      ] } } },
-    })
-    let calls = 0
-    const source = new RettiwtSource({}, {
-      async details() { return { id: '11' } },
-      async media() { throw new Error('not used') },
-      async timeline() {
-        calls++
-        if (calls === 1) return { list: [tweet(50), ...Array.from({ length: 20 }, (_, i) => tweet(i + 1))], next: 'page2' }
-        if (calls === 2) return { list: [tweet(1), ...Array.from({ length: 20 }, (_, i) => tweet(i + 21))], next: 'page3' }
-        assert.equal(calls, 3)
-        return { list: [tweet(50), tweet(42)], next: 'page4' }
-      },
-    })
-    const images = await source.shinagaki('artist', '11', new AbortController().signal)
-    assert.deepEqual(images.map(image => image.id), match === 30 ? ['70'] : [])
-    assert.equal(calls, 3)
-  })
-})
-
-test('品書 timeline failures, invalid pages and safety limits never become empty successful results', async () => {
-  const client: TwitterClient = {
+test('品書 search failures, invalid pages and safety limits never become empty successful results', async () => {
+  let handler: (url: URL) => Promise<Response> | Response = () => { throw { code: 'ECONNRESET' } }
+  const source = new RettiwtSource({ twitterApiIoKey: 'test-key', apiIoMinIntervalMs: 0 }, {
     async details() { return { id: '11' } },
     async media() { throw new Error('not used') },
-    async timeline() { throw { code: 'ECONNRESET' } },
-  }
-  const source = new RettiwtSource({}, client)
+  }, async input => {
+    const url = new URL(String(input))
+    if (url.pathname === '/oapi/my/info') return Response.json({ recharge_credits: 1000 })
+    return handler(url)
+  })
   const signal = new AbortController().signal
   await assert.rejects(source.shinagaki('artist', '11', signal), /ECONNRESET/)
   const controller = new AbortController()
   controller.abort()
   await assert.rejects(source.shinagaki('artist', '11', controller.signal), { name: 'AbortError' })
-  client.timeline = async () => ({
-    list: [{ id: '1', fullText: '品書', createdAt: 'invalid', tweetBy: { id: '11' }, raw: {} }], next: '',
+  handler = () => Response.json({
+    tweets: [{ id: '1', text: '品書', createdAt: 'invalid', author: { id: '11' } }], has_next_page: false, next_cursor: '',
   })
   await assert.rejects(source.shinagaki('artist', '11', signal), /推文格式无效/)
   let calls = 0
-  client.timeline = async () => ({
-    list: [{
-      id: String(++calls), fullText: 'other', createdAt: '2026-12-01T00:00:00Z', tweetBy: { id: '11' }, raw: {},
-    }], next: String(calls),
+  handler = () => Response.json({
+    tweets: [{ id: String(++calls), text: 'other', createdAt: '2026-05-01T00:00:00Z', author: { id: '11' } }],
+    has_next_page: true, next_cursor: String(calls),
   })
   await assert.rejects(source.shinagaki('artist', '11', signal), /分页超过安全上限/)
   assert.equal(calls, 100)
 })
 
-test('品書 legacy rules invalidate old cached checks without discarding saved photos', async t => {
+test('品書 legacy saved photos migrate to shinagaki-v2 and skip re-checking', async t => {
   const { root, store, source, listStore } = await fixture(t)
   const storage = new PixivStorage(root, 'shinagaki')
   const time = new Date('2026-11-18T00:00:00Z')
@@ -229,8 +303,9 @@ test('品書 legacy rules invalidate old cached checks without discarding saved 
   assert.deepEqual((await service.gallery('owner', '1', false))!.images.map(item => item.id), ['31'])
   assert.deepEqual((await service.gallery('owner', '1', true))!.images.map(item => item.id), ['31'])
   await service.gallery('owner', '1', true)
-  assert.equal(calls, 1)
+  assert.equal(calls, 0, 'Existing legacy C108 photos skip Twitter search')
   assert.ok(await listStore.read('shinagaki-v2', '11'))
+  assert.equal(await store.hasShinagakiHistoryCheck('11', 'c108'), true)
 })
 
 test('品書 persists all photos separately, checks favorites and retains old images after failures', async t => {
@@ -254,19 +329,19 @@ test('品書 persists all photos separately, checks favorites and retains old im
   assert.equal(calls, 1)
   assert.equal((await storage.list('11')).length, 2)
   assert.equal((await new PixivStorage(root, 'twitter').list('11')).length, 0)
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL + 1)
   await unlink(join(storage.directory('11'), '31.png'))
   assert.equal((await service.gallery('owner', '1', false))!.missingCount, 1)
   assert.equal((await service.gallery('owner', '1', true))!.images.length, 2)
-  assert.equal(calls, 1, 'Repair a missing C108 file without reading the timeline again')
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
+  assert.equal(calls, 1, 'Repair a missing C108 file without searching Twitter again')
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL + 1)
   source.shinagaki = async (_username, _id, _signal, period) => period === 'latest' ? [twitterImage('33')] : []
   source.large = async () => { throw new Error('download failed') }
   await assert.rejects(service.gallery('owner', '1', true), /download failed/)
   assert.deepEqual((await service.gallery('owner', '1', false))!.images.map(image => image.id), ['31', '32'])
   source.shinagaki = async () => []
   assert.deepEqual((await service.gallery('owner', '1', true))!.images.map(image => image.id), ['31', '32'])
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL + 1)
   source.shinagaki = async (_username, _id, _signal, period) => period === 'latest' ? [twitterImage('34')] : []
   source.large = async () => { store.row.numberId = '22'; return { body: png, extension: 'png' } }
   await assert.rejects(service.gallery('owner', '1', true), /账号已变更/)
@@ -279,44 +354,74 @@ test('品書 persists all photos separately, checks favorites and retains old im
   assert.deepEqual((await service.gallery('owner', '1', false))!.images, [])
 })
 
-test('品書 keeps both event periods, links photos to their posts and refreshes the latest independently', async t => {
+test('品書 skips existing periods independently, enforces 1h latest cooldown and allows clearing history checks', async t => {
   const { root, store, source, listStore } = await fixture(t)
   const storage = new PixivStorage(root, 'shinagaki')
   let time = new Date('2026-11-18T00:00:00Z')
-  let latest = [{ ...twitterImage('41'), tweetId: '401' }, { ...twitterImage('42'), tweetId: '401' }]
-  const c108 = [{ ...twitterImage('31'), tweetId: '301' }]
-  source.shinagaki = async (_username, _id, _signal, period) => period === 'latest' ? latest : c108
+  const checked: string[] = []
+  let latestImages: TwitterImage[] = []
+  let c108Images: TwitterImage[] = []
+  source.shinagaki = async (_username, _id, _signal, period) => {
+    checked.push(period!)
+    return period === 'latest' ? latestImages : c108Images
+  }
   source.large = async () => ({ body: png, extension: 'png' })
   const service = new ShinagakiService(store, source, storage, listStore, () => time)
   t.after(() => service.close())
-  const first = await service.gallery('owner', '1', true)
-  assert.deepEqual(first!.images.map(image => ({ id: image.id, postUrl: image.postUrl, badge: image.badge })), [
+
+  // First check crawls both periods when empty
+  await service.gallery('owner', '1', true)
+  assert.deepEqual(checked, ['latest', 'c108'])
+  assert.equal(store.row.shinagakiUpdatedAt?.toISOString(), '2026-11-18T00:00:00.000Z')
+  assert.equal(await store.hasShinagakiHistoryCheck('11', 'c108'), true)
+
+  // Within 1 hour: both latest (cooldown) and c108 (history checked) are skipped
+  checked.length = 0
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL)
+  await service.gallery('owner', '1', true)
+  assert.deepEqual(checked, [])
+
+  // After 1 hour: only latest is re-checked; c108 remains skipped
+  time = new Date(time.getTime() + 1)
+  await service.gallery('owner', '1', true)
+  assert.deepEqual(checked, ['latest'])
+
+  // Clear history checks: within 1h of latest, only c108 is re-crawled; latest is still skipped
+  checked.length = 0
+  assert.deepEqual(await service.clearHistory('owner'), { cleared: 1 })
+  assert.equal(await store.hasShinagakiHistoryCheck('11', 'c108'), false)
+  c108Images = [{ ...twitterImage('31'), tweetId: '301' }]
+  const afterHistory = await service.gallery('owner', '1', true)
+  assert.deepEqual(checked, ['c108'])
+  assert.deepEqual(afterHistory!.images.map(image => ({ id: image.id, postUrl: image.postUrl, badge: image.badge })), [
+    { id: '31', postUrl: 'https://x.com/artist/status/301', badge: 'C108' },
+  ])
+
+  // Once c108 has images, even clearing history checks skips c108
+  checked.length = 0
+  await service.clearHistory('owner')
+  await service.gallery('owner', '1', true)
+  assert.deepEqual(checked, [])
+
+  // After 1h, latest finds images; subsequent refreshes >1h later skip latest too
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL + 1)
+  latestImages = [{ ...twitterImage('41'), tweetId: '401' }, { ...twitterImage('42'), tweetId: '401' }]
+  const both = await service.gallery('owner', '1', true)
+  assert.deepEqual(checked, ['latest'])
+  assert.deepEqual(both!.images.map(image => ({ id: image.id, postUrl: image.postUrl, badge: image.badge })), [
     { id: '41', postUrl: 'https://x.com/artist/status/401', badge: undefined },
     { id: '42', postUrl: 'https://x.com/artist/status/401', badge: undefined },
     { id: '31', postUrl: 'https://x.com/artist/status/301', badge: 'C108' },
   ])
+  checked.length = 0
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL + 1)
   const restarted = new ShinagakiService(store, source, storage, listStore, () => time)
   t.after(() => restarted.close())
-  assert.deepEqual(await restarted.gallery('owner', '1', false), first)
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
-  latest = [{ ...twitterImage('43'), tweetId: '402' }]
-  assert.deepEqual((await service.gallery('owner', '1', true))!.images.map(image => image.id), ['43', '31'])
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
-  latest = [{ ...twitterImage('44'), tweetId: '400' }]
-  assert.deepEqual((await service.gallery('owner', '1', true))!.images.map(image => image.id), ['43', '31'])
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
-  latest = []
-  assert.deepEqual((await service.gallery('owner', '1', true))!.images.map(image => image.id), ['43', '31'])
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
-  source.shinagaki = async (_username, _id, _signal, period) => {
-    if (period === 'latest') throw new Error('latest timeline failed')
-    return [{ ...twitterImage('32'), tweetId: '302' }]
-  }
-  await assert.rejects(service.gallery('owner', '1', true), /latest timeline failed/)
-  assert.deepEqual((await service.gallery('owner', '1', false))!.images.map(image => image.id), ['43', '31'])
+  assert.deepEqual(await restarted.gallery('owner', '1', true), both)
+  assert.deepEqual(checked, [], 'Existing latest and history shinagaki both skip re-checking')
 })
 
-test('C108 is checked again after the event, then a successful empty result is permanent', async t => {
+test('C108 is checked again after the event, then a successful empty result is permanent until cleared', async t => {
   const { root, store, source, listStore } = await fixture(t)
   let time = new Date('2026-08-16T14:59:59Z')
   let calls = 0
@@ -331,13 +436,15 @@ test('C108 is checked again after the event, then a successful empty result is p
   t.after(() => service.close())
   await service.gallery('owner', '1', true)
   assert.equal((await listStore.read('shinagaki-v2', '11'))!.checkedAt.toISOString(), '2026-08-16T14:59:59.000Z')
+  assert.equal(await store.hasShinagakiHistoryCheck('11', 'c108'), false)
   await service.gallery('owner', '1', true)
-  assert.equal(calls, 2, 'A pre-event check is repeated even within ten minutes')
+  assert.equal(calls, 2, 'A pre-event check is repeated after event end')
+  assert.equal(await store.hasShinagakiHistoryCheck('11', 'c108'), true)
   time = new Date('2027-01-01T00:00:00Z')
   const restarted = new ShinagakiService(store, source, storage, listStore, () => time)
   t.after(() => restarted.close())
   await restarted.gallery('owner', '1', true)
-  assert.equal(calls, 2, 'An empty successful check remains valid after restart')
+  assert.equal(calls, 2, 'An empty successful check remains skipped after restart')
   store.row.numberId = '22'
   let fail = true
   source.shinagaki = async (_username, _id, _signal, period) => {
@@ -348,27 +455,24 @@ test('C108 is checked again after the event, then a successful empty result is p
     return []
   }
   await assert.rejects(restarted.gallery('owner', '1', true), /429/)
-  assert.equal(await listStore.read('shinagaki-v2', '22'), null)
+  assert.equal(await store.hasShinagakiHistoryCheck('22', 'c108'), false)
   fail = false
   await restarted.gallery('owner', '1', true)
   await restarted.gallery('owner', '1', true)
   assert.equal(calls, 4, 'Failed checks are retried; success is not')
 })
 
-test('C108 batch and detail share historical work without suppressing the latest timeline check', async t => {
+test('batch and detail share in-flight shinagaki checks and batch counts skipped booths', async t => {
   const { root, store, source, listStore } = await fixture(t)
   store.row.numberId = '11'
   let release!: () => void, entered!: () => void
-  let latestEntered!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
-  const historicalStarted = new Promise<void>(resolve => { entered = resolve })
-  const latestStarted = new Promise<void>(resolve => { latestEntered = resolve })
+  const started = new Promise<void>(resolve => { entered = resolve })
   const periods: string[] = []
   source.large = async () => ({ body: png, extension: 'png' })
   source.shinagaki = async (_username, _id, _signal, period) => {
     periods.push(period!)
-    if (period === 'c108') { entered(); await gate }
-    else latestEntered()
+    if (period === 'latest') { entered(); await gate }
     return []
   }
   const service = new ShinagakiService(store, source, new PixivStorage(root, 'shinagaki'), listStore,
@@ -377,15 +481,22 @@ test('C108 batch and detail share historical work without suppressing the latest
   service.start('owner')
   let detail: ReturnType<typeof service.gallery>
   try {
-    await historicalStarted
-    assert.deepEqual(periods, ['c108'], 'The batch does not check the latest period')
+    await started
     detail = service.gallery('owner', '1', true)
-    await latestStarted
   } finally { release() }
   await detail
   for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(service.status('owner').status, 'succeeded')
-  assert.deepEqual(periods, ['c108', 'latest'])
+  assert.equal(service.status('owner').skipped, 0)
+  assert.deepEqual(periods, ['latest', 'c108'])
+
+  // Running batch again immediately skips the booth without upstream calls
+  periods.length = 0
+  service.start('owner')
+  for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(service.status('owner').status, 'succeeded')
+  assert.equal(service.status('owner').skipped, 1)
+  assert.deepEqual(periods, [])
 })
 
 test('品書 batch deduplicates accounts by username and numeric ID', () => {
@@ -434,7 +545,7 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(finished.total, 2)
   assert.equal(finished.completed, 2)
   assert.equal(finished.skipped, 1)
-  time = new Date(time.getTime() + IMAGE_LIST_INTERVAL + 1)
+  time = new Date(time.getTime() + SHINAGAKI_LATEST_INTERVAL + 1)
   store.row.numberId = '22'
   let calls = 0
   const warnings: unknown[][] = [], errors: unknown[][] = []
@@ -450,6 +561,12 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(calls, 1)
   assert.deepEqual(warnings, [['Shinagaki batch failed:', 'Twitter HTTP 429']])
   assert.deepEqual(errors, [])
+  calls = 0
+  source.shinagaki = async () => { calls++; throw new TwitterQuotaError(120) }
+  service.start('owner')
+  const limited = await wait()
+  assert.equal(limited.status, 'failed')
+  assert.equal(calls, 1)
   source.shinagaki = async () => { throw new Error('test failure') }
   service.start('owner')
   const partial = await wait()
@@ -478,9 +595,14 @@ test('品書 routes require authentication and a favorite and enforce same-origi
   assert.equal((await fetch(`${base}/shinagaki/booths/1`)).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/indicators`)).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST' })).status, 401)
+  assert.equal((await fetch(`${base}/shinagaki/history/clear`, { method: 'POST' })).status, 401)
   store.shinagakiIndicators = async userId => userId === 'owner' ? { '1': 'latest' } : {}
   assert.deepEqual(await (await fetch(`${base}/shinagaki/indicators`, { headers })).json(), { '1': 'latest' })
   assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
+  assert.equal((await fetch(`${base}/shinagaki/history/clear`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
+  assert.equal((await fetch(`${base}/shinagaki/history/clear`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ all: true }),
+  })).status, 400)
   assert.equal((await fetch(`${base}/shinagaki/start`, {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: 'other' }),
   })).status, 400)
@@ -500,15 +622,18 @@ test('品書 routes require authentication and a favorite and enforce same-origi
   const status = await (await fetch(`${base}/shinagaki/status`, { headers })).json()
   assert.equal(status.status, 'succeeded')
   assert.equal(status.total, 1)
+  const cleared = await fetch(`${base}/shinagaki/history/clear`, { method: 'POST', headers })
+  assert.equal(cleared.status, 200)
+  assert.deepEqual(await cleared.json(), { cleared: 1 })
   store.row.numberId = '22'
-  source.shinagaki = async () => { throw new TwitterAccessError('Twitter 账号时间线暂不可用（HTTP 404）') }
+  source.shinagaki = async () => { throw new TwitterAccessError('Twitter 搜索暂不可用（HTTP 404）') }
   const warnings: unknown[][] = [], errors: unknown[][] = []
   t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args))
   t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args))
   const unavailable = await fetch(`${base}/shinagaki/booths/1`, { method: 'POST', headers })
   assert.equal(unavailable.status, 503)
-  assert.match((await unavailable.json()).message, /时间线暂不可用.*HTTP 404/)
-  assert.deepEqual(warnings, [['Twitter image request failed:', 'Twitter 账号时间线暂不可用（HTTP 404）']])
+  assert.match((await unavailable.json()).message, /搜索暂不可用.*HTTP 404/)
+  assert.deepEqual(warnings, [['Twitter image request failed:', 'Twitter 搜索暂不可用（HTTP 404）']])
   assert.deepEqual(errors, [])
 })
 
@@ -753,24 +878,25 @@ test('Twitter API errors preserve safe network/status diagnostics without exposi
   }
 })
 
-test('Twitter timeline 404 stops both event checks without saving a successful C108 check', async t => {
+test('Twitter search 404 stops both event checks without saving a successful C108 check', async t => {
   const { root, store, listStore } = await fixture(t)
   store.row.numberId = '11'
   let calls = 0
-  const source = new RettiwtSource({}, {
+  const source = new RettiwtSource({ twitterApiIoKey: 'test-key', apiIoMinIntervalMs: 0 }, {
     async details() { throw { response: { status: 404 } } },
     async media() { return { list: [], next: '' } },
-    async timeline() {
-      calls++
-      throw { response: { status: 404, data: 'must-not-log' }, config: { secret: 'must-not-log' } }
-    },
+  }, async input => {
+    const url = new URL(String(input))
+    if (url.pathname === '/oapi/my/info') return Response.json({ recharge_credits: 1000 })
+    calls++
+    return new Response('must-not-log', { status: 404 })
   })
   t.after(() => source.close())
   const service = new ShinagakiService(store, source, new PixivStorage(root, 'shinagaki'), listStore)
   t.after(() => service.close())
   await assert.rejects(service.gallery('owner', '1', true), error => {
     assert.ok(error instanceof TwitterAccessError)
-    assert.match(error.message, /时间线暂不可用.*HTTP 404/)
+    assert.match(error.message, /搜索接口不可用.*HTTP 404/)
     assert.ok(!error.stack?.includes('must-not-log'))
     return true
   })
@@ -1031,12 +1157,20 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
       await catalog.saveBooth({ ...booth, twitter_id: handle.toUpperCase() })
       assert.equal((await store.booth(id))!.numberId, twitterId)
       assert.ok((await store.booth(id))!.updatedAt)
+      await store.markShinagakiLatestChecked(twitterId, new Date('2026-11-18T00:00:00Z'))
+      assert.ok((await store.booth(id))!.shinagakiUpdatedAt)
+      await store.markShinagakiHistoryChecked(twitterId, 'c108', new Date('2026-11-18T00:00:00Z'))
+      assert.equal(await store.hasShinagakiHistoryCheck(twitterId, 'c108'), true)
+      assert.equal(await store.clearShinagakiHistoryChecks(userId), 1)
+      assert.equal(await store.hasShinagakiHistoryCheck(twitterId, 'c108'), false)
       await catalog.saveBooth({ ...booth, twitter_id: `${handle}x` })
       assert.equal((await store.booth(id))!.numberId, null)
       assert.equal((await store.booth(id))!.updatedAt, null)
+      assert.equal((await store.booth(id))!.shinagakiUpdatedAt, null)
       assert.deepEqual(await store.shinagakiIndicators(userId), {})
     } finally {
       await db!.delete(imagesTwitter).where(eq(imagesTwitter.twitter_number_id, twitterId))
+      await db!.delete(shinagakiHistoryChecks).where(eq(shinagakiHistoryChecks.twitter_number_id, twitterId))
       await db!.delete(socialImageLists).where(eq(socialImageLists.artist_id, twitterId))
       await db!.delete(users).where(eq(users.id, userId))
       await db!.delete(booths).where(eq(booths.id, id))
