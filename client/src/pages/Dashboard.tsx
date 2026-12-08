@@ -68,6 +68,7 @@ function CompactAccount({ account, now, refresh }: { account: TwitterAccountStat
 }
 
 function CreditCard({ status }: { status: TwitterApiIoCreditStatus | null }) {
+  const isTweetApi = status?.provider !== 'twitterapi-io'
   const remaining = status?.credits ?? 0
   const max = status?.maxCredits ?? 0
   const hasRatio = !!status?.configured && max > 0 && status.credits !== null
@@ -78,7 +79,7 @@ function CreditCard({ status }: { status: TwitterApiIoCreditStatus | null }) {
   const color = ratio < 0.1 ? '#d32f2f' : ratio < 0.25 ? '#ed6c02' : '#2e7d32'
   return <Paper variant="outlined" sx={{ p: 2, minWidth: 220, width: { lg: 260 }, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
     <Stack spacing={1} sx={{ alignItems: 'center' }}>
-      <Typography variant="subtitle1">TwitterAPI.io Credit</Typography>
+      <Typography variant="subtitle1">{isTweetApi ? 'TweetAPI Units' : 'TwitterAPI.io Credit'}</Typography>
       <Box sx={{ position: 'relative', width: 120, height: 120 }}>
         <PieChart width={120} height={120} hideLegend series={[{
           innerRadius: 38, outerRadius: 53,
@@ -94,6 +95,10 @@ function CreditCard({ status }: { status: TwitterApiIoCreditStatus | null }) {
       <Typography variant="body2">
         {!status?.configured ? '未配置 API Key' : hasRatio ? `${remaining.toLocaleString()} / ${max.toLocaleString()}` : '等待同步余量'}
       </Typography>
+      {isTweetApi && status?.usedUnits !== null && status?.usedUnits !== undefined && <Typography variant="caption" color="text.secondary">
+        本周期已用 {status.usedUnits.toLocaleString()}
+        {status.periodEnd ? ` · 重置 ${new Date(status.periodEnd).toLocaleDateString('zh-CN')}` : ''}
+      </Typography>}
       {status?.updatedAt && <Typography variant="caption" color="text.secondary">
         更新于 {new Date(status.updatedAt).toLocaleTimeString('zh-CN', { hour12: false })}
       </Typography>}
@@ -179,9 +184,13 @@ export default function Dashboard() {
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1 }}>
         <Box>
-          <Typography variant="h6">TwitterAPI.io 调用统计</Typography>
+          <Typography variant="h6">
+            {creditStatus?.provider === 'twitterapi-io' ? 'TwitterAPI.io 调用统计' : 'TweetAPI 调用统计'}
+          </Typography>
           <Typography variant="caption" color="text.secondary">
-            {metrics ? `${range === '24h' ? '近 24 小时' : '近 1 小时'}：调用 ${metrics.totalCalls} 次 · 消耗 ${metrics.totalCredits.toLocaleString()} credits` : '加载中…'}
+            {metrics
+              ? `${range === '24h' ? '近 24 小时' : '近 1 小时'}：调用 ${metrics.totalCalls} 次 · 消耗 ${metrics.totalCredits.toLocaleString()} ${creditStatus?.provider === 'twitterapi-io' ? 'credits' : 'units'}`
+              : '加载中…'}
           </Typography>
         </Box>
         <ToggleButtonGroup size="small" exclusive value={range}
@@ -195,11 +204,11 @@ export default function Dashboard() {
         xAxis={[{ scaleType: 'point', data: metrics.buckets.map(bucket => bucket.label) }]}
         yAxis={[
           { id: 'calls', position: 'left', label: '调用次数', min: 0 },
-          { id: 'credits', position: 'right', label: '消耗 Credit', min: 0 },
+          { id: 'credits', position: 'right', label: creditStatus?.provider === 'twitterapi-io' ? '消耗 Credit' : '消耗 Units', min: 0 },
         ]}
         series={[
           { id: 'calls', yAxisId: 'calls', label: '调用次数', data: metrics.buckets.map(bucket => bucket.calls), color: '#1976d2', showMark: false },
-          { id: 'credits', yAxisId: 'credits', label: '消耗 Credit', data: metrics.buckets.map(bucket => bucket.credits), color: '#ed6c02', showMark: false },
+          { id: 'credits', yAxisId: 'credits', label: creditStatus?.provider === 'twitterapi-io' ? '消耗 Credit' : '消耗 Units', data: metrics.buckets.map(bucket => bucket.credits), color: '#ed6c02', showMark: false },
         ]}
         grid={{ horizontal: true }}
       />}
@@ -214,7 +223,9 @@ export default function Dashboard() {
           <Typography variant="caption" color={item.status === 'failed' ? 'error.main' : 'success.main'}>
             {item.status === 'failed' ? '失败' : `${item.resultCount} 条`}
           </Typography>
-          <Typography variant="caption" color="text.secondary">-{item.creditsUsed} credit</Typography>
+          <Typography variant="caption" color="text.secondary">
+            -{item.creditsUsed} {creditStatus?.provider === 'twitterapi-io' ? 'credit' : 'unit'}
+          </Typography>
         </Stack>)}
       </Stack>}
     </Paper>

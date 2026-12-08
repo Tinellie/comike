@@ -11,6 +11,8 @@ import type { TwitterAccountPool } from './accounts.js'
 import type { TwitterApiIoLogStore, TwitterApiIoMetrics, TwitterApiIoMetricsRange } from './apiIoLogs.js'
 import { aggregateTwitterApiIoMetrics } from './apiIoLogs.js'
 import { TwitterAccessError } from './errors.js'
+import { UserMediaCrawler } from './mediaCrawler.js'
+import type { CrawlUserMediaOptions, CrawlUserMediaOutcome, CrawlUserMediaResult } from './mediaCrawler.js'
 
 export interface TwitterMediaTweet {
   id: string
@@ -56,10 +58,13 @@ export interface TwitterApiIoSearchOptions {
 }
 
 export interface TwitterApiIoCreditStatus {
+  provider?: 'tweetapi' | 'twitterapi-io'
   configured: boolean
   credits: number | null
   maxCredits: number | null
   updatedAt: string | null
+  periodEnd?: string | null
+  usedUnits?: number | null
 }
 
 export interface TwitterToolkitOptions {
@@ -67,6 +72,9 @@ export interface TwitterToolkitOptions {
   proxyUrl?: string | undefined
   accounts?: TwitterAccountPool | undefined
   twitterApiIoKey?: string | undefined
+  tweetApiKey?: string | undefined
+  getXApiKey?: string | undefined
+  mediaMinIntervalMs?: number | undefined
   apiIoMinIntervalMs?: number | undefined
   globalSettings?: GlobalSettingsStore | undefined
   apiIoLogs?: TwitterApiIoLogStore | undefined
@@ -74,6 +82,8 @@ export interface TwitterToolkitOptions {
 }
 
 const TWITTERAPI_IO_BASE = 'https://api.twitterapi.io'
+const TWEETAPI_BASE = 'https://api.tweetapi.com'
+const TWEETAPI_STATUS_REFRESH_MS = 30_000
 const DEFAULT_FREE_API_IO_INTERVAL_MS = 5_500
 const DEFAULT_PAID_API_IO_INTERVAL_MS = 250
 const DEFAULT_API_IO_RETRY_DELAY_MS = 1_500
@@ -122,11 +132,18 @@ export class TwitterToolkit {
   private readonly clients = new Map<string, RettiwtClient>()
   private readonly request: typeof fetch
   private readonly twitterApiIoKey: string | undefined
+  private readonly tweetApiKey: string | undefined
   private readonly fixedApiIoIntervalMs: number | undefined
   private paidTier = false
   private readonly globalSettings: GlobalSettingsStore | undefined
   private readonly apiIoLogs: TwitterApiIoLogStore | undefined
   private readonly now: () => Date
+  private readonly mediaCrawler: UserMediaCrawler
+  private tweetApiPlanMeta: { periodEnd: string | null; usedUnits: number | null; requestLimit: number | null } = {
+    periodEnd: null,
+    usedUnits: null,
+    requestLimit: null,
+  }
   private searchQueue: Promise<void> = Promise.resolve()
   private nextApiIoSearchAt = 0
 
@@ -138,10 +155,19 @@ export class TwitterToolkit {
     this.request = request
     this.accounts = options.accounts
     this.twitterApiIoKey = options.twitterApiIoKey?.trim() || undefined
+    this.tweetApiKey = options.tweetApiKey?.trim() || undefined
     this.fixedApiIoIntervalMs = options.apiIoMinIntervalMs
     this.globalSettings = options.globalSettings
     this.apiIoLogs = options.apiIoLogs
     this.now = options.now ?? (() => new Date())
+    this.mediaCrawler = new UserMediaCrawler({
+      tweetApiKey: options.tweetApiKey,
+      getXApiKey: options.getXApiKey,
+      minIntervalMs: options.mediaMinIntervalMs,
+      fetchOptions: (signal, headers) => this.fetchOptions(signal, headers),
+      request: this.request,
+      onComplete: outcome => this.recordMediaCrawlOutcome(outcome),
+    })
     let proxyUrl: URL | undefined
     if (options.proxyUrl) {
       proxyUrl = new URL(options.proxyUrl)
@@ -373,8 +399,81 @@ export class TwitterToolkit {
     return Math.floor(recharge + bonus)
   }
 
+  async fetchTweetApiUsage(signal: AbortSignal = AbortSignal.timeout(15_000)): Promise<{
+    availableUnits: number
+    maxUnits: number
+    periodEnd: string | null
+    usedUnits: number | null
+  }> {
+    if (!this.tweetApiKey) {
+      throw new TwitterAccessError('需要配置 TWEET_API_KEY（TweetAPI 密钥）')
+    }
+    const response = await this.request(
+      new URL('/tw-v2/account/usage', TWEETAPI_BASE),
+      this.fetchOptions(signal, { 'X-API-Key': this.tweetApiKey, Accept: 'application/json' }),
+    )
+    if (!response.ok) {
+      const errorBody = await readErrorResponseBody(response)
+      throw new Error(`TweetAPI 额度查询失败（HTTP ${response.status}）${errorBody ? `: ${errorBody}` : ''}`)
+    }
+    const raw = errorRecord(await response.json())
+    const data = errorRecord(raw?.data) ?? raw
+    const available = Number(data?.availableUnits)
+    if (!Number.isFinite(available) || available < 0) {
+      throw new Error('TweetAPI 余量数据无效')
+    }
+    const plan = errorRecord(data?.plan)
+    const requestLimit = plan?.requestLimit !== undefined && plan?.requestLimit !== null ? Number(plan.requestLimit) : null
+    const usedUnits = plan?.usedUnits !== undefined && plan?.usedUnits !== null ? Number(plan.usedUnits) : null
+    const periodEnd = typeof plan?.periodEnd === 'string' && plan.periodEnd.trim() ? plan.periodEnd.trim() : null
+    const maxUnits = requestLimit && Number.isFinite(requestLimit) && requestLimit >= available
+      ? Math.floor(requestLimit)
+      : roundUpCreditsToThousand(Math.floor(available))
+    this.tweetApiPlanMeta = {
+      periodEnd,
+      usedUnits: usedUnits !== null && Number.isFinite(usedUnits) ? Math.floor(usedUnits) : null,
+      requestLimit: requestLimit !== null && Number.isFinite(requestLimit) ? Math.floor(requestLimit) : null,
+    }
+    return {
+      availableUnits: Math.floor(available),
+      maxUnits,
+      periodEnd,
+      usedUnits: this.tweetApiPlanMeta.usedUnits,
+    }
+  }
+
+  private async recordMediaCrawlOutcome(outcome: CrawlUserMediaOutcome): Promise<void> {
+    if (outcome.provider === 'tweetapi' && this.tweetApiKey && this.globalSettings) {
+      try {
+        const usage = await this.fetchTweetApiUsage(AbortSignal.timeout(15_000))
+        await this.globalSettings.updateTwitterApiIoCredits(usage.availableUnits, usage.maxUnits, this.now())
+      } catch (error) {
+        console.warn('TweetAPI post-crawl usage sync failed:', error instanceof Error ? error.message : error)
+      }
+    }
+    if (this.apiIoLogs) {
+      try {
+        await this.apiIoLogs.record({
+          summary: `${outcome.summary} (${outcome.provider})`,
+          createdAt: this.now(),
+          creditsUsed: outcome.pagesCalled,
+          status: outcome.status,
+          resultCount: outcome.resultCount,
+          errorMessage: outcome.errorMessage,
+        })
+      } catch (error) {
+        console.error('TweetAPI crawl log record failed:', error)
+      }
+    }
+  }
+
   async initializeTwitterApiIoCredits(): Promise<GlobalSettings | null> {
-    if (!this.twitterApiIoKey || !this.globalSettings) return null
+    if (!this.globalSettings) return null
+    if (this.tweetApiKey) {
+      const usage = await this.fetchTweetApiUsage()
+      return this.globalSettings.updateTwitterApiIoCredits(usage.availableUnits, usage.maxUnits, this.now())
+    }
+    if (!this.twitterApiIoKey) return null
     const current = await this.globalSettings.read()
     const credits = await this.fetchTwitterApiIoCredits()
     const maxCredits = current.twitterApiIoMaxCredits !== null && credits <= current.twitterApiIoMaxCredits
@@ -384,8 +483,48 @@ export class TwitterToolkit {
   }
 
   async creditStatus(): Promise<TwitterApiIoCreditStatus> {
+    if (this.tweetApiKey) {
+      const now = this.now()
+      if (!this.globalSettings) {
+        try {
+          const usage = await this.fetchTweetApiUsage()
+          return {
+            provider: 'tweetapi',
+            configured: true,
+            credits: usage.availableUnits,
+            maxCredits: usage.maxUnits,
+            updatedAt: now.toISOString(),
+            periodEnd: usage.periodEnd,
+            usedUnits: usage.usedUnits,
+          }
+        } catch {
+          return { provider: 'tweetapi', configured: true, credits: null, maxCredits: null, updatedAt: null }
+        }
+      }
+      let settings = await this.globalSettings.read()
+      const stale = settings.twitterApiIoCreditsUpdatedAt === null
+        || now.getTime() - settings.twitterApiIoCreditsUpdatedAt.getTime() > TWEETAPI_STATUS_REFRESH_MS
+      if (stale || settings.twitterApiIoCredits === null || settings.twitterApiIoMaxCredits === null) {
+        try {
+          const usage = await this.fetchTweetApiUsage()
+          settings = await this.globalSettings.updateTwitterApiIoCredits(usage.availableUnits, usage.maxUnits, now)
+        } catch (error) {
+          console.warn('TweetAPI credit status sync failed:', error instanceof Error ? error.message : error)
+        }
+      }
+      return {
+        provider: 'tweetapi',
+        configured: true,
+        credits: settings.twitterApiIoCredits,
+        maxCredits: this.tweetApiPlanMeta.requestLimit ?? settings.twitterApiIoMaxCredits,
+        updatedAt: settings.twitterApiIoCreditsUpdatedAt?.toISOString() ?? null,
+        periodEnd: this.tweetApiPlanMeta.periodEnd,
+        usedUnits: this.tweetApiPlanMeta.usedUnits,
+      }
+    }
+
     if (!this.globalSettings) {
-      return { configured: !!this.twitterApiIoKey, credits: null, maxCredits: null, updatedAt: null }
+      return { provider: 'twitterapi-io', configured: !!this.twitterApiIoKey, credits: null, maxCredits: null, updatedAt: null }
     }
     let settings = await this.globalSettings.read()
     if (this.twitterApiIoKey && (settings.twitterApiIoMaxCredits === null || settings.twitterApiIoCredits === null)) {
@@ -397,6 +536,7 @@ export class TwitterToolkit {
       }
     }
     return {
+      provider: 'twitterapi-io',
       configured: !!this.twitterApiIoKey,
       credits: settings.twitterApiIoCredits,
       maxCredits: settings.twitterApiIoMaxCredits,
@@ -525,6 +665,14 @@ export class TwitterToolkit {
         }
       }
     }
+  }
+
+  hasMediaCrawlerSupport(): boolean {
+    return this.mediaCrawler.hasSupport()
+  }
+
+  crawlUserPhotosMedia(options: CrawlUserMediaOptions, signal: AbortSignal): Promise<CrawlUserMediaResult> {
+    return this.mediaCrawler.crawl(options, signal)
   }
 
   async close() {

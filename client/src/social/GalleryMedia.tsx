@@ -23,7 +23,8 @@ export function GalleryTile({ image, label, isLoaded, isFailed, onLoad, onError,
         sx={{ width: '100%', height: '100%', objectFit: 'cover', visibility: isLoaded ? 'visible' : 'hidden' }} />
       {image.badge && <Typography component="span" variant="caption" sx={{
         position: 'absolute', top: 6, right: 6, px: 0.75, borderRadius: 0.5,
-        bgcolor: 'rgba(0, 0, 0, 0.75)', color: 'white', lineHeight: 1.6,
+        bgcolor: image.kind === 'new_release' ? 'rgba(237, 108, 2, 0.9)' : 'rgba(0, 0, 0, 0.75)',
+        color: 'white', lineHeight: 1.6,
       }}>{image.badge}</Typography>}
     </>}
   </ButtonBase>

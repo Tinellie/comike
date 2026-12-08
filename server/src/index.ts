@@ -91,6 +91,8 @@ const twitterToolkit = new TwitterToolkit({
   accounts: twitterAccounts,
   proxyUrl: process.env.TWITTER_PROXY_URL,
   twitterApiIoKey: process.env.TWITTERAPI_IO_KEY,
+  tweetApiKey: process.env.TWEET_API_KEY,
+  getXApiKey: process.env.GET_X_API_KEY,
   globalSettings,
   apiIoLogs: pool ? new MysqlTwitterApiIoLogStore() : undefined,
 })

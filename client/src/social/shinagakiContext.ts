@@ -1,6 +1,10 @@
 import { createContext, useContext } from 'react'
 
-export type ShinagakiIndicator = 'history' | 'latest'
+export type ShinagakiIndicatorStatus = 'history' | 'latest_release' | 'latest'
+export interface ShinagakiIndicator {
+  status: ShinagakiIndicatorStatus
+  count: number
+}
 export interface ShinagakiJobStatus {
   status: 'idle' | 'running' | 'succeeded' | 'failed'
   total: number

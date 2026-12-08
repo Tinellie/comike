@@ -11,7 +11,11 @@ export interface TwitterBooth {
   updatedAt: Date | null
   shinagakiUpdatedAt: Date | null
 }
-export type ShinagakiIndicator = 'history' | 'latest'
+export type ShinagakiIndicatorStatus = 'history' | 'latest_release' | 'latest'
+export interface ShinagakiIndicator {
+  status: ShinagakiIndicatorStatus
+  count: number
+}
 export interface TwitterStore {
   booth(id: string): Promise<TwitterBooth | null>
   isFavorite(userId: string, boothId: string): Promise<boolean>
@@ -117,31 +121,61 @@ export class MysqlTwitterStore implements TwitterStore {
       .leftJoin(latest, and(eq(latest.artist_id, circles.twitter_number_id), eq(latest.provider, 'shinagaki-new')))
       .where(and(eq(users.id, userId), isNotNull(userFavorites.colour)))
 
-    const countImages = (value: unknown) => Array.isArray(value) ? value.length : 0
-    const hasEventMatch = (value: unknown, targetCode: string) => Array.isArray(value) && value.some(
-      item => !!item && typeof item === 'object' && 'eventId' in item && item.eventId === targetCode,
-    )
+    const hasEventMatch = (value: unknown, targetCode: string, kind: 'shinagaki' | 'new_release') =>
+      Array.isArray(value) && value.some(item => {
+        if (!item || typeof item !== 'object' || !('eventId' in item) || item.eventId !== targetCode) return false
+        const itemKind = 'kind' in item && item.kind === 'new_release' ? 'new_release' : 'shinagaki'
+        return itemKind === kind
+      })
+    const collectEventKeys = (value: unknown, fallbackPrefix: string, keys: Set<string>): number => {
+      if (!Array.isArray(value)) return 0
+      let count = 0
+      for (const item of value) {
+        if (!item || typeof item !== 'object') continue
+        count++
+        const eventId = 'eventId' in item && typeof item.eventId === 'string' && item.eventId.trim()
+          ? item.eventId.trim()
+          : fallbackPrefix
+        keys.add(eventId)
+      }
+      return count
+    }
+    const indicatorRank = (value: ShinagakiIndicatorStatus | undefined) =>
+      value === 'latest' ? 3 : value === 'latest_release' ? 2 : value === 'history' ? 1 : 0
+    const evaluateRow = (latestImages: unknown, effectiveHistory: unknown, targetCode: string): ShinagakiIndicator | undefined => {
+      const eventKeys = new Set<string>()
+      const totalImages = collectEventKeys(latestImages, '__legacy_latest__', eventKeys)
+        + collectEventKeys(effectiveHistory, '__legacy_c108__', eventKeys)
+      if (!totalImages) return undefined
+      const count = eventKeys.size || 1
+      if (hasEventMatch(latestImages, targetCode, 'shinagaki') || hasEventMatch(effectiveHistory, targetCode, 'shinagaki')) {
+        return { status: 'latest', count }
+      }
+      if (hasEventMatch(latestImages, targetCode, 'new_release') || hasEventMatch(effectiveHistory, targetCode, 'new_release')) {
+        return { status: 'latest_release', count }
+      }
+      return { status: 'history', count }
+    }
 
     const byUsername = new Map<string, ShinagakiIndicator>()
     for (const row of rows) {
       if (!row.username) continue
       const targetCode = resolvedEventCode ?? `c${row.comiket}`
       const effectiveHistory = row.historyImages !== null ? row.historyImages : row.legacyImages
-      const isCurrent = hasEventMatch(row.latestImages, targetCode) || hasEventMatch(effectiveHistory, targetCode)
-      const hasAny = countImages(row.latestImages) > 0 || countImages(effectiveHistory) > 0
+      const indicator = evaluateRow(row.latestImages, effectiveHistory, targetCode)
       const username = row.username.toLowerCase()
-      if (isCurrent) byUsername.set(username, 'latest')
-      else if (hasAny && !byUsername.has(username)) byUsername.set(username, 'history')
+      const existing = byUsername.get(username)
+      if (indicator && (indicatorRank(indicator.status) > indicatorRank(existing?.status)
+        || (indicator.status === existing?.status && indicator.count > (existing?.count ?? 0)))) {
+        byUsername.set(username, indicator)
+      }
     }
     const result: Record<string, ShinagakiIndicator> = {}
     for (const row of rows) {
       const targetCode = resolvedEventCode ?? `c${row.comiket}`
       const effectiveHistory = row.historyImages !== null ? row.historyImages : row.legacyImages
-      const isCurrent = hasEventMatch(row.latestImages, targetCode) || hasEventMatch(effectiveHistory, targetCode)
-      const hasAny = countImages(row.latestImages) > 0 || countImages(effectiveHistory) > 0
-      const indicator = isCurrent ? 'latest'
-        : hasAny ? 'history'
-        : !row.numberId && row.username ? byUsername.get(row.username.toLowerCase()) : undefined
+      const indicator = evaluateRow(row.latestImages, effectiveHistory, targetCode)
+        ?? (!row.numberId && row.username ? byUsername.get(row.username.toLowerCase()) : undefined)
       if (indicator) result[row.id] = indicator
     }
     return result

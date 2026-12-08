@@ -13,6 +13,7 @@ export interface ListImage {
   mediaIndex?: number
   eventId?: string
   eventShortName?: string
+  kind?: 'shinagaki' | 'new_release'
 }
 export interface ImageList { images: ListImage[]; checkedAt: Date }
 export interface ImageListStore {
@@ -35,10 +36,12 @@ function decodeImages(provider: ImageProvider, value: unknown): ListImage[] {
     }
     const eventId = 'eventId' in image && typeof image.eventId === 'string' && image.eventId.trim() ? image.eventId.trim() : undefined
     const eventShortName = 'eventShortName' in image && typeof image.eventShortName === 'string' && image.eventShortName.trim() ? image.eventShortName.trim() : undefined
+    const kind = 'kind' in image && (image.kind === 'shinagaki' || image.kind === 'new_release') ? image.kind : undefined
     return {
       id: image.id, url: image.url, tweetId: image.tweetId, publishedAt: image.publishedAt, mediaIndex: image.mediaIndex,
       ...(eventId ? { eventId } : {}),
       ...(eventShortName ? { eventShortName } : {}),
+      ...(kind ? { kind } : {}),
     }
   })
   if (new Set(images.map(image => image.id)).size !== images.length) throw new Error(`${provider} 图片列表存在重复条目`)

@@ -11,6 +11,8 @@ import type { ShinagakiClassifier } from './shinagakiClassifier.js'
 
 export class ShinagakiForbiddenError extends Error {}
 export const SHINAGAKI_LATEST_INTERVAL = 60 * 60_000
+const SHINAGAKI_BATCH_CONCURRENCY = 3
+const IMAGE_DOWNLOAD_CONCURRENCY = 4
 
 const providers = { c108: 'shinagaki-v2', latest: 'shinagaki-new' } as const
 
@@ -59,13 +61,17 @@ export class ShinagakiService {
       if (seenIds.has(image.id)) return []
       seenIds.add(image.id)
       const file = files.find(item => item.id === image.id)
-      const badge = (image.eventId ? eventShortNames.get(image.eventId) : undefined)
+      const eventBadge = (image.eventId ? eventShortNames.get(image.eventId) : undefined)
         ?? image.eventShortName
         ?? (period === 'c108' ? 'C108' : undefined)
+      const badge = image.kind === 'new_release'
+        ? (eventBadge ? `${eventBadge}·新刊` : '新刊')
+        : eventBadge
       return file ? [{
         id: image.id, url: `/api/social/twitter/shinagaki/images/${numberId}/${file.name}`,
         postUrl: `https://x.com/${username}/status/${image.tweetId}`,
         ...(badge ? { badge } : {}),
+        ...(image.kind ? { kind: image.kind } : {}),
       }] : []
     }))
     return { images, missingCount: seenIds.size - images.length }
@@ -176,13 +182,23 @@ export class ShinagakiService {
       }
       return false
     }
-    const periodLabel = useFiveYearAi ? '近5年' : period === 'c108' ? 'C108 历史' : '最新'
-    const summary = `搜索 @${username} (booth ${boothId}) 的${periodLabel}品书`
+    const isIncremental = useFiveYearAi && latestUpdatedAt !== null && currentCache !== null
+    const sinceDate = isIncremental ? new Date(latestUpdatedAt.getTime() - 24 * 60 * 60_000) : undefined
+    const periodLabel = useFiveYearAi ? (isIncremental ? '增量' : '近10年') : period === 'c108' ? 'C108 历史' : '最新'
+    const summary = `采集 @${username} (booth ${boothId}) 的${periodLabel}品书`
     let fetchedList: ListImage[] = []
     if (!skipSearch) {
       if (useFiveYearAi && this.classifier && this.source.shinagakiCandidates) {
-        const candidates = await this.source.shinagakiCandidates(username, numberId, this.controller.signal, summary, nowDate)
-        const classified = await this.classifier.classify(username, candidates, this.controller.signal)
+        const candidates = await this.source.shinagakiCandidates(username, numberId, this.controller.signal, summary, nowDate, sinceDate)
+        const existingTweetIds = new Set(
+          (currentCache?.images ?? []).flatMap(img => img.tweetId ? [img.tweetId] : []),
+        )
+        const freshCandidates = isIncremental
+          ? candidates.filter(candidate => !existingTweetIds.has(candidate.tweetId))
+          : candidates
+        const classified = freshCandidates.length
+          ? await this.classifier.classify(username, freshCandidates, this.controller.signal)
+          : []
         const seenImageIds = new Set<string>()
         for (const item of classified) {
           for (const img of item.tweet.images) {
@@ -196,10 +212,11 @@ export class ShinagakiService {
               mediaIndex: img.mediaIndex,
               eventId: item.event.id,
               eventShortName: item.event.short_name,
+              kind: item.kind,
             })
-            if (fetchedList.length >= 30) break
+            if (fetchedList.length >= 80) break
           }
-          if (fetchedList.length >= 30) break
+          if (fetchedList.length >= 80) break
         }
       } else {
         const fetched = await this.source.shinagaki(username, numberId, this.controller.signal, period, summary)
@@ -218,17 +235,35 @@ export class ShinagakiService {
     const older = !useFiveYearAi && candidate && previous?.publishedAt && previous.tweetId
       && (Date.parse(candidate.publishedAt!) < Date.parse(previous.publishedAt)
         || (Date.parse(candidate.publishedAt!) === Date.parse(previous.publishedAt) && BigInt(candidate.tweetId!) < BigInt(previous.tweetId)))
+    const mergedIncremental = (() => {
+      if (!isIncremental) return fetchedList
+      const byId = new Map<string, ListImage>()
+      for (const img of currentCache?.images ?? []) byId.set(img.id, img)
+      for (const img of fetchedList) byId.set(img.id, img)
+      return [...byId.values()].sort((a, b) => {
+        const timeDiff = (b.publishedAt ? Date.parse(b.publishedAt) : 0) - (a.publishedAt ? Date.parse(a.publishedAt) : 0)
+        if (timeDiff !== 0) return timeDiff
+        if (a.tweetId && b.tweetId && a.tweetId !== b.tweetId) return BigInt(b.tweetId) > BigInt(a.tweetId) ? 1 : -1
+        return (a.mediaIndex ?? 0) - (b.mediaIndex ?? 0)
+      }).slice(0, 80)
+    })()
     const images = useFiveYearAi
-      ? (skipSearch ? cached?.images ?? [] : fetchedList)
+      ? (skipSearch ? cached?.images ?? [] : mergedIncremental)
       : (candidate && !older ? fetchedList : cached?.images ?? [])
     if (new Set(images.map(image => image.id)).size !== images.length) throw new Error('品书图片列表存在重复条目')
     const staged: Awaited<ReturnType<PixivStorage['stage']>>[] = []
+    const fetchLarge = this.source.large.bind(this.source)
     try {
-      for (const image of images) {
-        if (files.some(file => file.id === image.id)) continue
-        const data = await this.source.large(image.url, this.controller.signal)
-        staged.push(await this.storage.stage(numberId, image.id, data.body, data.extension))
-      }
+      const missingImages = images.filter(image => !files.some(file => file.id === image.id))
+      let downloadCursor = 0
+      await Promise.all(Array.from({ length: Math.min(IMAGE_DOWNLOAD_CONCURRENCY, missingImages.length) }, async () => {
+        while (downloadCursor < missingImages.length) {
+          this.controller.signal.throwIfAborted()
+          const image = missingImages[downloadCursor++]!
+          const data = await fetchLarge(image.url, this.controller.signal)
+          staged.push(await this.storage.stage(numberId, image.id, data.body, data.extension))
+        }
+      }))
       const current = await this.store.booth(boothId)
       if (!current || current.numberId !== numberId || current.username?.toLowerCase() !== username.toLowerCase()) {
         throw new Error('社团 Twitter 账号已变更，请重试')
@@ -264,21 +299,31 @@ export class ShinagakiService {
       try {
         const ids = await this.store.shinagakiFavorites(userId)
         job.state.total = ids.length
-        for (const id of ids) {
-          this.controller.signal.throwIfAborted()
-          try {
-            if (!await this.crawlBooth(userId, id, ['latest', 'c108'])) job.state.skipped++
-          } catch (error) {
-            if (error instanceof ShinagakiForbiddenError) job.state.skipped++
-            else {
-              job.state.failed++
-              if (error instanceof TwitterAccessError || this.controller.signal.aborted) throw error
-              console.error('Shinagaki booth check failed:', id, error)
-              recordActivityError(error)
-              job.state.message = error instanceof Error ? error.message : '品书爬取失败'
-            }
-          } finally { job.state.completed++ }
-        }
+        const batchConcurrency = this.classifier && this.source.shinagakiCandidates ? SHINAGAKI_BATCH_CONCURRENCY : 1
+        let cursor = 0
+        let fatalError: unknown = null
+        await Promise.all(Array.from({ length: Math.min(batchConcurrency, ids.length) }, async () => {
+          while (cursor < ids.length && !fatalError) {
+            this.controller.signal.throwIfAborted()
+            const id = ids[cursor++]!
+            try {
+              if (!await this.crawlBooth(userId, id, ['latest', 'c108'])) job.state.skipped++
+            } catch (error) {
+              if (error instanceof ShinagakiForbiddenError) job.state.skipped++
+              else {
+                job.state.failed++
+                if (error instanceof TwitterAccessError || this.controller.signal.aborted) {
+                  fatalError = error
+                  return
+                }
+                console.error('Shinagaki booth check failed:', id, error)
+                recordActivityError(error)
+                job.state.message = error instanceof Error ? error.message : '品书爬取失败'
+              }
+            } finally { job.state.completed++ }
+          }
+        }))
+        if (fatalError) throw fatalError
         job.state.status = job.state.failed ? 'failed' : 'succeeded'
       } catch (error) {
         if (error instanceof TwitterAccessError) console.warn('Shinagaki batch failed:', error.message)

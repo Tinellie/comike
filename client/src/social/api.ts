@@ -1,4 +1,4 @@
-export interface SocialImage { id: string; url: string; postUrl?: string; badge?: string }
+export interface SocialImage { id: string; url: string; postUrl?: string; badge?: string; kind?: 'shinagaki' | 'new_release' }
 export interface SocialGallery { images: SocialImage[]; missingCount: number }
 export interface CachedSocialGallery extends SocialGallery { refreshNeeded: boolean }
 export interface PixivJobStatus {

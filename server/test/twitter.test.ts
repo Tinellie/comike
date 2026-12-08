@@ -596,8 +596,8 @@ test('品書 routes require authentication and a favorite and enforce same-origi
   assert.equal((await fetch(`${base}/shinagaki/indicators`)).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST' })).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/history/clear`, { method: 'POST' })).status, 401)
-  store.shinagakiIndicators = async userId => userId === 'owner' ? { '1': 'latest' } : {}
-  assert.deepEqual(await (await fetch(`${base}/shinagaki/indicators`, { headers })).json(), { '1': 'latest' })
+  store.shinagakiIndicators = async userId => userId === 'owner' ? { '1': { status: 'latest', count: 2 } } : {}
+  assert.deepEqual(await (await fetch(`${base}/shinagaki/indicators`, { headers })).json(), { '1': { status: 'latest', count: 2 } })
   assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
   assert.equal((await fetch(`${base}/shinagaki/history/clear`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
   assert.equal((await fetch(`${base}/shinagaki/history/clear`, {
@@ -1127,22 +1127,25 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
         checkedAt: new Date('2026-11-18T00:00:00Z'),
       }
       await lists.save('shinagaki', twitterId, savedList)
-      assert.deepEqual(await store.shinagakiIndicators(userId), { [id]: 'history' })
+      assert.deepEqual(await store.shinagakiIndicators(userId), { [id]: { status: 'history', count: 1 } })
       assert.deepEqual(await store.shinagakiIndicators(randomUUID()), {})
       await lists.save('shinagaki-v2', twitterId, { ...savedList, images: [] })
       assert.deepEqual(await store.shinagakiIndicators(userId), {})
       await lists.save('shinagaki-v2', twitterId, savedList)
       await lists.save('shinagaki-new', twitterId, {
         ...savedList,
-        images: [{ ...savedList.images[0]!, eventId: 'c107' }],
+        images: [
+          { ...savedList.images[0]!, eventId: 'c107' },
+          { ...savedList.images[0]!, id: '32', eventId: 'c107', mediaIndex: 1 },
+        ],
       })
-      assert.deepEqual(await store.shinagakiIndicators(userId, 'c9999'), { [id]: 'history' })
-      assert.deepEqual(await store.shinagakiIndicators(userId, 'c107'), { [id]: 'latest' })
+      assert.deepEqual(await store.shinagakiIndicators(userId, 'c9999'), { [id]: { status: 'history', count: 2 } })
+      assert.deepEqual(await store.shinagakiIndicators(userId, 'c107'), { [id]: { status: 'latest', count: 2 } })
       await lists.save('shinagaki-new', twitterId, {
         ...savedList,
-        images: [{ ...savedList.images[0]!, eventId: 'c9999' }],
+        images: [{ ...savedList.images[0]!, eventId: 'c9999', kind: 'new_release' }],
       })
-      assert.deepEqual(await store.shinagakiIndicators(userId, 'c9999'), { [id]: 'latest' })
+      assert.deepEqual(await store.shinagakiIndicators(userId, 'c9999'), { [id]: { status: 'latest_release', count: 2 } })
       await db!.update(userFavorites).set({ colour: null }).where(eq(userFavorites.user_id, owner!.internal_id))
       assert.deepEqual(await store.shinagakiIndicators(userId), {})
       await db!.update(userFavorites).set({ colour: '#FF0000' }).where(eq(userFavorites.user_id, owner!.internal_id))

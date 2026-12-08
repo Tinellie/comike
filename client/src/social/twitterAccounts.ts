@@ -9,10 +9,13 @@ export interface TwitterAccountStatus {
 }
 
 export interface TwitterApiIoCreditStatus {
+  provider?: 'tweetapi' | 'twitterapi-io'
   configured: boolean
   credits: number | null
   maxCredits: number | null
   updatedAt: string | null
+  periodEnd?: string | null
+  usedUnits?: number | null
 }
 
 export type TwitterApiIoMetricsRange = '24h' | '1h'

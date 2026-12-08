@@ -1,6 +1,7 @@
 import { validPixivId } from '../pixiv/source.js'
 import { recordActivityDetail } from '../../activity.js'
 import { TwitterAccessError } from './errors.js'
+import { matchShinagakiKeywords } from './shinagakiKeywords.js'
 import { normalizeTwitterApiKey, TwitterToolkit } from './toolkit.js'
 import type { RettiwtClient, TwitterApiIoTweet, TwitterToolkitOptions } from './toolkit.js'
 
@@ -14,7 +15,7 @@ export interface TwitterSource {
   download(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   large?(url: string, signal: AbortSignal): Promise<{ body: Buffer; extension: string }>
   shinagaki?(username: string, id: string, signal: AbortSignal, period?: ShinagakiPeriod, summary?: string): Promise<TwitterImage[]>
-  shinagakiCandidates?(username: string, id: string, signal: AbortSignal, summary?: string, now?: Date): Promise<ShinagakiCandidateTweet[]>
+  shinagakiCandidates?(username: string, id: string, signal: AbortSignal, summary?: string, now?: Date, sinceDate?: Date): Promise<ShinagakiCandidateTweet[]>
   close?(): Promise<void>
 }
 export interface TwitterFollowingSource {
@@ -126,15 +127,55 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
   }
 
   async shinagakiCandidates(
-    username: string, id: string, signal: AbortSignal, summary?: string, now: Date = new Date(),
+    username: string, id: string, signal: AbortSignal, summary?: string, now: Date = new Date(), sinceDate?: Date,
   ): Promise<ShinagakiCandidateTweet[]> {
     if (!/^[a-zA-Z0-9_]{1,15}$/.test(username) || !validPixivId(id)) throw new Error('Twitter 账号无效')
+    if (this.toolkit.hasMediaCrawlerSupport()) {
+      const crawled = await this.toolkit.crawlUserPhotosMedia({
+        username,
+        userId: id,
+        summary: summary ?? (sinceDate ? `增量采集 @${username} 品书` : `采集 @${username} 近10年品书`),
+        now,
+        sinceDate,
+        windowYears: 10,
+        pagesPerYear: 10,
+      }, signal)
+      const seen = new Set<string>()
+      const candidates: ShinagakiCandidateTweet[] = []
+      for (const tweet of crawled.tweets) {
+        if ((tweet.authorId && tweet.authorId !== id) || tweet.isRetweet || tweet.isReply || seen.has(tweet.id)) continue
+        if (!tweet.photos.length) continue
+        const matchedKeywords = matchShinagakiKeywords(tweet.text)
+        if (!matchedKeywords.length) continue
+        seen.add(tweet.id)
+        const images: TwitterImage[] = tweet.photos.map((photo, mediaIndex) => ({
+          id: photo.id,
+          url: this.thumbnail(photo.url).href,
+          tweetId: tweet.id,
+          publishedAt: tweet.publishedAt,
+          mediaIndex,
+        }))
+        if (candidates.length < 10) {
+          const snippet = tweet.text.replace(/\s+/g, ' ').slice(0, 80)
+          recordActivityDetail('[品书候选]', `@${username} (${crawled.provider}) id=${tweet.id} time=${tweet.publishedAt.toISOString()} kw=[${matchedKeywords.slice(0, 4).join(',')}] photos=${images.length} text="${snippet}"`)
+        }
+        candidates.push({ tweetId: tweet.id, text: tweet.text, publishedAt: tweet.publishedAt, images })
+      }
+      recordActivityDetail(
+        '[品书初筛]',
+        `@${username} (${crawled.provider}) 翻页 ${crawled.pagesCalled} 次，图贴 ${crawled.tweets.length} 条，命中关键词 ${candidates.length} 条${crawled.truncated ? `（已按 10页/年 截断：${crawled.stoppedReason}）` : ''}`,
+      )
+      candidates.sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime()
+        || (a.tweetId === b.tweetId ? 0 : BigInt(a.tweetId) > BigInt(b.tweetId) ? -1 : 1))
+      return candidates
+    }
+
     const cutoff = new Date(now.getTime() + 24 * 60 * 60_000)
     const start = new Date(now.getTime())
     start.setUTCFullYear(start.getUTCFullYear() - 5)
     const sinceTime = Math.floor(start.getTime() / 1000)
     const untilTime = Math.floor(cutoff.getTime() / 1000)
-    const query = `from:${username} (お品書き OR 品書き OR お品書 OR 品書) filter:media -filter:retweets -filter:replies since_time:${sinceTime} until_time:${untilTime}`
+    const query = `from:${username} (お品書き OR 品書き OR お品書 OR 品書 OR おしながき) filter:media -filter:retweets -filter:replies since_time:${sinceTime} until_time:${untilTime}`
     const rawTweets = await this.toolkit.searchTweets({
       query,
       queryType: 'Latest',
@@ -159,7 +200,7 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
       }
       if (tweet.author.id !== id || tweet.isRetweet || tweet.retweeted_tweet || tweet.isReply || tweet.inReplyToId
         || publishedAt < start || publishedAt >= cutoff || seen.has(tweet.id)) continue
-      if (!tweet.text.includes('品書') && !tweet.text.includes('品書き')) continue
+      if (!matchShinagakiKeywords(tweet.text).length) continue
       if (media === undefined || media === null) continue
       if (!Array.isArray(media)) throw new Error('Twitter 媒体条目格式无效')
       const photos = media.filter(item => item.type === 'photo')
