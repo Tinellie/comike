@@ -7,11 +7,16 @@ export default function BoothTags({ booth }: { booth: BoothListItem }) {
   const element = useRef<HTMLDivElement | null>(null)
   const [visible, setVisible] = useState(false)
   useEffect(() => {
-    if (!element.current) return
-    const observer = new IntersectionObserver(entries => setVisible(entries.some(entry => entry.isIntersecting)))
+    if (visible || !element.current) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true)
+        observer.disconnect()
+      }
+    })
     observer.observe(element.current)
     return () => observer.disconnect()
-  }, [])
+  }, [visible])
   const translations = useTextTranslations(booth.id, booth.colour, { tags: booth.tags }, visible)
   return <Box ref={element}>
     <Typography variant="caption" color="text.secondary" sx={{

@@ -19,7 +19,7 @@ import { MemoryImageListStore } from './imageListFixture.js'
 import { PixivStorage } from '../src/social/pixiv/storage.js'
 import { MemoryAuthStore } from './authFixture.js'
 import { db, pool } from '../src/db/index.js'
-import { booths, imagesPixiv, userFavorites, users } from '../src/db/schema.js'
+import { booths, circles, imagesPixiv, userFavorites, users } from '../src/db/schema.js'
 import type { Booth } from '../src/db/schema.js'
 import { MysqlJobRepository } from '../src/crawler/repository.js'
 
@@ -508,18 +508,20 @@ test('MySQL Pixiv index enforces unique artwork ownership, scopes favorite targe
       const [other] = await tx.select({ id: users.internal_id }).from(users).where(eq(users.id, otherId))
       const first = `${prefix}01`, second = `${prefix}02`, third = `${prefix}03`, fourth = `${prefix}04`
       const pixiv = `${prefix}11`, another = `${prefix}22`, image = `${prefix}33`
-      await tx.insert(booths).values([first, second, third, fourth].map((id, i) => ({
-        id, event_id: prefix, comiket: 9999, circle_name: 'Synthetic Pixiv fixture',
+      const synthetic = [first, second, third, fourth].map((id, i) => ({
+        id, circle_id: `000${id}`, event_id: prefix, comiket: 9999, circle_name: 'Synthetic Pixiv fixture',
         weekday: '土', hall: '東', island_code: 'ア', booth_number: '01',
         images: '[]', source_url: 'https://example.invalid/', last_crawled_at: '2026-11-18 00:00:00',
         pixiv_id: i < 2 ? pixiv : i === 2 ? another : null,
         pixiv_images_updated_at: i === 0 ? now : null,
-      })))
+      }))
+      await tx.insert(circles).values(synthetic)
+      await tx.insert(booths).values(synthetic)
       await tx.insert(userFavorites).values([
-        { user_id: owner!.id, booth_id: first, colour: '#FF0000', memo: '' },
-        { user_id: owner!.id, booth_id: second, colour: '#FF0000', memo: '' },
-        { user_id: owner!.id, booth_id: fourth, colour: '#FF0000', memo: '' },
-        { user_id: other!.id, booth_id: third, colour: '#0000FF', memo: '' },
+        { user_id: owner!.id, circle_id: `000${first}`, colour: '#FF0000', memo: '' },
+        { user_id: owner!.id, circle_id: `000${second}`, colour: '#FF0000', memo: '' },
+        { user_id: owner!.id, circle_id: `000${fourth}`, colour: '#FF0000', memo: '' },
+        { user_id: other!.id, circle_id: `000${third}`, colour: '#0000FF', memo: '' },
       ])
       const store = new MysqlPixivStore(tx)
       assert.deepEqual(await store.favorites(ownerId, false), [first])
@@ -551,7 +553,7 @@ test('MySQL Pixiv index enforces unique artwork ownership, scopes favorite targe
 
     const id = `${Date.now()}99401`
     const record: Booth = {
-      id, event_id: `${Date.now()}994`, comiket: 9999, circle_name: 'Synthetic Pixiv fixture',
+      id, circle_id: `000${id}`, event_id: `${Date.now()}994`, comiket: 9999, circle_name: 'Synthetic Pixiv fixture',
       weekday: '土', hall: '東', island_code: 'ア', booth_number: '01',
       images: '[]', source_url: 'https://example.invalid/', last_crawled_at: '2026-11-18 00:00:00',
       pixiv_id: '11',
@@ -559,10 +561,13 @@ test('MySQL Pixiv index enforces unique artwork ownership, scopes favorite targe
     const catalog = new MysqlJobRepository(), store = new MysqlPixivStore()
     try {
       await catalog.saveBooth(record)
-      await db!.update(booths).set({ pixiv_images_updated_at: now }).where(eq(booths.id, id))
+      await db!.update(circles).set({ pixiv_images_updated_at: now }).where(eq(circles.circle_id, record.circle_id))
       await catalog.saveBooth(record)
       assert.equal((await store.booth(id))!.updatedAt?.getTime(), now.getTime(), 'Catalog refresh preserves image history for an unchanged artist')
       await catalog.saveBooth({ ...record, pixiv_id: '22' })
       assert.equal((await store.booth(id))!.updatedAt, null, 'Changing the artist clears history so missing-only mode can collect it')
-    } finally { await db!.delete(booths).where(eq(booths.id, id)) }
+    } finally {
+      await db!.delete(booths).where(eq(booths.id, id))
+      await db!.delete(circles).where(eq(circles.circle_id, record.circle_id))
+    }
   })

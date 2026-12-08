@@ -36,9 +36,16 @@ export interface BoothListItem extends BoothSummary {
   memo: string | null
 }
 
+export interface BoothEventOption {
+  eventId: string
+  comiket: number
+  code?: string
+  shortName?: string
+}
+
 export interface BoothOptions {
-  event: { eventId: string; comiket: number } | null
-  events: { eventId: string; comiket: number }[]
+  event: BoothEventOption | null
+  events: BoothEventOption[]
   days: { weekday: string; order: number; label: string }[]
   halls: string[]
   genres: (string | null)[]

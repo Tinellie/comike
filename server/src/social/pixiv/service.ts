@@ -5,6 +5,7 @@ import { PixivStorage } from './storage.js'
 import { LiveImages } from '../liveImages.js'
 import { ImageLists, MysqlImageListStore } from '../imageLists.js'
 import type { ImageListStore } from '../imageLists.js'
+import { recordActivityError, trackActivityTask } from '../../activity.js'
 export { ImageTokenError as PixivImageTokenError } from '../liveImages.js'
 
 export class PixivConflictError extends Error {}
@@ -156,7 +157,7 @@ export class PixivService {
     const job: Job = { state: { ...idle(), status: 'running' }, task: Promise.resolve() }
     this.jobs.set(userId, job)
     this.active = true
-    job.task = this.run(userId, missingOnly, job)
+    job.task = trackActivityTask(this.run(userId, missingOnly, job))
   }
 
   private async run(userId: string, missingOnly: boolean, job: Job) {
@@ -172,12 +173,14 @@ export class PixivService {
           job.state.failed++
           if (error instanceof PixivAccessError) throw error
           console.error('Pixiv booth crawl failed:', id, error)
+          recordActivityError(error)
           job.state.message = error instanceof Error ? error.message : 'Pixiv 图片采集失败，请检查服务端日志'
         } finally { job.state.completed++ }
       }
       job.state.status = job.state.failed ? 'failed' : 'succeeded'
     } catch (error) {
       console.error('Pixiv image job failed:', error)
+      recordActivityError(error)
       job.state.status = 'failed'
       job.state.message = error instanceof Error ? error.message : 'Pixiv 图片任务失败，请检查服务端日志'
     } finally { this.active = false }

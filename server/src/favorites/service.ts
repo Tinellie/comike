@@ -29,7 +29,11 @@ export class FavoritesService {
   private closing = false
   private readonly store: FavoritesStore
   private readonly createLogin: () => ImportLogin
-  private readonly collect: (login: ImportLogin, signal: AbortSignal, progress: (page: number, pages: number, count: number) => void) => Promise<Favorite[]>
+  private readonly collect: (
+    login: ImportLogin, signal: AbortSignal,
+    progress: (page: number, pages: number, count: number) => void,
+    resolveKnownCircleIds?: (boothIds: string[]) => Promise<Map<string, string>>,
+  ) => Promise<Favorite[]>
   private readonly timeoutMs: number
 
   constructor(
@@ -85,7 +89,7 @@ export class FavoritesService {
         try {
           entries = await this.collect(job.login, signal, (page, pages, count) => {
             job.status.page = page; job.status.pages = pages; job.status.imported = count
-          })
+          }, this.store.resolveCircleIds ? boothIds => this.store.resolveCircleIds!(boothIds) : undefined)
           break
         } catch (error) {
           if (!(error instanceof LoginRequiredError) || signal.aborted) throw error

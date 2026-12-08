@@ -5,6 +5,7 @@ import type { AuthUser } from '../../auth/repository.js'
 import { PixivConflictError, PixivImageTokenError, PixivService } from './service.js'
 import { validPixivId } from './source.js'
 import { previewImages } from '../previewImages.js'
+import { recordActivityError } from '../../activity.js'
 
 export function pixivRouter(service: PixivService, userFor: (req: Request) => AuthUser) {
   const router = Router()
@@ -74,6 +75,7 @@ export function pixivRouter(service: PixivService, userFor: (req: Request) => Au
   })
   const errors: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (res.headersSent || res.destroyed) { next(error); return }
+    recordActivityError(error)
     console.error('Pixiv image request failed:', error)
     res.status(error instanceof PixivConflictError ? 409 : error instanceof PixivImageTokenError ? 400 : 503)
       .json({ message: error instanceof PixivConflictError || error instanceof PixivImageTokenError ? error.message : 'Pixiv 图片服务不可用，请检查数据库迁移及服务端日志' })

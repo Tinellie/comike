@@ -23,7 +23,7 @@ export class MysqlGenreStore implements GenreStore {
   }
   async missing() {
     const [rows] = await this.database.query<(RowDataPacket & { genre: string })[]>(
-      "SELECT DISTINCT genre COLLATE utf8mb4_bin AS genre FROM booths WHERE genre IS NOT NULL AND TRIM(genre) <> ''")
+      "SELECT DISTINCT genre COLLATE utf8mb4_bin AS genre FROM circles WHERE genre IS NOT NULL AND TRIM(genre) <> ''")
     const existing = await this.list()
     const available = new Set(existing.map(row => `${nameHash(row.source)}:${row.language}`))
     return rows.map(row => row.genre).filter(name =>

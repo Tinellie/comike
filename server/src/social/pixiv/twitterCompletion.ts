@@ -2,6 +2,7 @@ import type { MysqlBoothRepository } from '../../booths/repository.js'
 import type { PixivAppSource } from './appSource.js'
 import { PixivAccessError } from './source.js'
 import { randomUUID } from 'node:crypto'
+import { captureActivity } from '../../activity.js'
 
 type Store = Pick<MysqlBoothRepository, 'twitterCompletionCandidates' | 'completeTwitter' | 'recordPixivTwitterAbsence'>
 type Source = Pick<PixivAppSource, 'twitter' | 'warning'>
@@ -23,6 +24,7 @@ interface Job {
   boothIds: readonly string[]
   state: TwitterCompletionStatus
   finishedAt: number | null
+  activity: ReturnType<typeof captureActivity>
 }
 
 export class TwitterCompletionService {
@@ -48,7 +50,7 @@ export class TwitterCompletionService {
     }
     if (this.jobs.size >= 128) throw new TwitterCompletionConflictError('Twitter 补全队列已满，请稍后重试')
     const jobId = randomUUID()
-    this.jobs.set(jobId, { owner, boothIds: [...new Set(boothIds)], finishedAt: null, state: {
+    this.jobs.set(jobId, { owner, boothIds: [...new Set(boothIds)], finishedAt: null, activity: captureActivity(), state: {
       jobId, status: 'queued', total: 0, completed: 0, updated: 0, skipped: 0, failed: 0, changes: [], message: null,
     } })
     if (!this.task) this.task = this.drain().finally(() => { this.task = null })
@@ -59,12 +61,13 @@ export class TwitterCompletionService {
     while (true) {
       const job = [...this.jobs.values()].find(job => job.state.status === 'queued')
       if (!job) return
-      if (!await this.run(job)) {
+      if (!await job.activity.run(() => this.run(job))) {
         for (const pending of this.jobs.values()) {
           if (pending.state.status !== 'queued') continue
           pending.state.status = 'failed'
           pending.state.message = job.state.message
           pending.finishedAt = Date.now()
+          pending.activity.finish()
         }
         return
       }
@@ -115,6 +118,7 @@ export class TwitterCompletionService {
       return false
     } finally {
       job.finishedAt = Date.now()
+      job.activity.finish()
     }
   }
 

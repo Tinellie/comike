@@ -5,6 +5,7 @@ import type { MapBoothData } from '../../booths/api'
 import { useGenreText } from '../../genres/context'
 import { useGenreIcons } from '../../genres/useGenreIcons'
 import GenreIcon from '../../genres/GenreIcon'
+import { recordActivity } from '../../activity'
 
 interface Props {
   boothData: MapBoothData | null
@@ -61,8 +62,8 @@ export default function GenreSettings({ boothData, enabled, onEnabledChange, sel
         <Typography variant="caption" color="warning.main">请先在 Crawler 整理 genre 数据</Typography>
       ) : <>
         <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
-          <Button size="small" onClick={() => setSelected(null)}>全部上色</Button>
-          <Button size="small" onClick={() => setSelected([])}>全部取消</Button>
+          <Button size="small" onClick={() => { setSelected(null); recordActivity('地图设置', 'genre 全部上色') }}>全部上色</Button>
+          <Button size="small" onClick={() => { setSelected([]); recordActivity('地图设置', 'genre 全部取消') }}>全部取消</Button>
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
           {boothData.genres.map(genre => {
@@ -79,6 +80,7 @@ export default function GenreSettings({ boothData, enabled, onEnabledChange, sel
                 '& .MuiChip-icon': { ml: 0.5, mr: -0.5, opacity: active ? 1 : 0.55 },
               }}
               onClick={() => {
+                recordActivity('地图设置', `genre ${genre.name ?? '未分类'} ${active && selected !== null ? '取消' : '选择'}`)
                 setSelected(previous => previous === null ? [genre.key]
                   : previous.includes(genre.key) ? previous.filter(key => key !== genre.key) : [...previous, genre.key])
                 onFocusGenre(selected === null || !active ? genre.key : null)

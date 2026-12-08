@@ -1,6 +1,6 @@
 import { eq, isNull } from 'drizzle-orm'
 import { db, pool } from '../db/index.js'
-import { booths } from '../db/schema.js'
+import { circles } from '../db/schema.js'
 import { nameReading } from './reading.js'
 
 try {
@@ -8,8 +8,8 @@ try {
   let updated = 0
   const readings = new Map<string, string>()
   while (true) {
-    const rows = await db.select({ id: booths.id, name: booths.circle_name }).from(booths)
-      .where(isNull(booths.circle_name_reading)).limit(200)
+    const rows = await db.select({ id: circles.circle_id, name: circles.circle_name }).from(circles)
+      .where(isNull(circles.circle_name_reading)).limit(200)
     if (!rows.length) break
     for (const row of rows) {
       let reading = readings.get(row.name)
@@ -17,7 +17,7 @@ try {
         reading = await nameReading(row.name)
         readings.set(row.name, reading)
       }
-      await db.update(booths).set({ circle_name_reading: reading }).where(eq(booths.id, row.id))
+      await db.update(circles).set({ circle_name_reading: reading }).where(eq(circles.circle_id, row.id))
       updated++
     }
     console.info(`Generated circle name readings: ${updated}`)

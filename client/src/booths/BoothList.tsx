@@ -18,6 +18,7 @@ import ShinagakiBatchButton from '../social/ShinagakiBatchButton'
 import { useGenreText } from '../genres/context'
 import BoothTags from './BoothTags'
 import LocationText from '../locations/LocationText'
+import { useShinagaki } from '../social/shinagakiContext'
 import { useTwitterCompletion } from './useTwitterCompletion'
 
 function BoothHeader({ children }: { children?: ReactNode }) {
@@ -34,6 +35,11 @@ function BoothTable({ options, eventControl, favoritesOnly, onFavoritesOnlyChang
   onFavoritesOnlyChange: (checked: boolean) => void
 }) {
   const { user } = useAuth()
+  const { setEventId: setShinagakiEventId } = useShinagaki()
+  const activeEventCode = options.event?.code ?? options.event?.eventId
+  useEffect(() => {
+    setShinagakiEventId(activeEventCode)
+  }, [activeEventCode, setShinagakiEventId])
   const genreText = useGenreText(true, options)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<'name' | 'location' | 'genre' | 'colour'>('location')
@@ -353,7 +359,7 @@ function BoothCatalog() {
   }, [eventId, retry])
   const eventControl = !!options?.events.length && <TextField select size="small" label="活动" value={options.event?.eventId ?? ''} sx={{ minWidth: 120 }}
         onChange={event => { setOptions(null); setError(null); setEventId(event.target.value) }}>
-        {options.events.map(event => <MenuItem key={event.eventId} value={event.eventId}>C{event.comiket}</MenuItem>)}
+        {options.events.map(event => <MenuItem key={event.eventId} value={event.eventId}>{event.shortName ?? `C${event.comiket}`}</MenuItem>)}
       </TextField>
   return <Box sx={{ maxWidth: 1700, mx: 'auto', p: { xs: 1.5, md: 3 } }}>
     {!options?.event && <BoothHeader>

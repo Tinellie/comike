@@ -67,10 +67,10 @@ test('empty appeal and tags save null; long text is not truncated and missing fi
   assert.throws(() => parseDetail(fixture.replace('<th>タグ</th>', '<th>Unknown</th>'), '24031654'), /详情缺少字段：タグ/)
 })
 
-test('detail without a circle homepage ID is valid and saves null', () => {
+test('detail without a circle homepage ID is valid and assigns a virtual circle_id', () => {
   const html = fixture.replaceAll('/Circle/Index/10091582', '/unregistered')
   const { booth, images } = parseDetail(html, '24031654')
-  assert.equal(booth.circle_id, null)
+  assert.equal(booth.circle_id, '00024031654')
   assert.equal(booth.circle_name, 'いもむすめ。')
   assert.deepEqual(images.map(image => image.stem), ['24031654_1', '24031654_2'])
 })

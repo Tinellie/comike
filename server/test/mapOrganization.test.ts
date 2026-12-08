@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { db, pool } from '../src/db/index.js'
-import { booths, mapGenres, mapGenreRegions, mapVacancyRegions } from '../src/db/schema.js'
+import { booths, circles, mapGenres, mapGenreRegions, mapVacancyRegions } from '../src/db/schema.js'
 import { mapGeometry } from '../src/booths/mapGeometry.js'
 import { genreKey, organizeMapGenres, projectGenres } from '../src/booths/genres.js'
 import { reconcileMapVacancies } from '../src/booths/reconcile.js'
@@ -57,11 +57,13 @@ test('MySQL organizers persist atomic ranges and counts, preserve colors and rol
     await assert.rejects(db!.transaction(async transaction => {
       const base = { event_id: eventId, comiket: 9999, circle_name: 'test', images: '[]',
         source_url: 'https://example.invalid/', last_crawled_at: '2026-01-01 00:00:00' }
-      await transaction.insert(booths).values([
-        { ...base, ...circle, id: `${eventId}1` },
-        { ...base, ...circle, id: `${eventId}2`, booth_suffix: 'b', genre: 'Beta', genre_code: '002' },
-        { ...base, ...circle, id: `${eventId}3`, weekday: '日', booth_suffix: 'ab', genre: null, genre_code: null },
-      ])
+      const initial = [
+        { ...base, ...circle, id: `${eventId}1`, circle_id: `000${eventId}1` },
+        { ...base, ...circle, id: `${eventId}2`, circle_id: `000${eventId}2`, booth_suffix: 'b', genre: 'Beta', genre_code: '002' },
+        { ...base, ...circle, id: `${eventId}3`, circle_id: `000${eventId}3`, weekday: '日', booth_suffix: 'ab', genre: null, genre_code: null },
+      ]
+      await transaction.insert(circles).values(initial)
+      await transaction.insert(booths).values(initial)
       const vacancies = await reconcileMapVacancies(file, eventId, transaction)
       assert.equal(vacancies.vacancies, 4)
       assert.equal(vacancies.regions, 2)
@@ -85,7 +87,9 @@ test('MySQL organizers persist atomic ranges and counts, preserve colors and rol
       assert.equal(preload.genreRegions.length, 2)
       assert.deepEqual(preload.vacancyRegions, [{ hallGroup: '東123', rectangles: savedVacancies[0]!.rectangles }])
       const before = await transaction.select().from(mapGenreRegions).where(eq(mapGenreRegions.event_id, eventId))
-      await transaction.insert(booths).values({ ...base, ...circle, id: `${eventId}4`, genre: 'Conflict' })
+      const conflictRow = { ...base, ...circle, id: `${eventId}4`, circle_id: `000${eventId}4`, genre: 'Conflict' }
+      await transaction.insert(circles).values(conflictRow)
+      await transaction.insert(booths).values(conflictRow)
       await assert.rejects(organizeMapGenres(file, eventId, transaction), /同一半格/)
       assert.deepEqual(await transaction.select().from(mapGenreRegions).where(eq(mapGenreRegions.event_id, eventId)), before)
       await writeFile(file, '{"halls":[]}')

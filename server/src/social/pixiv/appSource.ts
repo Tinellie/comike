@@ -3,6 +3,8 @@ import timers from 'node:timers/promises'
 import { imageExtension } from '../../crawler/images.js'
 import { PIXIV_IMAGE_LIMIT, PixivAccessError, newestFirst, validPixivId } from './source.js'
 import type { PixivSource } from './source.js'
+import { recordActivityError, recordUpstream } from '../../activity.js'
+import { readErrorResponseBody } from '../../errorFormat.js'
 
 const apiOrigin = 'https://app-api.pixiv.net'
 const oauthUrl = 'https://oauth.secure.pixiv.net/auth/token'
@@ -67,6 +69,12 @@ export class PixivAppSource implements PixivSource {
   private async send(url: string | URL, signal: AbortSignal, init: RequestInit = {}): Promise<Response> {
     const request = () => {
       signal.throwIfAborted()
+      const target = new URL(url)
+      const operation = target.hostname.endsWith('.pximg.net') ? '下载图片'
+        : target.hostname === 'oauth.secure.pixiv.net' ? '更新认证'
+          : target.pathname === '/v1/user/illusts' ? '查询作品列表'
+            : target.pathname === '/v1/illust/detail' ? '查询作品详情' : '查询公开资料'
+      recordUpstream('pixiv', operation)
       return this.request(url, {
         ...init, redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
       })
@@ -111,12 +119,26 @@ export class PixivAppSource implements PixivSource {
       message = 'Pixiv 请求被重定向，已停止整个任务，请检查认证及访问限制'
     }
     if (message) {
-      await response.body?.cancel()
-      throw new PixivAccessError(message)
+      const errorBody = await readErrorResponseBody(response)
+      const err = new PixivAccessError(message)
+      recordActivityError(err, {
+        status: response.status,
+        statusText: response.statusText || undefined,
+        ...(response.url ? { url: response.url } : {}),
+        ...(errorBody !== undefined ? { body: errorBody } : {}),
+      })
+      throw err
     }
     if (!response.ok) {
-      await response.body?.cancel()
-      throw new Error(`Pixiv 请求失败：HTTP ${response.status}`)
+      const errorBody = await readErrorResponseBody(response)
+      const err = new Error(`Pixiv 请求失败：HTTP ${response.status}`)
+      recordActivityError(err, {
+        status: response.status,
+        statusText: response.statusText || undefined,
+        ...(response.url ? { url: response.url } : {}),
+        ...(errorBody !== undefined ? { body: errorBody } : {}),
+      })
+      throw err
     }
   }
 
@@ -184,10 +206,11 @@ export class PixivAppSource implements PixivSource {
     await this.checkResponse(response)
     const result = await this.json(response)
     if (result.error) {
-      if (object(result.error) && (result.error.reason === 'invalid_grant' || result.error.reason === 'invalid_token')) {
-        throw new PixivAccessError('Pixiv OAuth Token 无效，请重新授权或更新 Token')
-      }
-      throw new Error('Pixiv App API 返回错误，请检查作品可见性、账号设置及接口权限')
+      const err = object(result.error) && (result.error.reason === 'invalid_grant' || result.error.reason === 'invalid_token')
+        ? new PixivAccessError('Pixiv OAuth Token 无效，请重新授权或更新 Token')
+        : new Error('Pixiv App API 返回错误，请检查作品可见性、账号设置及接口权限')
+      recordActivityError(err, result)
+      throw err
     }
     return result
   }

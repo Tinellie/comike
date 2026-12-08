@@ -1,7 +1,7 @@
 import { load } from 'cheerio'
 import { catalogOrigin, isLoginPage, LoginRequiredError } from '../crawler/parser.js'
 
-export interface Favorite { boothId: string; colour: string; memo: string }
+export interface Favorite { boothId: string; circleId?: string | null; colour: string; memo: string }
 export const favoritesUrl = `${catalogOrigin}/User/Favorites?count=100&page=1`
 
 export function normalizeColour(value: string): string {
@@ -76,7 +76,9 @@ export function parseFavorites(html: string, pageNumber: number) {
     memo.find('script, style').remove()
     const text = memo.text().replace(/\r\n?/g, '\n')
     if (text.length > 2048) throw new Error('收藏备注超过 2048 字符')
-    entries.push({ boothId: id, colour: normalizeColour(colourValue), memo: text })
+    const circleHref = row.find('a[href*="/Circle/Index/"]').attr('href')
+    const circleId = circleHref?.match(/\/Circle\/Index\/(\d{1,32})/)?.[1] ?? null
+    entries.push({ boothId: id, ...(circleId ? { circleId } : {}), colour: normalizeColour(colourValue), memo: text })
     ids.add(id)
   })
   if (entries.length !== Math.max(0, Math.min(100, total - (pageNumber - 1) * 100))) {

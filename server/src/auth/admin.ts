@@ -11,7 +11,7 @@ try {
   if (!db) throw new Error('DATABASE_URL is not configured')
   const [user] = await db.select({ id: users.id }).from(users).where(eq(users.username, username.toLowerCase())).limit(1)
   if (!user) throw new Error('User not found; register the account first')
-  await db.update(users).set({ is_admin: role === 'grant' }).where(eq(users.id, user.id))
+  await db.update(users).set({ permission_level: role === 'grant' ? 2 : 1 }).where(eq(users.id, user.id))
   console.info(`Administrator access ${role === 'grant' ? 'granted' : 'revoked'}`)
 } catch (error) {
   console.error('Administrator update failed:', error)

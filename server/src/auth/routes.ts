@@ -31,7 +31,8 @@ export function sameOrigin(editorOrigin?: string): RequestHandler {
   }
 }
 
-export function createAuth(store?: AuthStore, secureCookie = false) {
+export function createAuth(store?: AuthStore, secureCookie = false,
+  registrationIpHash = (ip: string) => createHash('sha256').update(ip).digest('hex')) {
   async function currentUser(req: Request): Promise<AuthUser | null> {
     const token = sessionToken(req)
     if (!token) return null
@@ -117,10 +118,15 @@ export function createAuth(store?: AuthStore, secureCookie = false) {
     try {
       const username = body.username.toLowerCase()
       if (req.path === '/register') {
-        const created = await store.createUser({
+        if (!req.ip) throw new Error('Client IP is unavailable')
+        const result = await store.createUser({
           id: randomUUID(), username, isAdmin: false, passwordHash: await hashPassword(body.password),
-        })
-        if (!created) {
+        }, registrationIpHash(req.ip))
+        if (result === 'limited') {
+          res.status(429).json({ message: '注册过于频繁，请稍后重试' })
+          return
+        }
+        if (result === 'duplicate') {
           res.status(409).json({ message: '该账号已被注册' })
           return
         }
@@ -138,7 +144,8 @@ export function createAuth(store?: AuthStore, secureCookie = false) {
       if (oldToken) await store.deleteSession(tokenHash(oldToken))
       await store.createSession(tokenHash(token), user.id, new Date(Date.now() + lifetime))
       res.cookie(cookieName, token, { httpOnly: true, secure: secureCookie, sameSite: 'lax', path: '/', maxAge: lifetime })
-      res.json({ user: { id: user.id, username: user.username, isAdmin: user.isAdmin } })
+      res.json({ user: { id: user.id, username: user.username, isAdmin: user.isAdmin,
+        ...(user.permissionLevel === undefined ? {} : { permissionLevel: user.permissionLevel }) } })
     } catch (error) {
       console.error('Authentication request failed:', error)
       res.status(503).json({ message: '认证失败，请检查数据库配置和迁移后重试' })

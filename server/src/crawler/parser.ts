@@ -1,5 +1,6 @@
 import { load } from 'cheerio'
 import type { Booth } from '../db/schema.js'
+import { buildVirtualCircleId } from '../circles/virtualId.js'
 
 export const catalogOrigin = 'https://classic-webcatalog.circle.ms'
 export const listUrl = `${catalogOrigin}/Spa`
@@ -107,7 +108,7 @@ export function parseDetail(html: string, expectedId: string) {
     ...parseLocation(text('配置スペース')),
     genre: genreMatch?.[1]?.trim() || null,
     genre_code: genreMatch?.[2] ?? null,
-    circle_id: circleId ?? null,
+    circle_id: circleId ?? buildVirtualCircleId(expectedId),
     pixiv_id: pixivId,
     twitter_id: twitterId,
     circle_appeal: text('補足説明/サークルアピール', true) || null,

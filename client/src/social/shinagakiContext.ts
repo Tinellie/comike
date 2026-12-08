@@ -1,6 +1,10 @@
 import { createContext, useContext } from 'react'
 
-export type ShinagakiIndicator = 'history' | 'latest'
+export type ShinagakiIndicatorStatus = 'history' | 'latest_release' | 'latest'
+export interface ShinagakiIndicator {
+  status: ShinagakiIndicatorStatus
+  count: number
+}
 export interface ShinagakiJobStatus {
   status: 'idle' | 'running' | 'succeeded' | 'failed'
   total: number
@@ -13,6 +17,8 @@ export interface ShinagakiJobStatus {
 export interface ShinagakiState {
   indicators: Record<string, ShinagakiIndicator>
   error: string | null
+  eventId: string | undefined
+  setEventId: (eventId: string | undefined) => void
   refresh: () => Promise<void>
 }
 export const ShinagakiContext = createContext<ShinagakiState | null>(null)

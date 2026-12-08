@@ -9,6 +9,7 @@ import { LiveImages } from '../liveImages.js'
 import { ImageLists, MysqlImageListStore } from '../imageLists.js'
 import type { ImageListStore, ListImage } from '../imageLists.js'
 import type { ShinagakiService } from './shinagaki.js'
+import { recordActivityError, trackActivityTask } from '../../activity.js'
 
 const idle = (): PixivJobStatus => ({ status: 'idle', total: 0, completed: 0, updated: 0, skipped: 0, failed: 0, message: null })
 function twitterImages(images: ListImage[]): TwitterImage[] {
@@ -132,7 +133,7 @@ export class TwitterService {
     this.jobs.clear()
     const job: { state: PixivJobStatus; task: Promise<void> } = { state: { ...idle(), status: 'running' }, task: Promise.resolve() }
     this.jobs.set(userId, job); this.active = true
-    job.task = (async () => {
+    job.task = trackActivityTask((async () => {
       try {
         const ids = await this.store.favorites(userId, missingOnly)
         job.state.total = ids.length
@@ -142,16 +143,18 @@ export class TwitterService {
             job.state.failed++
             if (error instanceof TwitterAccessError) throw error
             console.error('Twitter booth crawl failed:', id, error)
+            recordActivityError(error)
             job.state.message = error instanceof Error ? error.message : 'Twitter 图片采集失败'
           } finally { job.state.completed++ }
         }
         job.state.status = job.state.failed ? 'failed' : 'succeeded'
       } catch (error) {
         console.error('Twitter image job failed:', error)
+        recordActivityError(error)
         job.state.status = 'failed'
         job.state.message = error instanceof Error ? error.message : 'Twitter 图片任务失败'
       } finally { this.active = false }
-    })()
+    })())
   }
   async close() {
     this.controller.abort()

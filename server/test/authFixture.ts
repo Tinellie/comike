@@ -8,10 +8,16 @@ export class MemoryAuthStore implements AuthStore {
   users = new Map<string, StoredUser>()
   sessions = new Map<string, { userId: string; expiresAt: Date }>()
   async findUser(username: string) { return this.users.get(username) ?? null }
-  async createUser(user: StoredUser) {
-    if (this.users.has(user.username)) return false
+  registrations: { ip: string; time: number }[] = []
+  async createUser(user: StoredUser, ip: string) {
+    if (this.users.has(user.username)) return 'duplicate' as const
+    const now = Date.now()
+    this.registrations = this.registrations.filter(entry => now - entry.time < 24 * 60 * 60_000)
+    if (this.registrations.some(entry => entry.ip === ip)
+      || this.registrations.filter(entry => now - entry.time < 30 * 60_000).length >= 5) return 'limited' as const
     this.users.set(user.username, { ...user, isAdmin: false })
-    return true
+    this.registrations.push({ ip, time: now })
+    return 'created' as const
   }
   async createSession(hash: string, userId: string, expiresAt: Date) {
     this.sessions.set(hash, { userId, expiresAt })

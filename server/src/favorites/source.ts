@@ -6,6 +6,7 @@ import type { Favorite } from './parser.js'
 export async function collectFavorites(
   login: Pick<RemoteLogin, 'withPage'>, signal: AbortSignal,
   progress: (page: number, pages: number, count: number) => void,
+  resolveKnownCircleIds?: (boothIds: string[]) => Promise<Map<string, string>>,
 ): Promise<Favorite[]> {
   return login.withPage(async page => {
     const abort = () => { void page.close().catch(error => console.warn('Import page abort failed:', error)) }
@@ -52,7 +53,30 @@ export async function collectFavorites(
       }
       signal.throwIfAborted()
       if (entries.size !== expectedTotal) throw new Error('收藏总数不完整')
-      return [...entries.values()]
+      const list = [...entries.values()]
+      const missing = list.filter(entry => !entry.circleId)
+      if (missing.length && resolveKnownCircleIds) {
+        const known = await resolveKnownCircleIds(missing.map(entry => entry.boothId))
+        for (const entry of missing) {
+          const found = known.get(entry.boothId)
+          if (found) { entry.circleId = found; continue }
+          signal.throwIfAborted()
+          try {
+            const detailUrl = `${catalogOrigin}/Circle/${entry.boothId}`
+            const detailHtml = await page.evaluate(async target => {
+              const res = await fetch(target, { credentials: 'include' })
+              return res.ok ? await res.text() : null
+            }, detailUrl)
+            if (detailHtml && !isLoginPage(detailUrl, detailHtml)) {
+              const circleId = detailHtml.match(/\/Circle\/Index\/(\d{1,32})/)?.[1]
+              if (circleId) entry.circleId = circleId
+            }
+          } catch (error) {
+            console.warn(`Unable to resolve Circle.ms circle_id for booth ${entry.boothId}:`, error instanceof Error ? error.message : error)
+          }
+        }
+      }
+      return list
     } finally {
       signal.removeEventListener('abort', abort)
     }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, IconButton, LinearProgress, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material'
 import { requestSocial } from './api'
 import type { PixivJobStatus } from './api'
+import { useAuth } from '../auth/context'
 
 function RetryWarning({ message, retry }: { message: string; retry: PixivJobStatus['retry'] }) {
   const [now, setNow] = useState(Date.now)
@@ -20,6 +21,7 @@ function RetryWarning({ message, retry }: { message: string; retry: PixivJobStat
 }
 
 export default function PixivMenu() {
+  const { user } = useAuth()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [jobs, setJobs] = useState<Partial<Record<'twitter' | 'pixiv', PixivJobStatus>>>({})
   const [provider, setProvider] = useState<'twitter' | 'pixiv'>('pixiv')
@@ -80,7 +82,7 @@ export default function PixivMenu() {
       ])}
     </Menu>
     {(error || (job && job.status !== 'idle') || busy) && <Stack role="status" spacing={0.75}
-      sx={{ position: 'fixed', bottom: 16, right: 16, zIndex: theme => theme.zIndex.snackbar, maxWidth: 'min(420px, calc(100vw - 32px))', bgcolor: 'background.paper', boxShadow: 3, borderRadius: 1, p: 1.5 }}>
+      sx={{ position: 'fixed', bottom: user?.isAdmin ? 88 : 16, right: 16, zIndex: theme => theme.zIndex.snackbar, maxWidth: 'min(420px, calc(100vw - 32px))', bgcolor: 'background.paper', boxShadow: 3, borderRadius: 1, p: 1.5 }}>
       {error && <Alert severity="error" action={<Button onClick={() => setRevision(value => value + 1)}>重试</Button>}>{error}</Alert>}
       {job?.warning && <RetryWarning key={job.retry?.retryAt ?? 'retrying'} message={job.warning} retry={job.retry} />}
       {busy && <LinearProgress aria-label={`采集 ${provider} 图片`} />}

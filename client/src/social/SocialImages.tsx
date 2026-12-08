@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material'
 import ImageGallery from './ImageGallery'
 import { requestSocial } from './api'
 import type { CachedSocialGallery, SocialGallery } from './api'
@@ -34,7 +33,7 @@ export default function SocialImages({ boothId, provider }: { boothId: string; p
       if (controller.signal.aborted) return
       display(cached, true)
       setError(null)
-      if (!userId) return
+      if (!userId && provider !== 'twitter') return
       if (cached.refreshNeeded) setRefreshing(requestKey)
       const result = await requestSocial<SocialGallery>(provider, `/live/booths/${boothId}`, controller.signal)
       if (controller.signal.aborted) return
@@ -46,13 +45,15 @@ export default function SocialImages({ boothId, provider }: { boothId: string; p
     return () => controller.abort()
   }, [boothId, provider, userId, retry, requestKey])
 
-  return <Stack>
-    <Typography variant="subtitle2">{label}</Typography>
-    <Box sx={{ height: 18, display: 'flex', alignItems: 'center' }}>
-      {syncing && <LinearProgress aria-label={`同步 ${label} 图片列表`} sx={{ height: 2, width: '100%' }} />}
-    </Box>
-    {error && <Alert severity="error" sx={{ mb: 1 }} action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
-    {gallery && <ImageGallery images={gallery.images} label={`${label} 作品`} reserveSpace={gallery.hasLocalImages}
-      previewBaseUrl={userId ? `/api/social/${provider}/preview/${boothId}` : undefined} />}
-  </Stack>
+  return <ImageGallery
+    title={label}
+    images={gallery?.images ?? []}
+    label={`${label} 作品`}
+    reserveSpace={!!gallery?.hasLocalImages}
+    previewBaseUrl={userId ? `/api/social/${provider}/preview/${boothId}` : undefined}
+    loading={syncing}
+    loadingLabel={`同步 ${label} 图片列表`}
+    error={error}
+    onRetry={() => { setError(null); setRetry(value => value + 1) }}
+  />
 }
