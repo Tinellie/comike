@@ -407,8 +407,8 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
       }
     }
     const rows = [
-      make(1, { booth_number: '10', booth_suffix: 'b', circle_name: 'ねこ', circle_name_reading: 'ねこ' }),
-      make(2, { circle_name: 'アオ', circle_name_reading: 'あお', genre: 'Zeta' }),
+      make(1, { booth_number: '10', booth_suffix: 'b', circle_name: 'ねこ', circle_name_reading: 'ねこ', twitter_id: 'karory_test', twitter_number_id: '69681527' }),
+      make(2, { circle_name: 'アオ', circle_name_reading: 'あお', genre: 'Zeta', pixiv_id: '1234567' }),
       make(3, { booth_suffix: 'ab', circle_name: 'ABC', circle_name_reading: 'abc', genre: 'Alpha,Two' }),
       make(4, { booth_suffix: 'b', circle_name: 'いぬ', circle_name_reading: 'いぬ', genre: 'Zeta' }),
       make(5, { island_code: 'A', booth_number: '01', genre: null }),
@@ -463,6 +463,7 @@ test('MySQL sorts, filters and paginates actual booth rows without changing exis
         ['ねこ', [1]], ['作者', [6]], ['Zeta', [2, 4, 9]], ['末尾标', [10]],
         ['%_', [6]], ['\\', [6]], ['ABC', [3]], ['absent-search', []],
         ["' OR 1=1 --", []], ['詳細', []],
+        ['karory_test', [1]], ['@karory_test', [1]], ['69681527', [1]], ['1234567', [2]],
       ] as const) {
         const result = (await store.list({ ...query, search }))!
         assert.deepEqual(result.items.map(item => item.id), ids([...expected]), search)
