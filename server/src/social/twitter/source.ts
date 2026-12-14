@@ -50,7 +50,9 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
 
   async resolve(username: string, signal: AbortSignal) {
     if (!/^[a-zA-Z0-9_]{1,15}$/.test(username)) throw new Error('Twitter 用户名无效')
-    const user = await this.toolkit.userDetails(username, signal)
+    const user = this.toolkit.hasTweetApiSupport()
+      ? await this.toolkit.tweetApiUserDetails(username, signal)
+      : await this.toolkit.userDetails(username, signal)
     if (!user || !validPixivId(user.id)) throw new Error('Twitter 用户不存在或未返回数字 ID')
     return user.id
   }
@@ -89,6 +91,20 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
 
   async latest(id: string, signal: AbortSignal) {
     if (!validPixivId(id)) throw new Error('Twitter 数字 ID 无效')
+    if (this.toolkit.hasTweetApiSupport()) {
+      const tweets = await this.toolkit.latestPhotos(id, signal)
+      const images = new Map<string, TwitterImage>()
+      for (const tweet of tweets) {
+        for (const [mediaIndex, item] of tweet.photos.entries()) {
+          if (!validPixivId(item.id)) continue
+          const url = this.thumbnail(item.url)
+          const image: TwitterImage = { id: item.id, url: url.href, tweetId: tweet.id, publishedAt: tweet.publishedAt, mediaIndex }
+          const previous = images.get(item.id)
+          if (!previous || compareImages(image, previous) < 0) images.set(item.id, image)
+        }
+      }
+      return [...images.values()].sort(compareImages).slice(0, 10)
+    }
     const images = new Map<string, TwitterImage>()
     const cursors = new Set<string>()
     let cursor: string | undefined

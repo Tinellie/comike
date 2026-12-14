@@ -8,6 +8,7 @@ import { TwitterToolkit } from '../src/social/twitter/toolkit.js'
 import type { ImageList, ImageListStore, ImageProvider } from '../src/social/imageLists.js'
 import type { PixivStorage } from '../src/social/pixiv/storage.js'
 import type { TwitterStore } from '../src/social/twitter/repository.js'
+import { RettiwtSource } from '../src/social/twitter/source.js'
 import type { TwitterSource } from '../src/social/twitter/source.js'
 import type { GlobalSettings, GlobalSettingsStore } from '../src/globalSettings.js'
 import type { TwitterApiIoLogEntry, TwitterApiIoLogRecord, TwitterApiIoLogStore } from '../src/social/twitter/apiIoLogs.js'
@@ -383,4 +384,69 @@ test('ShinagakiService runs incremental refresh, skips AI for already cached twe
   assert.equal(receivedSinceDate?.toISOString(), '2026-11-30T00:00:00.000Z')
   assert.deepEqual(aiTweetIds, ['701'])
   assert.deepEqual(gallery?.images.map(i => i.id), ['801', '800'])
+})
+
+test('RettiwtSource resolve and latest use TweetAPI when tweetApiKey is configured', async () => {
+  const calledPaths: string[] = []
+  let rettiwtCalled = false
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    calledPaths.push(`${url.pathname}${url.search}`)
+    const headers = new Headers(init?.headers)
+    assert.equal(headers.get('X-API-Key'), 'tapi-key')
+
+    if (url.pathname === '/tw-v2/user/by-username') {
+      assert.equal(url.searchParams.get('username'), 'ogipote')
+      return new Response(JSON.stringify({ data: { id: '252475597', followingCount: 120 } }), { status: 200 })
+    }
+
+    if (url.pathname === '/tw-v2/user/photos') {
+      assert.equal(url.searchParams.get('userId'), '252475597')
+      return new Response(JSON.stringify({
+        data: [
+          {
+            id: '9001',
+            createdAt: '2026-12-10T10:00:00Z',
+            text: 'RT @other: repost',
+            isRetweet: true,
+            author: { id: '999' },
+            media: [{ id_str: '5001', type: 'photo', media_url_https: 'https://pbs.twimg.com/media/rt.jpg' }],
+          },
+          ...Array.from({ length: 12 }, (_, idx) => ({
+            id: String(9010 + idx),
+            createdAt: new Date(Date.parse('2026-12-01T00:00:00Z') + idx * 60_000).toISOString(),
+            text: `art ${idx}`,
+            author: { id: '252475597' },
+            media: [{ id_str: String(6000 + idx), type: 'photo', media_url_https: `https://pbs.twimg.com/media/art${idx}.jpg` }],
+          })),
+        ],
+        pagination: { nextCursor: null },
+      }), { status: 200 })
+    }
+
+    return new Response('not found', { status: 404 })
+  }
+
+  const source = new RettiwtSource(
+    { tweetApiKey: 'tapi-key', mediaMinIntervalMs: 0 },
+    {
+      async details() { rettiwtCalled = true; throw new Error('should not call rettiwt details') },
+      async media() { rettiwtCalled = true; throw new Error('should not call rettiwt media') },
+    },
+    mockFetch,
+  )
+
+  const resolvedId = await source.resolve('ogipote', new AbortController().signal)
+  assert.equal(resolvedId, '252475597')
+
+  const images = await source.latest('252475597', new AbortController().signal)
+  assert.equal(rettiwtCalled, false)
+  assert.equal(images.length, 10)
+  assert.equal(images[0]?.id, '6011')
+  assert.equal(images[9]?.id, '6002')
+  assert.equal(images[0]?.url, 'https://pbs.twimg.com/media/art11?format=jpg&name=thumb')
+  assert.deepEqual(calledPaths, [
+    '/tw-v2/user/by-username?username=ogipote',
+    '/tw-v2/user/photos?userId=252475597',
+  ])
 })
