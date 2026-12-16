@@ -204,6 +204,13 @@
       "when": 1796650000000,
       "tag": "0028_events_has_data",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "5",
+      "when": 1797410000000,
+      "tag": "0029_default_user_colours",
+      "breakpoints": true
     }
   ]
 }
