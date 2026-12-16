@@ -24,6 +24,7 @@ test('activity settings persist, logs are private, and events exclude unrelated 
   const server = createApp({ checkDatabase: async () => {}, authStore: store, activity: log }).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
+    log.flush()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
     await rm(directory, { recursive: true })
   })
@@ -45,7 +46,7 @@ test('activity settings persist, logs are private, and events exclude unrelated 
   assert.equal(data.enabled, true)
   assert.equal(data.lines.length, 1)
   assert.match(data.lines[0]!, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d user \[查看详情\] booth 123 extra$/)
-  assert.doesNotMatch(await readFile(join(directory, 'activity.log'), 'utf8'), /secret|comike_session/)
+  assert.doesNotMatch(await readFile(join(directory, 'users', 'user.log'), 'utf8'), /secret|comike_session/)
   assert.equal((await fetch(base, { method: 'PUT', headers: admin, body: '{"enabled":false}' })).status, 200)
   assert.equal(new ActivityLog(directory).enabled, false)
 })
@@ -71,6 +72,7 @@ test('async actions summarize upstream calls once after work completes', async t
   await once(server, 'listening')
   t.after(async () => {
     release()
+    log.flush()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
     await rm(directory, { recursive: true })
   })
@@ -87,7 +89,7 @@ test('async actions summarize upstream calls once after work completes', async t
 
 test('log pages retain every UTF-8 line across byte boundaries', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'comike-activity-pages-'))
-  t.after(() => rm(directory, { recursive: true }))
+  t.after(() => { log.flush(); return rm(directory, { recursive: true }) })
   const log = new ActivityLog(directory)
   log.setEnabled(true)
   const output = Array.from({ length: 3500 }, (_, index) => `测试 ${index}`)
@@ -144,12 +146,14 @@ test('queued Pixiv completion jobs keep their own user and call counts', async t
   release()
   await secondCompleted
   await new Promise<void>(resolve => setImmediate(resolve))
-  const lines = log.read().lines
-  assert.equal(lines.length, 4)
-  assert.match(lines[0]!, /alice \[补全账号\]/)
-  assert.match(lines[1]!, /alice \(pixiv\).*共 1 次/)
-  assert.match(lines[2]!, /bob \[补全账号\]/)
-  assert.match(lines[3]!, /bob \(pixiv\).*共 1 次/)
+  const aliceLines = log.read(undefined, undefined, 'alice').lines
+  const bobLines = log.read(undefined, undefined, 'bob').lines
+  assert.equal(aliceLines.length, 2)
+  assert.match(aliceLines[0]!, /alice \[补全账号\]/)
+  assert.match(aliceLines[1]!, /alice \(pixiv\).*共 1 次/)
+  assert.equal(bobLines.length, 2)
+  assert.match(bobLines[0]!, /bob \[补全账号\]/)
+  assert.match(bobLines[1]!, /bob \(pixiv\).*共 1 次/)
 })
 
 test('image loading requests merge into a single batched entry with counts, upstream totals, and deduplicated errors', async t => {
@@ -237,6 +241,7 @@ test('error logging prints raw response objects, redacts secrets, and truncates 
   const server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
+    log.flush()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
     await rm(directory, { recursive: true })
   })
@@ -248,4 +253,46 @@ test('error logging prints raw response objects, redacts secrets, and truncates 
   assert.match(lines[0]!, /alice \[品书检测\] booth 123 HTTP 503$/)
   assert.match(lines[1]!, /alice \[错误详情\] 上游过载$/)
   assert.ok(lines.some(line => line.includes('"code": "UPSTREAM_503"')))
+})
+
+test('activity log emits IDLE divider per user after inactivity and double-line divider on page change', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'comike-activity-idle-'))
+  const log = new ActivityLog(directory, undefined, { idleDividerMs: 40 })
+  t.after(async () => {
+    log.flush()
+    await rm(directory, { recursive: true })
+  })
+  t.mock.method(console, 'info', () => {})
+  log.setEnabled(true)
+
+  log.write('alice', '[查看详情]', 'booth 1')
+  log.write('bob', '[查看详情]', 'booth 9')
+  assert.deepEqual(log.listUsers(), ['alice', 'bob'])
+  assert.equal(log.read(undefined, undefined, 'alice').lines.length, 1)
+  assert.equal(log.read(undefined, undefined, 'bob').lines.length, 1)
+
+  // Wait long enough for multiple idle intervals; only ONE IDLE divider must be written per user.
+  await new Promise(resolve => setTimeout(resolve, 140))
+  const afterFirstIdle = log.read(undefined, undefined, 'alice').lines
+  assert.equal(afterFirstIdle.length, 2)
+  assert.match(afterFirstIdle[1]!, /^─+\s+IDLE\s+─+$/)
+
+  // Page navigation / visit emits a '=' double-line divider before the entry.
+  log.write('alice', '[切换页面]', '/map')
+  const afterPageJump = log.read(undefined, undefined, 'alice').lines
+  assert.equal(afterPageJump.length, 4)
+  assert.match(afterPageJump[2]!, /^=+$/)
+  assert.match(afterPageJump[3]!, /alice \[切换页面\] \/map$/)
+
+  log.write('alice', '[访问网站]', '/')
+  const afterVisit = log.read(undefined, undefined, 'alice').lines
+  assert.equal(afterVisit.length, 6)
+  assert.match(afterVisit[4]!, /^=+$/)
+  assert.match(afterVisit[5]!, /alice \[访问网站\] \/$/)
+
+  // Writing a new entry arms the idle divider again.
+  await new Promise(resolve => setTimeout(resolve, 80))
+  const afterSecondIdle = log.read(undefined, undefined, 'alice').lines
+  assert.equal(afterSecondIdle.length, 7)
+  assert.match(afterSecondIdle[6]!, /^─+\s+IDLE\s+─+$/)
 })

@@ -1,19 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Box, Button, FormControlLabel, Stack, Switch, Typography } from '@mui/material'
+import { Alert, Box, Button, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material'
 
-interface Page { enabled: boolean; lines: string[]; start: number; end: number }
+interface Page { enabled: boolean; user: string; users: string[]; lines: string[]; start: number; end: number }
 const clearedThroughKey = 'comike.activity.clearedThrough'
 
-function readClearedThrough(): number | null {
+function clearedKeyFor(user: string | null) {
+  return user ? `${clearedThroughKey}:${user}` : clearedThroughKey
+}
+
+function readClearedThrough(user: string | null): number | null {
   try {
-    const saved = sessionStorage.getItem(clearedThroughKey)
+    const saved = sessionStorage.getItem(clearedKeyFor(user))
     if (saved && /^\d{1,15}$/.test(saved)) return Number(saved)
   } catch (reason) { console.error('Activity display position could not be read:', reason) }
   return null
 }
 
-async function readPage(query: string, signal?: AbortSignal): Promise<Page> {
-  const response = await fetch(`/api/activity${query}`, { cache: 'no-store', signal })
+async function readPage(params: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<Page> {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) query.set(key, String(value))
+  }
+  const suffix = query.toString() ? `?${query}` : ''
+  const response = await fetch(`/api/activity${suffix}`, { cache: 'no-store', signal })
   if (!response.ok) throw new Error(`日志读取失败（HTTP ${response.status}）`)
   return response.json()
 }
@@ -26,9 +35,10 @@ export default function Activity() {
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [hasOlder, setHasOlder] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const [initialCursor] = useState(readClearedThrough)
-  const cursor = useRef<number | null>(initialCursor)
-  const oldest = useRef(initialCursor ?? 0)
+  const [selectedUser, setSelectedUser] = useState<string | null>(null)
+  const [users, setUsers] = useState<string[]>([])
+  const cursor = useRef<number | null>(null)
+  const oldest = useRef(0)
   const generation = useRef(0)
   const clearingNow = useRef(false)
   const output = useRef<HTMLDivElement | null>(null)
@@ -46,14 +56,32 @@ export default function Activity() {
       try {
         if (clearingNow.current) return
         const first = cursor.current === null
-        const result = await readPage(first ? '' : `?after=${cursor.current}`, controller.signal)
+        const result = await readPage({
+          user: selectedUser ?? undefined,
+          after: first ? undefined : cursor.current!,
+        }, controller.signal)
         if (controller.signal.aborted || currentGeneration !== generation.current) return
+        setUsers(result.users)
+        if (selectedUser === null) setSelectedUser(result.user)
         if (first) {
-          oldest.current = result.start
-          setHasOlder(result.start > 0)
-          setLines(result.lines)
-        } else if (result.lines.length) setLines(previous => [...previous, ...result.lines])
-        cursor.current = result.end
+          const cleared = readClearedThrough(result.user)
+          if (cleared !== null && cleared > result.start && cleared <= result.end) {
+            const filtered = await readPage({ user: result.user, after: cleared }, controller.signal)
+            if (controller.signal.aborted || currentGeneration !== generation.current) return
+            oldest.current = cleared
+            setHasOlder(cleared > 0)
+            setLines(filtered.lines)
+            cursor.current = filtered.end
+          } else {
+            oldest.current = result.start
+            setHasOlder(result.start > 0)
+            setLines(result.lines)
+            cursor.current = result.end
+          }
+        } else {
+          if (result.lines.length) setLines(previous => [...previous, ...result.lines])
+          cursor.current = result.end
+        }
         setEnabled(result.enabled)
         setError(null)
       } catch (reason) {
@@ -67,7 +95,19 @@ export default function Activity() {
     }
     void poll()
     return () => { controller.abort(); if (timer) clearTimeout(timer) }
-  }, [])
+  }, [selectedUser])
+
+  function changeUser(nextUser: string) {
+    if (nextUser === selectedUser) return
+    generation.current++
+    const saved = readClearedThrough(nextUser)
+    cursor.current = saved
+    oldest.current = saved ?? 0
+    following.current = true
+    setHasOlder(false)
+    setLines([])
+    setSelectedUser(nextUser)
+  }
 
   async function toggle(value: boolean) {
     setChanging(true)
@@ -90,7 +130,7 @@ export default function Activity() {
     setLoadingOlder(true)
     const currentGeneration = generation.current
     try {
-      const result = await readPage(`?before=${oldest.current}`)
+      const result = await readPage({ user: selectedUser ?? undefined, before: oldest.current })
       if (currentGeneration !== generation.current) return
       oldest.current = result.start
       setHasOlder(result.start > 0)
@@ -108,14 +148,14 @@ export default function Activity() {
     generation.current++
     setClearing(true)
     try {
-      const result = await readPage('')
+      const result = await readPage({ user: selectedUser ?? undefined })
       cursor.current = result.end
       oldest.current = result.end
       setHasOlder(false)
       setLines([])
       following.current = true
       try {
-        sessionStorage.setItem(clearedThroughKey, String(result.end))
+        sessionStorage.setItem(clearedKeyFor(result.user), String(result.end))
         setError(null)
       } catch (reason) {
         console.error('Activity display position could not be saved:', reason)
@@ -131,8 +171,22 @@ export default function Activity() {
   }
 
   return <Stack spacing={2} sx={{ p: 2 }}>
-    <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-      <Typography variant="h5">Log</Typography>
+    <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        <Typography variant="h5">Log</Typography>
+        {users.length > 0 && (
+          <TextField
+            select
+            size="small"
+            aria-label="切换查看用户"
+            value={selectedUser ?? users[0] ?? ''}
+            onChange={event => changeUser(event.target.value)}
+            sx={{ minWidth: 120 }}
+          >
+            {users.map(u => <MenuItem key={u} value={u}>{u}</MenuItem>)}
+          </TextField>
+        )}
+      </Stack>
       <Stack direction="row" sx={{ alignItems: 'center' }}>
         <Button disabled={clearing || loadingOlder} onClick={() => { void clearDisplay() }}>清空显示</Button>
         <FormControlLabel label="记录" control={<Switch checked={enabled} disabled={changing}
@@ -146,10 +200,20 @@ export default function Activity() {
       following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
     }} sx={{ p: 2, bgcolor: 'grey.900', color: 'grey.100', overflow: 'auto',
       minHeight: 120, maxHeight: 'min(60dvh, 500px)', fontFamily: 'monospace', fontSize: 13 }}>
-      {lines.map((line, index) => <Box key={index} sx={{ whiteSpace: 'pre',
-        color: /\[错误详情\]|^\s+\| |HTTP [45]\d\d|全部失败|失败 \d+ 张/.test(line)
-          ? 'error.light'
-          : /\((?:pixiv|twitter)\)/.test(line) ? 'info.light' : undefined }}>{line}</Box>)}
+      {lines.map((line, index) => {
+        const isIdleDivider = /^─+\s*IDLE\s*─+$/.test(line)
+        const isPageDivider = /^=+$/.test(line)
+        return <Box key={index} sx={{
+          whiteSpace: 'pre',
+          ...(isIdleDivider ? { color: 'grey.500', userSelect: 'none', my: 0.5 }
+            : isPageDivider ? { color: 'grey.400', userSelect: 'none', my: 0.75 }
+              : {
+                color: /\[错误详情\]|^\s+\| |HTTP [45]\d\d|全部失败|失败 \d+ 张/.test(line)
+                  ? 'error.light'
+                  : /\((?:pixiv|twitter)\)/.test(line) ? 'info.light' : undefined,
+              }),
+        }}>{line}</Box>
+      })}
     </Box>
   </Stack>
 }
