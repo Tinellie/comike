@@ -211,6 +211,13 @@
       "when": 1797410000000,
       "tag": "0029_default_user_colours",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "5",
+      "when": 1797420000000,
+      "tag": "0030_user_plans",
+      "breakpoints": true
     }
   ]
 }

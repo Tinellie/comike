@@ -53,7 +53,7 @@ export default function Layout() {
             {[
               { to: '/', label: 'Home' },
               { to: '/map', label: 'Map' },
-              ...(user ? [{ to: '/import', label: 'Import' }] : []),
+              ...(user ? [{ to: '/plan', label: 'Plan' }, { to: '/import', label: 'Import' }] : []),
             ].map(({ to, label }) => (
               <Button
                 key={to}

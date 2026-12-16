@@ -1,0 +1,192 @@
+import { Router } from 'express'
+import type { ErrorRequestHandler, Request, RequestHandler } from 'express'
+import type { AuthUser } from '../auth/repository.js'
+import { PlanError } from './repository.js'
+import type { PlanItemPatch, PlanStore } from './repository.js'
+
+const VALID_EVENT_ID = /^\d{1,32}$/
+const VALID_WEEKDAY = /^[月火水木金土日]$/
+const VALID_SHARE_TOKEN = /^[0-9a-f]{16,32}$/
+const VALID_USERNAME = /^[a-zA-Z0-9_.-]{1,32}$/
+const VALID_ID = /^[a-zA-Z0-9_-]{1,36}$/
+
+function parsePlanItemPatch(body: unknown): PlanItemPatch | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const rec = body as Record<string, unknown>
+  const allowed = new Set(['enabled', 'budget', 'buy_new', 'buy_old', 'buy_old_count', 'buy_set', 'buy_other', 'buy_other_text'])
+  const keys = Object.keys(rec)
+  if (!keys.length || keys.some(k => !allowed.has(k))) return null
+
+  const patch: PlanItemPatch = {}
+  if ('enabled' in rec) {
+    if (typeof rec.enabled !== 'boolean') return null
+    patch.enabled = rec.enabled
+  }
+  if ('budget' in rec) {
+    if (rec.budget !== null && (typeof rec.budget !== 'number' || !Number.isInteger(rec.budget) || rec.budget < 0 || rec.budget > 10_000_000)) return null
+    patch.budget = rec.budget
+  }
+  if ('buy_new' in rec) {
+    if (typeof rec.buy_new !== 'boolean') return null
+    patch.buy_new = rec.buy_new
+  }
+  if ('buy_old' in rec) {
+    if (typeof rec.buy_old !== 'boolean') return null
+    patch.buy_old = rec.buy_old
+  }
+  if ('buy_old_count' in rec) {
+    if (typeof rec.buy_old_count !== 'number' || !Number.isInteger(rec.buy_old_count) || rec.buy_old_count < 1 || rec.buy_old_count > 999) return null
+    patch.buy_old_count = rec.buy_old_count
+  }
+  if ('buy_set' in rec) {
+    if (typeof rec.buy_set !== 'boolean') return null
+    patch.buy_set = rec.buy_set
+  }
+  if ('buy_other' in rec) {
+    if (typeof rec.buy_other !== 'boolean') return null
+    patch.buy_other = rec.buy_other
+  }
+  if ('buy_other_text' in rec) {
+    if (typeof rec.buy_other_text !== 'string' || rec.buy_other_text.length > 255) return null
+    patch.buy_other_text = rec.buy_other_text
+  }
+  return patch
+}
+
+export function planRouter(
+  store: PlanStore,
+  auth: {
+    requireUser: RequestHandler
+    currentUser: (req: Request) => Promise<AuthUser | null>
+    userFor: (req: Request) => AuthUser
+  },
+  originCheck: RequestHandler,
+) {
+  const router = Router()
+  router.use((_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store').vary('Cookie')
+    next()
+  })
+
+  // Shared plan access via share token (accessible by anyone with link).
+  router.get('/share/:token', async (req, res, next) => {
+    try {
+      const token = String(req.params.token ?? '')
+      if (!VALID_SHARE_TOKEN.test(token)) {
+        res.status(400).json({ message: '分享链接无效' }); return
+      }
+      const viewer = await auth.currentUser(req)
+      const plan = await store.getByShareToken(token, viewer?.id)
+      if (!plan) {
+        res.status(404).json({ message: '未找到该分享 Plan' }); return
+      }
+      res.json({ plan })
+    } catch (error) { next(error) }
+  })
+
+  // Reserved interface for accessing another user's plan by username + eventId + weekday.
+  router.get('/users/:username', async (req, res, next) => {
+    try {
+      const username = String(req.params.username ?? '')
+      const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
+      const weekday = typeof req.query.weekday === 'string' ? req.query.weekday : ''
+      if (!VALID_USERNAME.test(username) || !VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+        res.status(400).json({ message: 'Plan 查询参数无效' }); return
+      }
+      const viewer = await auth.currentUser(req)
+      const plan = await store.getByUsernameAndDay(username, eventId, weekday, viewer?.id)
+      if (!plan) {
+        res.status(404).json({ message: '未找到该用户的 Plan' }); return
+      }
+      res.json({ plan })
+    } catch (error) { next(error) }
+  })
+
+  router.get('/current', auth.requireUser, async (req, res, next) => {
+    try {
+      const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
+      const weekday = typeof req.query.weekday === 'string' ? req.query.weekday : ''
+      if (!VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+        res.status(400).json({ message: 'Plan 查询参数无效' }); return
+      }
+      const user = auth.userFor(req)
+      const plan = await store.getByUserAndDay(user.id, eventId, weekday, user.id)
+      res.json({ plan })
+    } catch (error) { next(error) }
+  })
+
+  router.get('/hidden-stops', auth.requireUser, async (req, res, next) => {
+    try {
+      const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
+      const weekday = typeof req.query.weekday === 'string' ? req.query.weekday : ''
+      if (!VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+        res.status(400).json({ message: '参数无效' }); return
+      }
+      const user = auth.userFor(req)
+      const hiddenStopKeys = await store.listHiddenStopKeys(user.id, eventId, weekday)
+      res.json({ hiddenStopKeys })
+    } catch (error) { next(error) }
+  })
+
+  router.post('/generate', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const body = req.body as Record<string, unknown> | null
+      const eventId = typeof body?.eventId === 'string' ? body.eventId : ''
+      const weekday = typeof body?.weekday === 'string' ? body.weekday : ''
+      if (!VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+        res.status(400).json({ message: '生成参数无效' }); return
+      }
+      const user = auth.userFor(req)
+      const plan = await store.generateFromRoute(user.id, eventId, weekday)
+      res.json({ plan })
+    } catch (error) { next(error) }
+  })
+
+  router.patch('/:planId/items/:boothId', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const planId = String(req.params.planId ?? '')
+      const boothId = String(req.params.boothId ?? '')
+      if (!VALID_ID.test(planId) || !VALID_ID.test(boothId)) {
+        res.status(400).json({ message: '参数无效' }); return
+      }
+      const patch = parsePlanItemPatch(req.body)
+      if (!patch) {
+        res.status(400).json({ message: 'Plan 条目更新参数无效' }); return
+      }
+      const user = auth.userFor(req)
+      const updated = await store.updateItem(user.id, planId, boothId, patch)
+      if (!updated) {
+        res.status(404).json({ message: '未找到对应的 Plan 摊位' }); return
+      }
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
+  router.put('/:planId/order', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const planId = String(req.params.planId ?? '')
+      if (!VALID_ID.test(planId)) {
+        res.status(400).json({ message: 'Plan ID 无效' }); return
+      }
+      const body = req.body as { boothIds?: unknown } | null
+      if (!body || !Array.isArray(body.boothIds) || !body.boothIds.every(id => typeof id === 'string' && VALID_ID.test(id))) {
+        res.status(400).json({ message: '排序数据无效' }); return
+      }
+      const user = auth.userFor(req)
+      await store.reorderItems(user.id, planId, body.boothIds)
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
+  const errors: ErrorRequestHandler = (error: unknown, _req, res, next) => {
+    if (res.headersSent || res.destroyed) { next(error); return }
+    if (error instanceof PlanError) {
+      res.status(error.status).json({ message: error.message })
+      return
+    }
+    console.error('Plan request failed:', error)
+    res.status(503).json({ message: 'Plan 操作失败，请检查数据库迁移和服务端日志后重试' })
+  }
+  router.use(errors)
+  return router
+}

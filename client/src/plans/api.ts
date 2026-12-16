@@ -1,0 +1,109 @@
+import type { BoothListItem } from '../booths/api'
+
+export interface PlanBoothItem extends BoothListItem {
+  sort_order: number
+  enabled: boolean
+  budget: number | null
+  buy_new: boolean
+  buy_old: boolean
+  buy_old_count: number
+  buy_set: boolean
+  buy_other: boolean
+  buy_other_text: string
+  stopKey: string
+}
+
+export interface PlanData {
+  id: string
+  eventId: string
+  weekday: string
+  shareToken: string
+  ownerUsername: string
+  isOwner: boolean
+  updatedAt: string
+  items: PlanBoothItem[]
+}
+
+export interface PlanItemPatch {
+  enabled?: boolean
+  budget?: number | null
+  buy_new?: boolean
+  buy_old?: boolean
+  buy_old_count?: number
+  buy_set?: boolean
+  buy_other?: boolean
+  buy_other_text?: string
+}
+
+async function readJson<T>(response: Response, fallbackMessage: string): Promise<T> {
+  const body = await response.json().catch(() => null) as (T & { message?: string }) | null
+  if (!response.ok) {
+    throw new Error(body?.message ?? `${fallbackMessage}（HTTP ${response.status}）`)
+  }
+  if (!body) throw new Error(`${fallbackMessage}（响应为空）`)
+  return body
+}
+
+export async function fetchCurrentPlan(eventId: string, weekday: string, signal?: AbortSignal): Promise<PlanData | null> {
+  const query = new URLSearchParams({ eventId, weekday })
+  const response = await fetch(`/api/plans/current?${query}`, { cache: 'no-store', signal })
+  const body = await readJson<{ plan: PlanData | null }>(response, 'Plan 读取失败')
+  return body.plan
+}
+
+export async function fetchSharedPlan(shareToken: string, signal?: AbortSignal): Promise<PlanData> {
+  const response = await fetch(`/api/plans/share/${encodeURIComponent(shareToken)}`, { cache: 'no-store', signal })
+  const body = await readJson<{ plan: PlanData }>(response, '分享 Plan 读取失败')
+  return body.plan
+}
+
+export async function fetchUserPlan(username: string, eventId: string, weekday: string, signal?: AbortSignal): Promise<PlanData> {
+  const query = new URLSearchParams({ eventId, weekday })
+  const response = await fetch(`/api/plans/users/${encodeURIComponent(username)}?${query}`, { cache: 'no-store', signal })
+  const body = await readJson<{ plan: PlanData }>(response, '用户 Plan 读取失败')
+  return body.plan
+}
+
+export async function fetchHiddenStopKeys(eventId: string, weekday: string, signal?: AbortSignal): Promise<string[]> {
+  const query = new URLSearchParams({ eventId, weekday })
+  const response = await fetch(`/api/plans/hidden-stops?${query}`, { cache: 'no-store', signal })
+  const body = await readJson<{ hiddenStopKeys: string[] }>(response, 'Plan 隐藏摊位读取失败')
+  return body.hiddenStopKeys
+}
+
+export async function generatePlanFromRoute(eventId: string, weekday: string): Promise<PlanData> {
+  const response = await fetch('/api/plans/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventId, weekday }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  const body = await readJson<{ plan: PlanData }>(response, '生成 Plan 失败')
+  return body.plan
+}
+
+export async function updatePlanItem(planId: string, boothId: string, patch: PlanItemPatch): Promise<void> {
+  const response = await fetch(`/api/plans/${encodeURIComponent(planId)}/items/${encodeURIComponent(boothId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(body?.message ?? `保存失败（HTTP ${response.status}）`)
+  }
+}
+
+export async function reorderPlanItems(planId: string, boothIds: string[]): Promise<void> {
+  const response = await fetch(`/api/plans/${encodeURIComponent(planId)}/order`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ boothIds }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(body?.message ?? `排序保存失败（HTTP ${response.status}）`)
+  }
+}

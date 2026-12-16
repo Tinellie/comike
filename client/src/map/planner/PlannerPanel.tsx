@@ -44,6 +44,9 @@ interface Props {
   calculationDisabled: boolean
   hasRoute: boolean
   onCalculate: () => void
+  onGeneratePlan?: () => void
+  generatingPlan?: boolean
+  planError?: string | null
   issue?: string
   stops: readonly RouteListStop[]
   favorites: readonly MapFavorite[]
@@ -80,7 +83,7 @@ function ColumnToggle({ label, open, onToggle, controlsId }: {
 export default function PlannerPanel({ routeList, routeEnabled, routeDisabled, onRouteChange,
   routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
-  calculationDisabled, hasRoute, onCalculate, issue, stops, favorites, favoritesReady }: Props) {
+  calculationDisabled, hasRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady }: Props) {
   const [statisticsOptions, setStatisticsOptions] = useState({ halls: true, genres: true, colours: true, allFavorites: false })
   const [plannerColumnOpen, setPlannerColumnOpen] = useState(true)
   const [routeColumnOpen, setRouteColumnOpen] = useState(true)
@@ -129,6 +132,14 @@ export default function PlannerPanel({ routeList, routeEnabled, routeDisabled, o
             <Button size="small" fullWidth disabled={calculationDisabled} onClick={onCalculate}>
               {hasRoute ? 're-cal route' : 'cal route'}
             </Button>
+            {hasRoute && onGeneratePlan && (
+              <Button size="small" fullWidth variant="outlined" disabled={generatingPlan} onClick={onGeneratePlan} sx={{ mt: 0.5 }}>
+                {generatingPlan ? '生成中…' : '生成 plan'}
+              </Button>
+            )}
+            {planError && <Typography variant="caption" component="div" role="status" color="error.main" sx={{ px: 0.5, mt: 0.5 }}>
+              {planError}
+            </Typography>}
             {issue !== undefined && <Typography variant="caption" component="div" role="status" color="warning.dark" sx={{ px: 0.5 }}>
               {issue}
             </Typography>}

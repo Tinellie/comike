@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import Home from './pages/Home'
 import Map from './pages/Map'
+import Plan from './pages/Plan'
 import Preview from './pages/Preview'
 import Crawler from './pages/Crawler'
 import Login from './pages/Login'
@@ -16,6 +17,9 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<Home />} />
         <Route path="map" element={<Map />} />
+        <Route path="plan" element={<Plan />} />
+        <Route path="plan/share/:shareToken" element={<Plan />} />
+        <Route path="plan/user/:username" element={<Plan />} />
         <Route element={<AdminRoute adminOnly={false} />}>
           <Route path="import" element={<Import />} />
         </Route>

@@ -19,6 +19,7 @@ import { TwitterFavoritesService } from './favorites/twitter.js'
 import { favoritesUrl } from './favorites/parser.js'
 import { MysqlColourStore } from './colours/repository.js'
 import { MysqlMapRouteStore } from './mapRoutes/repository.js'
+import { MysqlPlanRepository } from './plans/repository.js'
 import { MysqlPixivStore } from './social/pixiv/repository.js'
 import { PixivAppSource, pixivAppOptions } from './social/pixiv/appSource.js'
 import { TwitterCompletionService } from './social/pixiv/twitterCompletion.js'
@@ -59,7 +60,9 @@ const hallTransformsFile = fileURLToPath(new URL('../../ref/hall-transforms.json
 const hallEditorOrigin = process.env.HALL_EDITOR_ORIGIN ?? 'http://localhost:24673'
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
 const mediaRoot = resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage')
-const boothStore = new MysqlBoothRepository(createHallGroupsLoader(resolve(recognitionDirectory, 'final.json')))
+const loadHallGroups = createHallGroupsLoader(resolve(recognitionDirectory, 'final.json'))
+const boothStore = new MysqlBoothRepository(loadHallGroups)
+const planStore = new MysqlPlanRepository(loadHallGroups)
 const privateRoot = resolve(projectRoot, process.env.CRAWLER_STATE_DIR ?? '.local/crawler')
 const globalSettings = pool ? new MysqlGlobalSettingsStore() : undefined
 const activity = new ActivityLog(resolve(privateRoot, 'activity'), globalSettings)
@@ -117,6 +120,7 @@ const app = createApp({
   pixiv, twitter, twitterCompletion,
   colourStore: new MysqlColourStore(),
   mapRouteStore: new MysqlMapRouteStore(),
+  planStore,
   favorites, twitterFavorites,
   authStore: new MysqlAuthStore(),
   secureCookie: process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true',
