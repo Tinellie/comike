@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Box, Button } from '@mui/material'
 import type { OsmMapData } from './basemap/osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
@@ -17,8 +18,9 @@ import { mapBoothKey } from './booth/boothLookup'
 import type { FavoriteHighlights } from './booth/favoriteHighlights'
 import type { PlannerSide } from './planner/navigation'
 import RouteList from './planner/RouteList'
-import { readSavedRoute, routeFromStops, saveRoute } from './planner/savedRoute'
+import { readSavedRoute, routeFromStops, saveRoute, savedStopKey } from './planner/savedRoute'
 import type { SavedRoute } from './planner/savedRoute'
+import { fetchHiddenStopKeys, generatePlanFromRoute } from '../plans/api'
 import { usePdfImages } from './settings/usePdfImages'
 import { useMapBoothImages } from './settings/useMapBoothImages'
 import MapSettings from './settings/MapSettings'
@@ -123,6 +125,9 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     ?? routeStops.find(stop => stop.kind === 'booth' && stop.suffix === 'ab'
       && mapBoothKey({ ...stop.hit, suffix: hoverHit.suffix }) === mapBoothKey(hoverHit)))
   const [reorderError, setReorderError] = useState<string | null>(null)
+  const [generatingPlan, setGeneratingPlan] = useState(false)
+  const [planError, setPlanError] = useState<string | null>(null)
+  const navigate = useNavigate()
   const plannerColours = usePlannerColours(userId)
   const { colourConfig, drafts, retry: retryColours } = plannerColours
   const calculationDisabled = !userId || !eventId || !weekday || !favoritesReady
@@ -425,12 +430,16 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     }
   }, [favoriteHighlights, favoriteScope])
 
-  const applyLoadedRoute = useEffectEvent((route: SavedRoute | null) => {
+  const applyLoadedRoute = useEffectEvent((route: SavedRoute | null, hiddenStopKeys: readonly string[] = []) => {
     const renderer = rendererRef.current
     if (!renderer) throw new Error('地图尚未就绪')
     if (route) {
       setHasRoute(true)
-      const message = renderer.planFavoriteRoute(route.side, new Map(), route.stops)
+      const hidden = new Set(hiddenStopKeys)
+      const visibleStops = hidden.size
+        ? route.stops.filter(stop => 'type' in stop || !hidden.has(savedStopKey(stop)))
+        : route.stops
+      const message = renderer.planFavoriteRoute(route.side, new Map(), visibleStops)
       if (message) throw new Error(message)
       routeHistory.current = { entries: [route], index: 0 }
       setPlannerSide(route.side)
@@ -474,8 +483,11 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
     void (async () => {
       const pending = routeSaves.current.get(favoriteScope)
       if (pending) await pending
-      const route = await readSavedRoute(userId, eventId, weekday, controller.signal)
-      if (!controller.signal.aborted && isCurrentRouteScope(favoriteScope, userId)) applyLoadedRoute(route)
+      const [route, hiddenStopKeys] = await Promise.all([
+        readSavedRoute(userId, eventId, weekday, controller.signal),
+        fetchHiddenStopKeys(eventId, weekday, controller.signal).catch(() => [] as string[]),
+      ])
+      if (!controller.signal.aborted && isCurrentRouteScope(favoriteScope, userId)) applyLoadedRoute(route, hiddenStopKeys)
     })().catch((reason: unknown) => {
       if (controller.signal.aborted || !isCurrentRouteScope(favoriteScope, userId)) return
       console.error('Map route loading failed:', reason)
@@ -678,6 +690,25 @@ export default function ComiketMap({ data, halls, transforms, onError, onBoothCl
               if (!routeEnabled) { setRouteEnabled(true); return }
               if (hasRoute) { setRecalculateScope(favoriteScope); return }
               if (calculateRoute()) { setRouteLoad('ready'); setRouteLoadError(null) }
+            }}
+            generatingPlan={generatingPlan}
+            planError={planError}
+            onGeneratePlan={() => {
+              if (!eventId || !weekday) return
+              setGeneratingPlan(true)
+              setPlanError(null)
+              void (async () => {
+                try {
+                  const pending = routeSaves.current.get(favoriteScope)
+                  if (pending) await pending
+                  await generatePlanFromRoute(eventId, weekday)
+                  void navigate(`/plan?${new URLSearchParams({ eventId, weekday })}`)
+                } catch (reason) {
+                  setPlanError(reason instanceof Error ? reason.message : '生成 Plan 失败')
+                } finally {
+                  setGeneratingPlan(false)
+                }
+              })()
             }}
             issue={plannerIssue?.favorites === favoriteHighlights && plannerIssue.transforms === transforms
               ? plannerIssue.message : undefined} />

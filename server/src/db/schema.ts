@@ -1,4 +1,4 @@
-import { boolean, char, date, datetime, double, index, int, json, longtext, mysqlTable, primaryKey, text, timestamp, varchar } from 'drizzle-orm/mysql-core'
+import { boolean, char, date, datetime, double, index, int, json, longtext, mysqlTable, primaryKey, text, timestamp, uniqueIndex, varchar } from 'drizzle-orm/mysql-core'
 
 export const users = mysqlTable('users', {
   id: char('id', { length: 36 }).primaryKey(),
@@ -87,6 +87,35 @@ export const userMapRoutes = mysqlTable('user_map_routes', {
   weekday: char('weekday', { length: 1 }).notNull(),
   route: json('route').$type<SavedRoute>().notNull(),
 }, table => [primaryKey({ columns: [table.user_id, table.event_id, table.weekday] })])
+
+export const userPlans = mysqlTable('user_plans', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  event_id: varchar('event_id', { length: 32 }).notNull(),
+  weekday: char('weekday', { length: 1 }).notNull(),
+  share_token: varchar('share_token', { length: 32 }).notNull().unique(),
+  created_at: datetime('created_at', { fsp: 3 }).notNull(),
+  updated_at: datetime('updated_at', { fsp: 3 }).notNull(),
+}, table => [
+  uniqueIndex('user_plans_user_event_day_idx').on(table.user_id, table.event_id, table.weekday),
+])
+
+export const userPlanItems = mysqlTable('user_plan_items', {
+  plan_id: varchar('plan_id', { length: 36 }).notNull().references(() => userPlans.id, { onDelete: 'cascade' }),
+  booth_id: varchar('booth_id', { length: 32 }).notNull(),
+  sort_order: int('sort_order').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  budget: int('budget'),
+  buy_new: boolean('buy_new').notNull().default(false),
+  buy_old: boolean('buy_old').notNull().default(false),
+  buy_old_count: int('buy_old_count').notNull().default(1),
+  buy_set: boolean('buy_set').notNull().default(false),
+  buy_other: boolean('buy_other').notNull().default(false),
+  buy_other_text: varchar('buy_other_text', { length: 255 }).notNull().default(''),
+}, table => [
+  primaryKey({ columns: [table.plan_id, table.booth_id] }),
+  index('user_plan_items_order_idx').on(table.plan_id, table.sort_order),
+])
 
 export interface MapRectangle { x: number; y: number; width: number; height: number }
 

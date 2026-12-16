@@ -1,6 +1,6 @@
-import { ProxyAgent } from 'undici'
 import timers from 'node:timers/promises'
 import { imageExtension } from '../../crawler/images.js'
+import { AutoProxy } from '../proxy.js'
 import { PIXIV_IMAGE_LIMIT, PixivAccessError, newestFirst, validPixivId } from './source.js'
 import type { PixivSource } from './source.js'
 import { recordActivityError, recordUpstream } from '../../activity.js'
@@ -37,7 +37,7 @@ function id(value: unknown) {
 export class PixivAppSource implements PixivSource {
   private readonly options: PixivAppOptions
   private readonly request: typeof fetch
-  private readonly proxy: ProxyAgent | undefined
+  private readonly autoProxy: AutoProxy
   private accessToken: string
   private refreshToken: string
   private expiresAt = Infinity
@@ -52,19 +52,11 @@ export class PixivAppSource implements PixivSource {
     this.options = options
     this.accessToken = options.accessToken ?? ''
     this.refreshToken = options.refreshToken ?? ''
-    if (options.proxyUrl) {
-      let url: URL
-      try { url = new URL(options.proxyUrl) } catch { throw new Error('PIXIV_PROXY_URL 必须是有效的 HTTP / HTTPS 代理地址') }
-      if (!['http:', 'https:'].includes(url.protocol)) throw new Error('PIXIV_PROXY_URL 仅支持 HTTP / HTTPS 代理')
-      this.proxy = new ProxyAgent(options.proxyUrl)
-    }
-    this.request = (input, init) => {
-      const requestOptions = { ...init, ...(this.proxy ? { dispatcher: this.proxy } : {}) }
-      return request(input, requestOptions)
-    }
+    this.autoProxy = new AutoProxy('Pixiv', options.proxyUrl, 'PIXIV_PROXY_URL')
+    this.request = request
   }
 
-  async close() { await this.proxy?.close() }
+  async close() { await this.autoProxy.close() }
 
   private async send(url: string | URL, signal: AbortSignal, init: RequestInit = {}): Promise<Response> {
     const request = () => {
@@ -75,9 +67,9 @@ export class PixivAppSource implements PixivSource {
           : target.pathname === '/v1/user/illusts' ? '查询作品列表'
             : target.pathname === '/v1/illust/detail' ? '查询作品详情' : '查询公开资料'
       recordUpstream('pixiv', operation)
-      return this.request(url, {
-        ...init, redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-      })
+      return this.autoProxy.fetch(this.request, url, {
+        ...init, redirect: 'manual',
+      }, signal, 60_000)
     }
     if (this.recovering) await this.recovering
     let response = await request()

@@ -4,6 +4,7 @@ import { Dispatcher, getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } from
 import { imageExtension } from '../../crawler/images.js'
 import { recordActivityError, recordUpstream } from '../../activity.js'
 import { readErrorResponseBody } from '../../errorFormat.js'
+import { AutoProxy } from '../proxy.js'
 import { roundUpCreditsToThousand } from '../../globalSettings.js'
 import type { GlobalSettings, GlobalSettingsStore } from '../../globalSettings.js'
 import { isTwitterAdmin, TwitterAccountUnavailableError, TwitterQuotaError } from './accounts.js'
@@ -126,7 +127,7 @@ function withProxy<T>(proxy: ProxyAgent | undefined, request: () => Promise<T>):
 }
 
 export class TwitterToolkit {
-  private readonly proxy: ProxyAgent | undefined
+  private readonly autoProxy: AutoProxy
   private readonly client: RettiwtClient | undefined
   readonly accounts: TwitterAccountPool | undefined
   private readonly clients = new Map<string, RettiwtClient>()
@@ -152,7 +153,8 @@ export class TwitterToolkit {
     client?: RettiwtClient,
     request: typeof fetch = fetch,
   ) {
-    this.request = request
+    this.autoProxy = new AutoProxy('Twitter', options.proxyUrl, 'TWITTER_PROXY_URL')
+    this.request = (input, init = {}) => this.autoProxy.fetch(request, input, init, init.signal ?? undefined, 60_000)
     this.accounts = options.accounts
     this.twitterApiIoKey = options.twitterApiIoKey?.trim() || undefined
     this.tweetApiKey = options.tweetApiKey?.trim() || undefined
@@ -168,15 +170,9 @@ export class TwitterToolkit {
       request: this.request,
       onComplete: outcome => this.recordMediaCrawlOutcome(outcome),
     })
-    let proxyUrl: URL | undefined
-    if (options.proxyUrl) {
-      proxyUrl = new URL(options.proxyUrl)
-      if (!['http:', 'https:'].includes(proxyUrl.protocol)) throw new Error('TWITTER_PROXY_URL 必须使用 HTTP/HTTPS')
-      this.proxy = new ProxyAgent(proxyUrl.href)
-    }
     const makeClient = (key: string): RettiwtClient => {
       const rettiwt = new Rettiwt({
-        apiKey: normalizeTwitterApiKey(key), timeout: 60_000, logging: false, proxy: proxyUrl?.href ?? null,
+        apiKey: normalizeTwitterApiKey(key), timeout: 60_000, logging: false, proxy: this.autoProxy.activeProxyUrl ?? null,
         errorHandler: { handle(error: unknown) { throw error } },
       })
       return {
@@ -206,7 +202,7 @@ export class TwitterToolkit {
     signal.throwIfAborted()
     if (!this.client && !this.accounts) throw new TwitterAccessError('Twitter 采集需要配置 TWITTER_API_KEY（Rettiwt 用户认证密钥）')
     try {
-      const result = await withProxy(this.proxy, () => this.accounts
+      const result = await withProxy(this.autoProxy.proxyAgent, () => this.accounts
         ? this.accounts.run(key => call(this.getClient(key)))
         : call(this.client!))
       signal.throwIfAborted()
@@ -328,46 +324,73 @@ export class TwitterToolkit {
 
   private fetchOptions(signal: AbortSignal, headers?: Record<string, string>) {
     return {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+      signal,
       ...(headers ? { headers } : {}),
-      ...(this.proxy ? { dispatcher: this.proxy } : {}),
     }
   }
 
   async downloadMedia(url: URL, signal: AbortSignal) {
-    const options = {
-      ...this.fetchOptions(signal),
-      redirect: 'manual' as const,
-    }
-    recordUpstream('twitter', '下载图片')
-    const response = await this.request(url, options)
-    if (!response.ok) {
-      const errorBody = await readErrorResponseBody(response, 4096)
-      const err = [401, 403, 429].includes(response.status)
-        ? new TwitterAccessError(`Twitter 图片请求失败（HTTP ${response.status}）`)
-        : new Error(`Twitter 图片请求失败（HTTP ${response.status}）`)
-      recordActivityError(err, {
-        status: response.status,
-        statusText: response.statusText || undefined,
-        url: url.href,
-        ...(errorBody !== undefined ? { body: errorBody } : {}),
-      })
-      throw err
-    }
-    if (!response.body) throw new Error('Twitter 图片响应为空')
+    const maxAttempts = 3
+    const retryableCodes = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'])
+    const retryableStatuses = new Set([502, 503, 504])
     const limit = 20 * 1024 * 1024
-    if (Number(response.headers.get('content-length')) > limit) {
-      await response.body.cancel(); throw new Error('Twitter 图片超过 20 MiB')
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      signal.throwIfAborted()
+      const options = {
+        ...this.fetchOptions(signal),
+        redirect: 'manual' as const,
+      }
+      recordUpstream('twitter', '下载图片')
+      try {
+        const response = await this.request(url, options)
+        if (!response.ok) {
+          if (retryableStatuses.has(response.status) && attempt < maxAttempts) {
+            await waitWithSignal(400 * attempt, signal)
+            continue
+          }
+          const errorBody = await readErrorResponseBody(response, 4096)
+          const err = [401, 403, 429].includes(response.status)
+            ? new TwitterAccessError(`Twitter 图片请求失败（HTTP ${response.status}）`)
+            : new Error(`Twitter 图片请求失败（HTTP ${response.status}）`)
+          recordActivityError(err, {
+            status: response.status,
+            statusText: response.statusText || undefined,
+            url: url.href,
+            ...(errorBody !== undefined ? { body: errorBody } : {}),
+          })
+          throw err
+        }
+        if (!response.body) throw new Error('Twitter 图片响应为空')
+        if (Number(response.headers.get('content-length')) > limit) {
+          await response.body.cancel(); throw new Error('Twitter 图片超过 20 MiB')
+        }
+        let size = 0
+        const chunks: Buffer[] = []
+        for await (const chunk of response.body) {
+          size += chunk.length
+          if (size > limit) throw new Error('Twitter 图片超过 20 MiB')
+          chunks.push(Buffer.from(chunk))
+        }
+        const body = Buffer.concat(chunks)
+        return { body, extension: imageExtension(body) }
+      } catch (error) {
+        signal.throwIfAborted()
+        const details = errorRecord(error)
+        const code = details?.code ?? errorRecord(details?.cause)?.code
+        if (typeof code === 'string' && retryableCodes.has(code) && attempt < maxAttempts) {
+          await waitWithSignal(400 * attempt, signal)
+          continue
+        }
+        if (typeof code === 'string') {
+          const err = new Error(`Twitter 图片下载失败（${code}），请检查网络或 TWITTER_PROXY_URL`)
+          recordActivityError(err, { url: url.href, attempt, cause: error })
+          throw err
+        }
+        throw error
+      }
     }
-    let size = 0
-    const chunks: Buffer[] = []
-    for await (const chunk of response.body) {
-      size += chunk.length
-      if (size > limit) throw new Error('Twitter 图片超过 20 MiB')
-      chunks.push(Buffer.from(chunk))
-    }
-    const body = Buffer.concat(chunks)
-    return { body, extension: imageExtension(body) }
+    throw new Error('Twitter 图片下载失败')
   }
 
   private currentApiIoIntervalMs() {
@@ -729,6 +752,6 @@ export class TwitterToolkit {
   }
 
   async close() {
-    await this.proxy?.close()
+    await this.autoProxy.close()
   }
 }

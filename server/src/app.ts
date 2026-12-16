@@ -18,6 +18,8 @@ import type { ColourStore } from './colours/repository.js'
 import { coloursRouter } from './colours/routes.js'
 import type { MapRouteStore } from './mapRoutes/repository.js'
 import { mapRouteRouter } from './mapRoutes/routes.js'
+import type { PlanStore } from './plans/repository.js'
+import { planRouter } from './plans/routes.js'
 import { pixivRouter } from './social/pixiv/routes.js'
 import type { PixivService } from './social/pixiv/service.js'
 import type { TwitterService } from './social/twitter/service.js'
@@ -56,6 +58,7 @@ export interface AppOptions {
   twitterFavorites?: TwitterFavoritesService
   colourStore?: ColourStore
   mapRouteStore?: MapRouteStore
+  planStore?: PlanStore
   pixiv?: PixivService
   twitter?: TwitterService
   genres?: GenreService
@@ -71,7 +74,7 @@ export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, planStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -154,6 +157,7 @@ export function createApp({
   if (colourStore) app.use('/api/colours', coloursRouter(colourStore, auth.userFor))
   app.use('/api/planner-route', auth.requireUser, originCheck)
   if (mapRouteStore) app.use('/api/planner-route', mapRouteRouter(mapRouteStore, auth.userFor))
+  if (planStore) app.use('/api/plans', planRouter(planStore, auth, originCheck))
   app.use('/api/social/pixiv', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(?:booths|images)\//i.test(req.path)) next()
     else auth.requireUser(req, res, next)
