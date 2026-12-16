@@ -164,6 +164,62 @@ export class UserMediaCrawler {
     return Boolean(this.tweetApiKey || this.getXApiKey)
   }
 
+  hasTweetApi(): boolean {
+    return Boolean(this.tweetApiKey)
+  }
+
+  async fetchLatestPhotos(userId: string, signal: AbortSignal, maxPages = 5): Promise<MediaPhotoTweet[]> {
+    signal.throwIfAborted()
+    if (!this.tweetApiKey) throw new TwitterAccessError('获取 Twitter 图片列表需要配置 TWEET_API_KEY')
+    const seenIds = new Set<string>()
+    const seenCursors = new Set<string>()
+    const tweets: MediaPhotoTweet[] = []
+    let cursor: string | undefined
+    let pagesCalled = 0
+    let photoCount = 0
+    let status: 'succeeded' | 'failed' = 'succeeded'
+    let errorMessage: string | null = null
+
+    try {
+      for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
+        signal.throwIfAborted()
+        const page = await this.fetchPage('tweetapi', '', userId, cursor, signal)
+        pagesCalled++
+        if (!page.tweets.length) break
+
+        let addedOnPage = 0
+        for (const tweet of page.tweets) {
+          if (seenIds.has(tweet.id)) continue
+          seenIds.add(tweet.id)
+          addedOnPage++
+          if ((tweet.authorId && tweet.authorId !== userId) || tweet.isRetweet || !tweet.photos.length) continue
+          tweets.push(tweet)
+          photoCount += tweet.photos.length
+        }
+
+        if (photoCount >= 10 || addedOnPage === 0 || !page.nextCursor || seenCursors.has(page.nextCursor)) break
+        seenCursors.add(page.nextCursor)
+        cursor = page.nextCursor
+      }
+      return tweets
+    } catch (error) {
+      status = 'failed'
+      errorMessage = error instanceof Error ? error.message : 'TweetAPI 图片列表获取失败'
+      throw error
+    } finally {
+      if (pagesCalled > 0 && this.onComplete) {
+        await this.onComplete({
+          provider: 'tweetapi',
+          summary: `获取用户 ${userId} 最新图片`,
+          pagesCalled,
+          resultCount: tweets.length,
+          status,
+          errorMessage,
+        })
+      }
+    }
+  }
+
   crawl(options: CrawlUserMediaOptions, signal: AbortSignal): Promise<CrawlUserMediaResult> {
     signal.throwIfAborted()
     return this.execute(options, signal)

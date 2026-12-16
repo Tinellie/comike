@@ -299,8 +299,12 @@ export class MysqlBoothRepository {
     const filters = [eq(booths.event_id, query.eventId)]
     if (query.favoritesOnly) filters.push(isNotNull(colour))
     if (query.search) {
-      const matches = [circles.circle_name, circles.author_name, circles.genre, circles.tags]
-        .map(column => sql`locate(${query.search}, ${column}) > 0`)
+      const matches = [
+        circles.circle_name, circles.author_name, circles.genre, circles.tags,
+        circles.twitter_number_id, circles.pixiv_id,
+      ].map(column => sql`locate(${query.search}, ${column}) > 0`)
+      const twitterSearch = query.search.startsWith('@') ? query.search.slice(1) : query.search
+      if (twitterSearch) matches.push(sql`locate(${twitterSearch}, ${circles.twitter_id}) > 0`)
       if (favorites) matches.push(sql`locate(${query.search}, ${favorites.memo}) > 0`)
       filters.push(or(...matches)!)
     }

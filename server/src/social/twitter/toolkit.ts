@@ -254,6 +254,59 @@ export class TwitterToolkit {
     }
   }
 
+  hasTweetApiSupport() {
+    return this.mediaCrawler.hasTweetApi()
+  }
+
+  latestPhotos(userId: string, signal: AbortSignal) {
+    return this.mediaCrawler.fetchLatestPhotos(userId, signal)
+  }
+
+  async tweetApiUserDetails(username: string, signal: AbortSignal): Promise<{ id: string; followingsCount?: number } | undefined> {
+    signal.throwIfAborted()
+    if (!this.tweetApiKey) throw new TwitterAccessError('解析 Twitter 用户需要配置 TWEET_API_KEY')
+    const url = new URL('/tw-v2/user/by-username', TWEETAPI_BASE)
+    url.searchParams.set('username', username)
+    recordUpstream('twitter', '查询用户(TweetAPI)')
+    let response: Response
+    try {
+      response = await this.request(url, this.fetchOptions(signal, {
+        'X-API-Key': this.tweetApiKey,
+        Accept: 'application/json',
+      }))
+    } catch (error) {
+      signal.throwIfAborted()
+      const details = errorRecord(error)
+      const code = details?.code ?? errorRecord(details?.cause)?.code
+      const err = typeof code === 'string'
+        ? new Error(`TweetAPI 网络请求失败（${code}），请检查网络或 TWITTER_PROXY_URL`)
+        : new Error('TweetAPI 网络请求失败，请检查网络连接')
+      recordActivityError(err, { provider: 'tweetapi', username, cause: error })
+      throw err
+    }
+    if (response.status === 404) return undefined
+    if (!response.ok) {
+      const errorBody = await readErrorResponseBody(response)
+      const isQuotaExhausted = response.status === 429 && typeof errorBody === 'string' && errorBody.includes('QUOTA_EXHAUSTED')
+      const err = response.status === 401 ? new TwitterAccessError('TweetAPI 认证失败（HTTP 401），请检查 API 密钥')
+        : response.status === 402 || isQuotaExhausted ? new TwitterAccessError(`TweetAPI 额度已耗尽（HTTP ${response.status}），请检查账户余额`)
+          : response.status === 403 ? new TwitterAccessError('TweetAPI 访问被拒绝（HTTP 403）')
+            : response.status === 429 ? new TwitterAccessError('TweetAPI 请求受限流（HTTP 429），请稍后重试')
+              : new Error(`TweetAPI 请求失败（HTTP ${response.status}）`)
+      recordActivityError(err, { provider: 'tweetapi', status: response.status, username, ...(errorBody ? { body: errorBody } : {}) })
+      throw err
+    }
+    const body = errorRecord(await response.json())
+    const data = errorRecord(body?.data) ?? body
+    const rawId = data?.id_str ?? data?.id ?? data?.rest_id
+    if (typeof rawId !== 'string' && typeof rawId !== 'number') return undefined
+    const followingsCount = typeof data?.followingCount === 'number' ? data.followingCount : undefined
+    return {
+      id: String(rawId),
+      ...(followingsCount !== undefined ? { followingsCount } : {}),
+    }
+  }
+
   userDetails(username: string, signal: AbortSignal) {
     return this.runRettiwt(signal, client => client.details(username))
   }
