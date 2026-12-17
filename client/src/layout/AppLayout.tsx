@@ -5,7 +5,7 @@ import { useAuth } from '../auth/context'
 import { useGenreSettings } from '../genres/context'
 import { recordActivity } from '../activity'
 import ActivityWidget from './ActivityWidget'
-import MobileNavDrawer from './MobileNavDrawer'
+import MobileBottomNav from './MobileBottomNav'
 import { visibleNavItems } from './navItems'
 import TopNavBar from './TopNavBar'
 
@@ -16,11 +16,11 @@ export default function AppLayout() {
   const genres = useGenreSettings()
   const { pathname } = useLocation()
   const previous = useRef<string | null>(null)
-  const [drawerOpen, setDrawerOpen] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
 
-  const { main, admin } = useMemo(() => visibleNavItems(user), [user])
+  const { primary, tools, admin } = useMemo(() => visibleNavItems(user), [user])
+  const isMapPage = pathname === '/map'
 
   useEffect(() => {
     if (loading || previous.current === pathname) return
@@ -47,21 +47,9 @@ export default function AppLayout() {
         user={user}
         authLoading={loading}
         loggingOut={loggingOut}
-        mainItems={main}
+        primaryItems={primary}
+        toolItems={tools}
         adminItems={admin}
-        drawerOpen={drawerOpen}
-        onOpenDrawer={() => setDrawerOpen(true)}
-        onSignOut={() => { void signOut() }}
-      />
-
-      <MobileNavDrawer
-        open={drawerOpen}
-        user={user}
-        mainItems={main}
-        adminItems={admin}
-        loggingOut={loggingOut}
-        onOpen={() => setDrawerOpen(true)}
-        onClose={() => setDrawerOpen(false)}
         onSignOut={() => { void signOut() }}
       />
 
@@ -81,9 +69,16 @@ export default function AppLayout() {
         </Alert>
       )}
 
-      <Box component="main">
+      <Box
+        component="main"
+        sx={{
+          pb: isMapPage ? 0 : { xs: 'calc(56px + env(safe-area-inset-bottom))', md: 0 },
+        }}
+      >
         <Outlet />
       </Box>
+
+      <MobileBottomNav items={primary} />
 
       {user?.isAdmin && (
         <Suspense fallback={null}>

@@ -6,7 +6,12 @@ const Activity = lazy(() => import('../pages/Activity'))
 export default function ActivityWidget() {
   const [open, setOpen] = useState(false)
   return (
-    <Box sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: theme => theme.zIndex.drawer + 1 }}>
+    <Box sx={{
+      position: 'fixed',
+      right: 16,
+      bottom: { xs: 'calc(72px + env(safe-area-inset-bottom))', md: 16 },
+      zIndex: theme => theme.zIndex.drawer + 1,
+    }}>
       {open && (
         <Paper
           elevation={6}

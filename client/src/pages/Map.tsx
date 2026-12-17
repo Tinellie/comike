@@ -215,7 +215,7 @@ export default function Map() {
   return (
     <Box sx={{
       position: 'relative', display: 'flex', flexDirection: 'column',
-      height: { xs: 'calc(100dvh - 56px)', sm: 'calc(100dvh - 64px)' },
+      height: { xs: 'calc(100dvh - 108px - env(safe-area-inset-bottom))', md: 'calc(100dvh - 56px)' },
     }}>
       <Stack direction="row" spacing={1} sx={{ position: 'absolute', top: 16, right: 16, zIndex: 1 }}>
         {user?.isAdmin && <Button size="small" variant="contained" onClick={() => { void recalculateTransforms() }}
