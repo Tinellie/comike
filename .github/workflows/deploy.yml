@@ -136,6 +136,9 @@ jobs:
           script: |
             set -eu
             cd /opt/comike
+            rm -f backups/*.partial
+            docker image prune -a -f || true
+            df -h .
             git diff --quiet
             git diff --cached --quiet
             git fetch origin "$DEPLOY_COMMIT"
