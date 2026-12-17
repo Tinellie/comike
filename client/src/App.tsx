@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
-import Layout from './components/Layout'
+import AppLayout from './layout/AppLayout'
 import Home from './pages/Home'
 import Map from './pages/Map'
 import Plan from './pages/Plan'
@@ -14,7 +14,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 export default function App() {
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route element={<AppLayout />}>
         <Route index element={<Home />} />
         <Route path="map" element={<Map />} />
         <Route path="plan" element={<Plan />} />
