@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, CircularProgress, Popover, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Button, CircularProgress, Drawer, Popover, Stack, TextField, Typography, useMediaQuery, useTheme } from '@mui/material'
 import type { BoothListItem } from './api'
 import { saveBoothFavorite } from './api'
 import type { BoothLinkField } from './BoothMedia'
@@ -20,6 +20,8 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
   onClose: () => void
 }) {
   const { refresh: refreshShinagaki } = useShinagaki()
+  const theme = useTheme()
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const [colours, setColours] = useState<string[]>([])
   const [paletteLoading, setPaletteLoading] = useState(true)
   const [paletteAttempt, setPaletteAttempt] = useState(0)
@@ -108,10 +110,15 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
     if (await saveMemo() && !failures.current.size) onClose()
   }
 
-  return <Popover open anchorEl={anchor} onClose={() => { void close() }}
-    anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+  const content = (
     <Stack role="dialog" aria-label={`${booth.circle_name} 操作面板`} spacing={1.5}
-      sx={{ p: 2, width: 420, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box' }}>
+      sx={{
+        p: 2,
+        pb: isMobile ? 'calc(16px + env(safe-area-inset-bottom))' : 2,
+        width: isMobile ? '100%' : 420,
+        maxWidth: isMobile ? '100%' : 'calc(100vw - 32px)',
+        boxSizing: 'border-box',
+      }}>
       <Typography variant="subtitle2">{booth.circle_name}</Typography>
 
       <ColourSelector
@@ -128,8 +135,8 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
       <TextField
         label="Memo"
         multiline
-        minRows={4}
-        maxRows={12}
+        minRows={isMobile ? 3 : 4}
+        maxRows={10}
         value={memo}
         onChange={event => { setMemo(event.target.value); setSaved(false) }}
         onBlur={() => { void saveMemo() }}
@@ -149,10 +156,30 @@ export default function BoothEditor({ booth, anchor, isAdmin, onChange, onClose 
         {pending > 0
           ? <CircularProgress size={18} aria-label="正在保存" />
           : <Typography variant="caption" color="text.secondary">{saved ? '已保存' : '颜色即时保存，Memo 失焦保存'}</Typography>}
-        <Button size="small" disabled={pending > 0} onMouseDown={event => event.preventDefault()} onClick={() => { void close() }}>
+        <Button size="small" variant={isMobile ? 'contained' : 'text'} disabled={pending > 0} onMouseDown={event => event.preventDefault()} onClick={() => { void close() }}>
           完成
         </Button>
       </Stack>
     </Stack>
-  </Popover>
+  )
+
+  if (isMobile) {
+    return (
+      <Drawer
+        anchor="bottom"
+        open
+        onClose={() => { void close() }}
+        slotProps={{ paper: { sx: { borderRadius: '16px 16px 0 0' } } }}
+      >
+        {content}
+      </Drawer>
+    )
+  }
+
+  return (
+    <Popover open anchorEl={anchor} onClose={() => { void close() }}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+      {content}
+    </Popover>
+  )
 }

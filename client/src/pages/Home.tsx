@@ -1,5 +1,5 @@
-import BoothList from '../booths/BoothList'
+import BoothCatalog from '../booths/list/BoothCatalog'
 
 export default function Home() {
-  return <BoothList />
+  return <BoothCatalog />
 }

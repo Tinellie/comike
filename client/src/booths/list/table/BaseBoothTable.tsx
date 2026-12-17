@@ -8,6 +8,7 @@ export interface BaseBoothTableProps {
   minWidth: number
   minRowHeight?: number
   compact?: boolean
+  stickyHeader?: boolean
   head: ReactNode
   children: ReactNode
   empty?: boolean
@@ -21,25 +22,27 @@ export default function BaseBoothTable({
   minWidth,
   minRowHeight = 112,
   compact = false,
+  stickyHeader = false,
   head,
   children,
   empty = false,
   emptyMessage = '没有符合条件的社团',
   tableSx,
 }: BaseBoothTableProps) {
-  return <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
+  return <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto', borderRadius: 1.5 }}>
     <Table aria-label={ariaLabel} sx={[{
       display: 'block', minWidth,
       '& thead, & tbody': { display: 'block' },
+      ...(stickyHeader && { '& thead': { position: 'sticky', top: 0, zIndex: 2 } }),
       '& tr': {
         display: 'grid', gridTemplateColumns: gridColumns,
         justifyContent: 'space-around', borderBottom: 1, borderColor: 'divider',
       },
       '& td, & th': { boxSizing: 'border-box', minWidth: 0, borderBottom: 0 },
-      '& td': { py: compact ? 0.5 : 0.5, px: compact ? 0.75 : 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' },
+      '& td': { py: compact ? 0.5 : 0.75, px: compact ? 0.75 : 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' },
       '& tbody tr': { minHeight: minRowHeight },
-      '& thead tr': { bgcolor: 'grey.50', alignItems: 'center' },
-      '& th': { py: compact ? 0.75 : 1, px: compact ? 0.75 : 1, whiteSpace: 'nowrap' },
+      '& thead tr': { bgcolor: 'grey.50', alignItems: 'center', minHeight: 42 },
+      '& th': { py: 0.75, px: compact ? 0.75 : 1, whiteSpace: 'nowrap' },
     }, ...(Array.isArray(tableSx) ? tableSx : tableSx ? [tableSx] : [])]}>
       {head}
       <TableBody>
