@@ -7,37 +7,61 @@ import type { HubData, PlanSharePermission } from '../hub/api'
 import ReceivedShareGrid from '../hub/ReceivedShareGrid'
 import SentShareList from '../hub/SentShareList'
 
+const hubCache = new Map<string, HubData>()
+
 export default function Hub() {
   const { user, loading: authLoading } = useAuth()
-  const [data, setData] = useState<HubData | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{ userId: string; data: HubData; error: string | null } | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!user) return
+    const userId = user.id
     const controller = new AbortController()
     void fetchHubData(controller.signal).then(result => {
       if (!controller.signal.aborted) {
-        setData(result)
-        setError(null)
+        hubCache.set(userId, result)
+        setLoaded({ userId, data: result, error: null })
       }
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : 'Hub 读取失败')
+        const message = reason instanceof Error ? reason.message : 'Hub 读取失败'
+        setLoaded(previous => ({
+          userId,
+          data: (previous?.userId === userId ? previous.data : null) ?? hubCache.get(userId) ?? { received: [], sent: [] },
+          error: message,
+        }))
       }
     })
     return () => controller.abort()
   }, [user])
 
+  const data = user
+    ? ((loaded?.userId === user.id ? loaded.data : null) ?? hubCache.get(user.id) ?? null)
+    : null
+  const error = user && loaded?.userId === user.id ? loaded.error : null
+
+  function setUserData(updater: (previous: HubData) => HubData) {
+    if (!user) return
+    const userId = user.id
+    setLoaded(previous => {
+      const base = (previous?.userId === userId ? previous.data : null) ?? hubCache.get(userId)
+      if (!base) return previous
+      const next = updater(base)
+      hubCache.set(userId, next)
+      return { userId, data: next, error: null }
+    })
+  }
+
   async function handleRemoveReceived(shareToken: string) {
     if (!data) return
     const prev = data.received
     setActionError(null)
-    setData({ ...data, received: prev.filter(item => item.shareToken !== shareToken) })
+    setUserData(current => ({ ...current, received: current.received.filter(item => item.shareToken !== shareToken) }))
     try {
       await removeReceivedShare(shareToken)
     } catch (reason) {
-      setData(current => current ? { ...current, received: prev } : current)
+      setUserData(current => ({ ...current, received: prev }))
       setActionError(reason instanceof Error ? reason.message : '移除记录失败')
     }
   }
@@ -49,18 +73,18 @@ export default function Hub() {
     if (!data) return
     const prev = data.sent
     setActionError(null)
-    setData({
-      ...data,
-      sent: prev.map(item => item.id === shareId ? { ...item, ...patch } : item),
-    })
+    setUserData(current => ({
+      ...current,
+      sent: current.sent.map(item => item.id === shareId ? { ...item, ...patch } : item),
+    }))
     try {
       const updated = await updatePlanShare(shareId, patch)
-      setData(current => current ? {
+      setUserData(current => ({
         ...current,
         sent: current.sent.map(item => item.id === shareId ? updated : item),
-      } : current)
+      }))
     } catch (reason) {
-      setData(current => current ? { ...current, sent: prev } : current)
+      setUserData(current => ({ ...current, sent: prev }))
       setActionError(reason instanceof Error ? reason.message : '更新分享失败')
     }
   }
@@ -69,11 +93,11 @@ export default function Hub() {
     if (!data) return
     const prev = data.sent
     setActionError(null)
-    setData({ ...data, sent: prev.filter(item => item.id !== shareId) })
+    setUserData(current => ({ ...current, sent: current.sent.filter(item => item.id !== shareId) }))
     try {
       await deletePlanShare(shareId)
     } catch (reason) {
-      setData(current => current ? { ...current, sent: prev } : current)
+      setUserData(current => ({ ...current, sent: prev }))
       setActionError(reason instanceof Error ? reason.message : '删除分享失败')
     }
   }

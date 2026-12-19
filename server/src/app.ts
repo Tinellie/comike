@@ -448,9 +448,14 @@ export function createApp({
   })
 
   if (clientDirectory && existsSync(join(clientDirectory, 'index.html'))) {
-    app.use(express.static(clientDirectory))
+    app.use('/assets', express.static(join(clientDirectory, 'assets'), { maxAge: '1y', immutable: true }))
+    app.use(express.static(clientDirectory, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache')
+      },
+    }))
     app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
-      res.sendFile(join(clientDirectory, 'index.html'))
+      res.set('Cache-Control', 'no-cache').sendFile(join(clientDirectory, 'index.html'))
     })
   }
 

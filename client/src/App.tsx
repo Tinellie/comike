@@ -1,15 +1,16 @@
-import { lazy, Suspense } from 'react'
+import { lazy } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import AppLayout from './layout/AppLayout'
-import Home from './pages/Home'
-import Hub from './pages/Hub'
-import Map from './pages/Map'
-import Plan from './pages/Plan'
-import Preview from './pages/Preview'
-import Crawler from './pages/Crawler'
-import Login from './pages/Login'
 import AdminRoute from './auth/AdminRoute'
-import Import from './pages/Import'
+
+const Home = lazy(() => import('./pages/Home'))
+const Map = lazy(() => import('./pages/Map'))
+const Plan = lazy(() => import('./pages/Plan'))
+const Hub = lazy(() => import('./pages/Hub'))
+const Preview = lazy(() => import('./pages/Preview'))
+const Crawler = lazy(() => import('./pages/Crawler'))
+const Login = lazy(() => import('./pages/Login'))
+const Import = lazy(() => import('./pages/Import'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 
 export default function App() {
@@ -28,7 +29,7 @@ export default function App() {
         <Route element={<AdminRoute />}>
           <Route path="preview" element={<Preview />} />
           <Route path="crawler" element={<Crawler />} />
-          <Route path="dashboard" element={<Suspense fallback={null}><Dashboard /></Suspense>} />
+          <Route path="dashboard" element={<Dashboard />} />
         </Route>
         <Route path="activity" element={<Navigate to="/" replace />} />
         <Route path="login" element={<Login />} />
