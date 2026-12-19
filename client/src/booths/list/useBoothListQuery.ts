@@ -35,7 +35,7 @@ export function useBoothListQuery(params: BoothListQueryParams) {
   const requestRef = useRef<AbortController | null>(null)
   const inFlightRef = useRef(false)
 
-  const query = new URLSearchParams({ eventId, sort, direction, limit: '40' })
+  const query = new URLSearchParams({ eventId, sort, direction, limit: '20' })
   if (favoritesOnly) query.set('favoritesOnly', 'true')
   if (search.trim()) query.set('search', search.trim())
   if (days !== null) query.set('days', days.join(','))

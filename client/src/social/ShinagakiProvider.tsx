@@ -12,7 +12,7 @@ export default function ShinagakiProvider({ children }: { children: ReactNode })
   const scope = JSON.stringify([userId, eventId])
   const pending = useRef<{ scope: string; controller: AbortController; task: Promise<void>; dirty: boolean } | null>(null)
   const refresh = useCallback((): Promise<void> => {
-    if (!userId) return Promise.resolve()
+    if (!userId || !eventId) return Promise.resolve()
     if (pending.current?.scope === scope) {
       pending.current.dirty = true
       return pending.current.task
@@ -20,7 +20,7 @@ export default function ShinagakiProvider({ children }: { children: ReactNode })
     const controller = new AbortController()
     const entry = { scope, controller, task: Promise.resolve(), dirty: false }
     pending.current = entry
-    const query = eventId ? `?eventId=${encodeURIComponent(eventId)}` : ''
+    const query = `?eventId=${encodeURIComponent(eventId)}`
     entry.task = (async () => {
       do {
         entry.dirty = false
