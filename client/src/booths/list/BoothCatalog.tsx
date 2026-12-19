@@ -6,46 +6,44 @@ import { useAuth } from '../../auth/context'
 import BoothListView from './BoothListView'
 import BoothSearchBar from './BoothSearchBar'
 
-function BoothCatalogContent() {
-  const { user } = useAuth()
-  const [options, setOptions] = useState<BoothOptions | null>(null)
-  const [eventId, setEventId] = useState('')
-  const [favoritesOnly, setFavoritesOnly] = useState(Boolean(user))
-  const [error, setError] = useState<string | null>(null)
-  const [retry, setRetry] = useState(0)
+const optionsCache = new Map<string, BoothOptions>()
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void readBoothApi<BoothOptions>(`/options${eventId ? `?eventId=${eventId}` : ''}`, controller.signal)
-      .then(result => {
-        if (!controller.signal.aborted) {
-          setOptions(result)
-          setError(null)
-        }
-      })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
-          console.error('Booth options failed:', reason)
-          setError(reason instanceof Error ? reason.message : '筛选项加载失败')
-        }
-      })
-    return () => controller.abort()
-  }, [eventId, retry])
+function readCachedOptions(userKey: string | null, eventId: string): BoothOptions | null {
+  if (userKey && optionsCache.has(`${userKey}:${eventId}`)) {
+    return optionsCache.get(`${userKey}:${eventId}`)!
+  }
+  return optionsCache.get(`pending:${eventId}`) ?? null
+}
 
-  const eventControl = Boolean(options?.events.length) && (
+function BoothCatalogContent({
+  userId,
+  isAdmin,
+  authLoading,
+  prefetchedOptions,
+  prefetchedError,
+  onEventChange,
+  onRetry,
+}: {
+  userId: string | undefined
+  isAdmin: boolean
+  authLoading: boolean
+  prefetchedOptions: BoothOptions | null
+  prefetchedError: string | null
+  onEventChange: (nextEventId: string) => void
+  onRetry: () => void
+}) {
+  const [favoritesOnly, setFavoritesOnly] = useState(Boolean(userId))
+
+  const eventControl = Boolean(prefetchedOptions?.events.length) && (
     <TextField
       select
       size="small"
       aria-label="活动"
-      value={options?.event?.eventId ?? ''}
+      value={prefetchedOptions?.event?.eventId ?? ''}
       sx={{ minWidth: 100, '& .MuiInputBase-input': { py: 0.75, fontSize: '0.875rem' } }}
-      onChange={event => {
-        setOptions(null)
-        setError(null)
-        setEventId(event.target.value)
-      }}
+      onChange={event => onEventChange(event.target.value)}
     >
-      {options?.events.map(event => (
+      {prefetchedOptions?.events.map(event => (
         <MenuItem key={event.eventId} value={event.eventId}>
           {event.shortName ?? `C${event.comiket}`}
         </MenuItem>
@@ -53,12 +51,14 @@ function BoothCatalogContent() {
     </TextField>
   )
 
+  const ready = !authLoading && Boolean(prefetchedOptions)
+
   return (
     <Box sx={{ maxWidth: 1680, mx: 'auto', p: { xs: 1.5, md: 2.5 } }}>
-      {!options?.event && (
+      {(!ready || !prefetchedOptions?.event) && (
         <BoothSearchBar
-          userId={user?.id}
-          isAdmin={Boolean(user?.isAdmin)}
+          userId={userId}
+          isAdmin={isAdmin}
           favoritesOnly={favoritesOnly}
           onFavoritesOnlyChange={setFavoritesOnly}
           eventControl={eventControl}
@@ -68,29 +68,29 @@ function BoothCatalogContent() {
         />
       )}
 
-      {error && (
+      {prefetchedError && (
         <Alert severity="error" sx={{ mb: 2 }} action={
-          <Button size="small" onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>
+          <Button size="small" onClick={onRetry}>重试</Button>
         }>
-          {error}
+          {prefetchedError}
         </Alert>
       )}
-      {!options && !error && <CircularProgress aria-label="加载活动和筛选项" size={24} />}
-      {options?.warnings.map(warning => (
+      {!ready && !prefetchedError && <CircularProgress aria-label="加载活动和筛选项" size={24} />}
+      {prefetchedOptions?.warnings.map(warning => (
         <Alert key={warning} severity="warning" sx={{ mb: 1.5 }}>{warning}</Alert>
       ))}
 
-      {options && (options.event ? (
+      {ready && prefetchedOptions && (prefetchedOptions.event ? (
         <BoothListView
-          key={options.event.eventId}
-          options={options}
+          key={prefetchedOptions.event.eventId}
+          options={prefetchedOptions}
           eventControl={eventControl}
           favoritesOnly={favoritesOnly}
           onFavoritesOnlyChange={setFavoritesOnly}
         />
       ) : (
         <Alert severity="info">
-          {user?.isAdmin ? '数据库中还没有 booth 数据，请先在 Crawler 页面采集。' : '暂无活动数据。'}
+          {isAdmin ? '数据库中还没有 booth 数据，请先在 Crawler 页面采集。' : '暂无活动数据。'}
         </Alert>
       ))}
     </Box>
@@ -99,11 +99,65 @@ function BoothCatalogContent() {
 
 export default function BoothCatalog() {
   const { user, loading } = useAuth()
-  return loading
-    ? (
-      <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-        <CircularProgress aria-label="加载登录状态" size={24} />
-      </Box>
-    )
-    : <BoothCatalogContent key={user?.id ?? 'anonymous'} />
+  const [eventId, setEventId] = useState('')
+  const [retry, setRetry] = useState(0)
+  const userKey = loading ? null : (user?.id ?? 'anonymous')
+  const cacheKey = userKey ? `${userKey}:${eventId}` : `pending:${eventId}`
+
+  const [fetched, setFetched] = useState<{ key: string; options: BoothOptions | null; error: string | null }>(() => {
+    const cached = readCachedOptions(null, '')
+    return cached ? { key: 'pending:', options: cached, error: null } : { key: '', options: null, error: null }
+  })
+
+  useEffect(() => {
+    const cached = readCachedOptions(userKey, eventId)
+    if (cached && retry === 0) return
+
+    const controller = new AbortController()
+    const requestKey = cacheKey
+    void readBoothApi<BoothOptions>(`/options${eventId ? `?eventId=${eventId}` : ''}`, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return
+        optionsCache.set(requestKey, result)
+        if (result.event?.eventId) {
+          optionsCache.set(`${userKey ?? 'pending'}:${result.event.eventId}`, result)
+        }
+        setFetched({ key: requestKey, options: result, error: null })
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        console.error('Booth options failed:', reason)
+        setFetched({
+          key: requestKey,
+          options: null,
+          error: reason instanceof Error ? reason.message : '筛选项加载失败',
+        })
+      })
+    return () => controller.abort()
+  }, [userKey, cacheKey, eventId, retry])
+
+  const options = readCachedOptions(userKey, eventId)
+    ?? (fetched.key === cacheKey || fetched.key === `pending:${eventId}` ? fetched.options : null)
+  const error = fetched.key === cacheKey || fetched.key === `pending:${eventId}` ? fetched.error : null
+
+  return (
+    <BoothCatalogContent
+      key={user?.id ?? 'anonymous'}
+      userId={user?.id}
+      isAdmin={Boolean(user?.isAdmin)}
+      authLoading={loading}
+      prefetchedOptions={options}
+      prefetchedError={error}
+      onEventChange={nextEventId => {
+        setEventId(nextEventId)
+        setRetry(0)
+      }}
+      onRetry={() => {
+        optionsCache.delete(cacheKey)
+        optionsCache.delete(`pending:${eventId}`)
+        setFetched({ key: '', options: null, error: null })
+        setRetry(value => value + 1)
+      }}
+    />
+  )
 }

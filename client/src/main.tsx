@@ -16,6 +16,31 @@ const theme = createTheme({
     primary: { main: '#1976d2' },
     background: { default: '#ffffff' },
   },
+  components: {
+    MuiLinearProgress: {
+      styleOverrides: {
+        root: {
+          overflow: 'hidden',
+          '@keyframes smoothLinearSlide': {
+            '0%': { transform: 'translateX(-100%)' },
+            '100%': { transform: 'translateX(250%)' },
+          },
+        },
+        indeterminate: {
+          '& .MuiLinearProgress-bar1': {
+            width: '40%',
+            left: 0,
+            right: 'auto',
+            animation: 'smoothLinearSlide 1.15s linear infinite',
+            willChange: 'transform',
+          },
+          '& .MuiLinearProgress-bar2': {
+            display: 'none',
+          },
+        },
+      },
+    },
+  },
 })
 
 const root = document.getElementById('root')

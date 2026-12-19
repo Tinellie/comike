@@ -225,7 +225,7 @@ export function boothRouter(store: BoothStore, mediaRoot: string,
       res.status(400).json({ message: '图片路径无效' })
       return
     }
-    res.set({ 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' })
+    res.set({ 'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800', 'X-Content-Type-Options': 'nosniff' })
     res.sendFile(join(mediaRoot, 'booths', req.params.edition, req.params.name), error => {
       if (!error) return
       if (res.headersSent || res.destroyed) { next(error); return }

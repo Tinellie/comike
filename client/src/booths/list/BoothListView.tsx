@@ -42,6 +42,7 @@ export default function BoothListView({
 
   const genreText = useGenreText(true, options)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [sort, setSort] = useState<BoothSortColumn>('location')
   const [direction, setDirection] = useState<SortDirection>('asc')
   const [days, setDays] = useState<string[] | null>(null)
@@ -63,7 +64,7 @@ export default function BoothListView({
     userId: user?.id,
     isLoggedIn: Boolean(user),
     favoritesOnly,
-    search,
+    search: debouncedSearch,
     sort,
     direction,
     days,
@@ -72,6 +73,16 @@ export default function BoothListView({
     colours,
     colourRevision,
   })
+
+  useEffect(() => {
+    const trimmed = search.trim()
+    if (!trimmed || trimmed === debouncedSearch.trim()) return
+    const timer = window.setTimeout(() => {
+      resetPage()
+      setDebouncedSearch(search)
+    }, 200)
+    return () => window.clearTimeout(timer)
+  }, [search, debouncedSearch, resetPage])
 
   const colourFilterActive = colours !== null && availableColours.some(colour => !colours.includes(colour))
   const locationFilterActive = days !== null || halls !== null
@@ -87,6 +98,7 @@ export default function BoothListView({
   function clearAllFilters() {
     resetPage()
     setSearch('')
+    setDebouncedSearch('')
     setDays(null)
     setHalls(null)
     setGenres(null)
@@ -107,8 +119,11 @@ export default function BoothListView({
       eventControl={eventControl}
       search={search}
       onSearchChange={value => {
-        if (value.trim() !== search.trim()) resetPage()
         setSearch(value)
+        if (!value.trim() && debouncedSearch.trim()) {
+          resetPage()
+          setDebouncedSearch('')
+        }
       }}
     />
 

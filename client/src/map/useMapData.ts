@@ -13,6 +13,55 @@ import { recordActivity } from '../activity'
 
 const noFavorites: MapFavorite[] = []
 
+interface StaticMapCache {
+  data: OsmMapData
+  halls: MapHall[]
+  transforms: HallTransforms
+}
+
+let cachedStaticMap: StaticMapCache | null = null
+let cachedDays: BoothDays | null = null
+const mapDataCache = new Map<string, MapBoothData>()
+
+function parseMapInWorker(
+  osmText: string,
+  finalData: unknown,
+  transformData: unknown,
+  signal: AbortSignal,
+): Promise<StaticMapCache> {
+  if (typeof Worker === 'undefined') {
+    const data = parseOsm(osmText)
+    const halls = parseHalls(finalData)
+    const transforms = parseHallTransforms(transformData, halls)
+    return Promise.resolve({ data, halls, transforms })
+  }
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./mapParseWorker.ts', import.meta.url), { type: 'module' })
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort)
+      worker.terminate()
+    }
+    const onAbort = () => {
+      cleanup()
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    worker.onmessage = (event: MessageEvent<{ ok: true; data: OsmMapData; halls: MapHall[]; transforms: HallTransforms } | { ok: false; message: string }>) => {
+      cleanup()
+      if (event.data.ok) {
+        resolve({ data: event.data.data, halls: event.data.halls, transforms: event.data.transforms })
+      } else {
+        reject(new Error(event.data.message))
+      }
+    }
+    worker.onerror = event => {
+      cleanup()
+      reject(new Error(event.message || '地图数据解析失败'))
+    }
+    worker.postMessage({ osmText, finalData, transformData })
+  })
+}
+
 interface Options {
   userId?: string
   isAdmin: boolean
@@ -20,14 +69,14 @@ interface Options {
 }
 
 export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
-  const [data, setData] = useState<OsmMapData | null>(null)
+  const [data, setData] = useState<OsmMapData | null>(() => cachedStaticMap?.data ?? null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const [halls, setHalls] = useState<MapHall[]>([])
-  const [transforms, setTransforms] = useState<HallTransforms | null>(null)
+  const [halls, setHalls] = useState<MapHall[]>(() => cachedStaticMap?.halls ?? [])
+  const [transforms, setTransforms] = useState<HallTransforms | null>(() => cachedStaticMap?.transforms ?? null)
   const [saving, setSaving] = useState(false)
-  const [options, setOptions] = useState<BoothDays | null>(null)
-  const [weekday, setWeekday] = useState('')
+  const [options, setOptions] = useState<BoothDays | null>(() => cachedDays)
+  const [weekday, setWeekday] = useState(() => cachedDays?.days[0]?.weekday ?? '')
   const [circles, setCircles] = useState<Detail[]>([])
   const [selected, setSelected] = useState<Detail | null>(null)
   const [vacancy, setVacancy] = useState<MapVacancy | null>(null)
@@ -35,7 +84,15 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
   const [lookingUp, setLookingUp] = useState(false)
   const [dayAttempt, setDayAttempt] = useState(0)
   const [mapAttempt, setMapAttempt] = useState(0)
-  const [preload, setPreload] = useState<{ eventId: string; weekday: string; data: MapBoothData } | null>(null)
+  const [preload, setPreload] = useState<{ eventId: string; weekday: string; data: MapBoothData } | null>(() => {
+    const initialEvent = cachedDays?.event?.eventId
+    const initialDay = cachedDays?.days[0]?.weekday
+    if (initialEvent && initialDay) {
+      const hit = mapDataCache.get(`${initialEvent}:${initialDay}`)
+      if (hit) return { eventId: initialEvent, weekday: initialDay, data: hit }
+    }
+    return null
+  })
   const [preloadError, setPreloadError] = useState<string | null>(null)
   const [favoriteAttempt, setFavoriteAttempt] = useState(0)
   const [favorites, setFavorites] = useState<{
@@ -46,7 +103,8 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
   const favoriteScope = JSON.stringify([userId, eventId, weekday])
   const personal = userId && favorites?.scope === favoriteScope ? favorites : null
   const highlights = useMemo(() => favoriteHighlights(halls, personal?.items ?? noFavorites), [halls, personal])
-  const boothData = preload?.eventId === eventId && preload?.weekday === weekday ? preload.data : null
+  const boothData = (preload?.eventId === eventId && preload?.weekday === weekday ? preload.data : null)
+    ?? (eventId && weekday ? (mapDataCache.get(`${eventId}:${weekday}`) ?? null) : null)
   const lookup = useRef<AbortController | null>(null)
   const lastHit = useRef<{ hit: MapBoothHit; suffix?: RouteListBooth['suffix'] } | null>(null)
   const locationLookup = useMemo(() => new MapBoothLookup(eventId ?? '', weekday), [eventId, weekday])
@@ -54,11 +112,13 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
   useEffect(() => () => locationLookup.dispose(), [locationLookup])
 
   useEffect(() => {
+    if (cachedDays && dayAttempt === 0) return
     const controller = new AbortController()
     void readBoothApi<BoothDays>('/days', controller.signal).then(result => {
       if (controller.signal.aborted) return
+      cachedDays = result
       setOptions(result)
-      setWeekday(result.days[0]?.weekday ?? '')
+      setWeekday(previous => previous || (result.days[0]?.weekday ?? ''))
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return
       console.error('Map day options failed:', reason)
@@ -69,10 +129,13 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
 
   useEffect(() => {
     if (!eventId || !weekday) return
+    const key = `${eventId}:${weekday}`
+    if (mapDataCache.has(key) && mapAttempt === 0) return
     const controller = new AbortController()
     const query = new URLSearchParams({ eventId, weekday })
     void readBoothApi<MapBoothData>(`/map-data?${query}`, controller.signal).then(next => {
       if (controller.signal.aborted) return
+      mapDataCache.set(key, next)
       setPreload({ eventId, weekday, data: next })
       setPreloadError(null)
     }).catch((reason: unknown) => {
@@ -98,6 +161,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
   }, [userId, eventId, weekday, favoriteScope, favoriteAttempt])
 
   useEffect(() => {
+    if (cachedStaticMap && attempt === 0) return
     const controller = new AbortController()
     let active = true
     async function load() {
@@ -113,17 +177,16 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
         const [osmText, finalData, transformData] = await Promise.all([
           response.text(), finalResponse.json(), transformResponse.json(),
         ])
-        const map = parseOsm(osmText)
-        const loadedHalls = parseHalls(finalData)
-        const loadedTransforms = parseHallTransforms(transformData, loadedHalls)
+        const parsed = await parseMapInWorker(osmText, finalData, transformData, controller.signal)
         if (active) {
-          for (const warning of map.warnings) console.warn('OSM geometry:', warning)
-          setData(map)
-          setHalls(loadedHalls)
-          setTransforms(loadedTransforms)
+          cachedStaticMap = parsed
+          for (const warning of parsed.data.warnings) console.warn('OSM geometry:', warning)
+          setData(parsed.data)
+          setHalls(parsed.halls)
+          setTransforms(parsed.transforms)
         }
       } catch (reason) {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           console.error('OSM map loading failed:', reason)
           setError(reason instanceof Error ? reason.message : 'OSM 地图加载失败')
         }
@@ -199,6 +262,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
     }
     if (saving) return
     if (!data) {
+      cachedStaticMap = null
       setError(null)
       setAttempt(value => value + 1)
       return
@@ -214,6 +278,9 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
       })
       if (!response.ok) throw new Error(`Hall 变换保存失败（HTTP ${response.status}）`)
       setTransforms(recalculated.transforms)
+      if (cachedStaticMap) {
+        cachedStaticMap = { ...cachedStaticMap, transforms: recalculated.transforms }
+      }
       setError(null)
     } catch (reason) {
       console.error('Hall transform recalculation/save failed:', reason)
@@ -228,6 +295,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
     if (options?.event && weekday && lastHit.current) {
       void selectBooth(lastHit.current.hit, lastHit.current.suffix)
     } else {
+      cachedDays = null
       setDayAttempt(value => value + 1)
     }
   }
@@ -236,7 +304,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
     data,
     error,
     setError,
-    retryMap: () => { setError(null); setAttempt(value => value + 1) },
+    retryMap: () => { cachedStaticMap = null; setError(null); setAttempt(value => value + 1) },
     halls,
     transforms,
     saving,
@@ -247,7 +315,11 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
     changeDay,
     boothData,
     preloadError,
-    retryPreload: () => { setPreloadError(null); setMapAttempt(value => value + 1) },
+    retryPreload: () => {
+      if (eventId && weekday) mapDataCache.delete(`${eventId}:${weekday}`)
+      setPreloadError(null)
+      setMapAttempt(value => value + 1)
+    },
     favoriteScope,
     favorites: personal?.items ?? noFavorites,
     favoritesLoaded: Boolean(personal),

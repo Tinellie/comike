@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Box, Button } from '@mui/material'
+import { Alert, Box, Button, LinearProgress } from '@mui/material'
 import { Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import { useGenreSettings } from '../genres/context'
@@ -128,7 +128,9 @@ export default function AppLayout() {
           pb: isMapPage ? 0 : { xs: 'calc(56px + env(safe-area-inset-bottom))', md: 0 },
         }}
       >
-        <Outlet context={outletContext} />
+        <Suspense fallback={<LinearProgress aria-label="加载页面" sx={{ height: 2 }} />}>
+          <Outlet context={outletContext} />
+        </Suspense>
       </Box>
 
       <MobileBottomNav items={primary} hidden={chromeHidden} />

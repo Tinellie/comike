@@ -14,8 +14,11 @@ export default function Map() {
   const { user } = useAuth()
   const { chromeHidden, hideChrome, showChrome } = useOutletContext<AppLayoutOutletContext>()
   const isAdmin = Boolean(user?.isAdmin)
-  const { refresh: refreshShinagaki } = useShinagaki()
+  const { setEventId: setShinagakiEventId, refresh: refreshShinagaki } = useShinagaki()
   const map = useMapData({ userId: user?.id, isAdmin, refreshShinagaki })
+  useEffect(() => {
+    if (map.eventId) setShinagakiEventId(map.eventId)
+  }, [map.eventId, setShinagakiEventId])
   const [hintVisible, setHintVisible] = useState(false)
   const hintTimer = useRef<number | undefined>(undefined)
   const collapsedAt = useRef(0)

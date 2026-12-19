@@ -96,7 +96,17 @@ export default function ComiketMap({
   const tooltipRef = useRef<BoothHoverHandle | null>(null)
   const [pdfVisible, setPdfVisible] = useState(false)
   const [boothImagesEnabled, setBoothImagesEnabled] = useState(true)
-  const boothImages = useMapBoothImages(eventId, weekday, boothImagesEnabled)
+  const [boothImagesReady, setBoothImagesReady] = useState(false)
+  useEffect(() => {
+    if (!boothData) return
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(() => setBoothImagesReady(true), { timeout: 600 })
+      return () => cancelIdleCallback(id)
+    }
+    const timer = window.setTimeout(() => setBoothImagesReady(true), 150)
+    return () => window.clearTimeout(timer)
+  }, [boothData])
+  const boothImages = useMapBoothImages(eventId, weekday, boothImagesEnabled && boothImagesReady)
   const boothImageState = useRef({ rows: boothImages.rows, reportError: boothImages.reportError })
   const [routesVisible, setRoutesVisible] = useState(false)
   const routesState = useRef(routesVisible)
@@ -112,6 +122,13 @@ export default function ComiketMap({
   const [routeLoad, setRouteLoad] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [routeLoadError, setRouteLoadError] = useState<string | null>(null)
   const [routeAttempt, setRouteAttempt] = useState(0)
+  const routeFetchKey = `${favoriteScope}:${routeAttempt}`
+  const [fetchedRoute, setFetchedRoute] = useState<{
+    key: string
+    route: SavedRoute | null
+    hiddenStopKeys: string[]
+    error: string | null
+  } | null>(null)
   const [hasRoute, setHasRoute] = useState(false)
   const [recalculateScope, setRecalculateScope] = useState<string | null>(null)
   const [routeSaveErrors, setRouteSaveErrors] = useState<ReadonlyMap<string, RouteSaveError>>(() => new Map())
@@ -469,6 +486,34 @@ export default function ComiketMap({
   const isCurrentRouteScope = useEffectEvent((scope: string, owner: string) =>
     routeEnabled && favoriteScope === scope && userId === owner)
 
+  // Effect 1: Fetch saved route and hidden stops immediately in parallel with favorites/colours.
+  useEffect(() => {
+    if (!routeEnabled || !userId || !eventId || !weekday || hasUnsavedRoute()) return
+    const controller = new AbortController()
+    void (async () => {
+      const pending = routeSaves.current.get(favoriteScope)
+      if (pending) await pending
+      const [route, hiddenStopKeys] = await Promise.all([
+        readSavedRoute(userId, eventId, weekday, controller.signal),
+        fetchHiddenStopKeys(eventId, weekday, controller.signal).catch(() => [] as string[]),
+      ])
+      if (!controller.signal.aborted && isCurrentRouteScope(favoriteScope, userId)) {
+        setFetchedRoute({ key: routeFetchKey, route, hiddenStopKeys, error: null })
+      }
+    })().catch((reason: unknown) => {
+      if (controller.signal.aborted || !isCurrentRouteScope(favoriteScope, userId)) return
+      console.error('Map route loading failed:', reason)
+      setFetchedRoute({
+        key: routeFetchKey,
+        route: null,
+        hiddenStopKeys: [],
+        error: reason instanceof Error ? reason.message : '路线读取失败',
+      })
+    })
+    return () => controller.abort()
+  }, [routeEnabled, userId, eventId, weekday, favoriteScope, routeAttempt, routeFetchKey])
+
+  // Effect 2: Apply fetched route once favorites, colour config, and map geometry are all ready.
   useEffect(() => {
     setRecalculateScope(null)
     routeHistory.current = { entries: [], index: -1 }
@@ -481,38 +526,34 @@ export default function ComiketMap({
       setRouteLoad('idle')
       return
     }
-    if (!favoritesReady || !colourConfig) {
-      setRouteLoad('loading')
-      return
-    }
-    if (colourConfig.error) {
-      setRouteLoad('error')
-      setRouteLoadError('颜色配置加载失败，无法规划路线')
-      return
-    }
     if (hasUnsavedRoute()) {
       setRouteLoad('error')
       setRouteLoadError('当前路线尚未保存，请先重试保存。')
       return
     }
-    const controller = new AbortController()
-    setRouteLoad('loading')
-    void (async () => {
-      const pending = routeSaves.current.get(favoriteScope)
-      if (pending) await pending
-      const [route, hiddenStopKeys] = await Promise.all([
-        readSavedRoute(userId, eventId, weekday, controller.signal),
-        fetchHiddenStopKeys(eventId, weekday, controller.signal).catch(() => [] as string[]),
-      ])
-      if (!controller.signal.aborted && isCurrentRouteScope(favoriteScope, userId)) applyLoadedRoute(route, hiddenStopKeys)
-    })().catch((reason: unknown) => {
-      if (controller.signal.aborted || !isCurrentRouteScope(favoriteScope, userId)) return
-      console.error('Map route loading failed:', reason)
+    if (colourConfig?.error) {
+      setRouteLoad('error')
+      setRouteLoadError('颜色配置加载失败，无法规划路线')
+      return
+    }
+    const current = fetchedRoute?.key === routeFetchKey ? fetchedRoute : null
+    if (current?.error) {
+      setRouteLoad('error')
+      setRouteLoadError(current.error)
+      return
+    }
+    if (!current || !favoritesReady || !colourConfig) {
+      setRouteLoad('loading')
+      return
+    }
+    try {
+      applyLoadedRoute(current.route, current.hiddenStopKeys)
+    } catch (reason) {
+      console.error('Map route apply failed:', reason)
       setRouteLoad('error')
       setRouteLoadError(reason instanceof Error ? reason.message : '路线读取失败')
-    })
-    return () => controller.abort()
-  }, [routeEnabled, userId, eventId, weekday, favoriteScope, favoritesReady, colourConfig, routeAttempt, halls, transforms])
+    }
+  }, [routeEnabled, userId, eventId, weekday, favoriteScope, favoritesReady, colourConfig, fetchedRoute, routeFetchKey, halls, transforms])
 
   useEffect(() => {
     routePulsesState.current = routePulsesEnabled

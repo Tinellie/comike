@@ -326,6 +326,94 @@ function tagsOf(element: Element): Tags {
     .map(child => [attribute(child, 'k'), attribute(child, 'v')]))
 }
 
+function decodeXmlEntity(entity: string): string {
+  if (entity === '&amp;') return '&'
+  if (entity === '&lt;') return '<'
+  if (entity === '&gt;') return '>'
+  if (entity === '&quot;') return '"'
+  if (entity === '&apos;') return "'"
+  if (entity.startsWith('&#x') || entity.startsWith('&#X')) {
+    return String.fromCodePoint(parseInt(entity.slice(3, -1), 16))
+  }
+  if (entity.startsWith('&#')) {
+    return String.fromCodePoint(parseInt(entity.slice(2, -1), 10))
+  }
+  return entity
+}
+
+function unescapeXml(value: string): string {
+  return value.includes('&') ? value.replace(/&(?:#x[\da-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, decodeXmlEntity) : value
+}
+
+function parseAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {}
+  const re = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(raw)) !== null) {
+    attrs[match[1]] = unescapeXml(match[2] ?? match[3] ?? '')
+  }
+  return attrs
+}
+
+function requiredAttr(attrs: Record<string, string>, tag: string, name: string): string {
+  const value = attrs[name]
+  if (value === undefined || value.trim() === '') throw new Error(`OSM ${tag} 缺少 ${name}`)
+  return value
+}
+
+// Pure-JS OSM XML parser safe to run inside a Web Worker (no DOMParser dependency).
+export function parseOsmXml(xml: string): OsmMapData {
+  if (/<!DOCTYPE/i.test(xml)) throw new Error('OSM 文件不支持 DOCTYPE')
+  if (!/<osm[\s>]/.test(xml)) throw new Error('OSM XML 格式无效')
+
+  const nodes: OsmNode[] = []
+  const ways: OsmWay[] = []
+  const relations: OsmRelation[] = []
+  const elementRe = /<(node|way|relation)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g
+  const childRe = /<(tag|nd|member)\b([^>]*?)(?:\/>|>\s*<\/\1>)/g
+
+  let match: RegExpExecArray | null
+  while ((match = elementRe.exec(xml)) !== null) {
+    const tag = match[1]
+    const attrs = parseAttributes(match[2])
+    if (attrs.action === 'delete' || attrs.visible === 'false') continue
+    const id = requiredAttr(attrs, tag, 'id')
+    const body = match[3] ?? ''
+    const tags: Tags = {}
+    const refs: string[] = []
+    const members: { type: string; ref: string; role: string }[] = []
+
+    if (body) {
+      childRe.lastIndex = 0
+      let child: RegExpExecArray | null
+      while ((child = childRe.exec(body)) !== null) {
+        const childTag = child[1]
+        const childAttrs = parseAttributes(child[2])
+        if (childTag === 'tag') {
+          tags[requiredAttr(childAttrs, 'tag', 'k')] = requiredAttr(childAttrs, 'tag', 'v')
+        } else if (childTag === 'nd' && tag === 'way') {
+          refs.push(requiredAttr(childAttrs, 'nd', 'ref'))
+        } else if (childTag === 'member' && tag === 'relation') {
+          members.push({
+            type: requiredAttr(childAttrs, 'member', 'type'),
+            ref: requiredAttr(childAttrs, 'member', 'ref'),
+            role: childAttrs.role ?? '',
+          })
+        }
+      }
+    }
+
+    if (tag === 'node') {
+      nodes.push({ id, lat: Number(requiredAttr(attrs, 'node', 'lat')), lon: Number(requiredAttr(attrs, 'node', 'lon')), tags })
+    } else if (tag === 'way') {
+      ways.push({ id, tags, refs })
+    } else {
+      relations.push({ id, tags, members })
+    }
+  }
+  return buildOsmMap(nodes, ways, relations)
+}
+
 export function parseOsm(xml: string): OsmMapData {
   if (/<!DOCTYPE/i.test(xml)) throw new Error('OSM 文件不支持 DOCTYPE')
   const document = new DOMParser().parseFromString(xml, 'application/xml')

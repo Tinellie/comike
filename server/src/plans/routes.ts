@@ -212,12 +212,12 @@ export function planRouter(
     } catch (error) { next(error) }
   })
 
-  // Reserved interface for accessing another user's plan by username + eventId.
+  // Reserved interface for accessing another user's plan by username (+ optional eventId).
   router.get('/users/:username', async (req, res, next) => {
     try {
       const username = String(req.params.username ?? '')
       const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
-      if (!VALID_USERNAME.test(username) || !VALID_EVENT_ID.test(eventId)) {
+      if (!VALID_USERNAME.test(username) || (eventId && !VALID_EVENT_ID.test(eventId))) {
         res.status(400).json({ message: 'Plan 查询参数无效' }); return
       }
       const viewer = await auth.currentUser(req)
@@ -232,7 +232,7 @@ export function planRouter(
   router.get('/current', auth.requireUser, async (req, res, next) => {
     try {
       const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
-      if (!VALID_EVENT_ID.test(eventId)) {
+      if (eventId && !VALID_EVENT_ID.test(eventId)) {
         res.status(400).json({ message: 'Plan 查询参数无效' }); return
       }
       const user = auth.userFor(req)
