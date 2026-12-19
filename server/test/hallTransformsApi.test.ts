@@ -36,10 +36,13 @@ test('Hall files are whitelisted and transform writes persist only validated con
     headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) },
     body: JSON.stringify(value),
   })
-  for (const [name, expected] of [['final.json', final], ['hall-transforms.json', initial]] as const) {
+  for (const [name, expected, expectedCache] of [
+    ['final.json', final, 'public, max-age=3600, stale-while-revalidate=86400'],
+    ['hall-transforms.json', initial, 'no-cache'],
+  ] as const) {
     const response = await fetch(`${base}/api/map/${name}`)
     assert.equal(response.status, 200)
-    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.get('cache-control'), expectedCache)
     assert.deepEqual(await response.json(), expected)
   }
   for (const name of ['result.json', 'other.json', '%2e%2e%2fhall-transforms.json']) {

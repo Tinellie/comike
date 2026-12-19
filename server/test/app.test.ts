@@ -123,7 +123,7 @@ test('closed connections log known cancellations without stacks but preserve une
     callback(failure)
     return this
   })
-  const server = createPublicApp({ checkDatabase: async () => {}, osmFile: join(tmpdir(), 'fixture.osm') }).listen(0, '127.0.0.1')
+  const server = createPublicApp({ checkDatabase: async () => {}, recognitionDirectory: tmpdir() }).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -131,7 +131,7 @@ test('closed connections log known cancellations without stacks but preserve une
   for (const error of [Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }),
     new DOMException('This operation was aborted', 'AbortError'), unexpected]) {
     failure = error
-    await assert.rejects(fetch(`${base}/api/map/osm-map.osm`))
+    await assert.rejects(fetch(`${base}/api/preview/page-001-pdf.png`))
   }
   assert.deepEqual(cancelled, [['Request cancelled by client'], ['Request cancelled by client']])
   assert.deepEqual(warnings, [['Request connection closed:', unexpected]])

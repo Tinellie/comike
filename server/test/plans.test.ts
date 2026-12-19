@@ -4,8 +4,16 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import { createApp } from '../src/app.js'
 import { tokenHash } from '../src/auth/routes.js'
+import type { PlanSharePermission } from '../src/db/schema.js'
 import { MemoryAuthStore } from './authFixture.js'
-import type { PlanBoothItem, PlanData, PlanItemPatch, PlanStore } from '../src/plans/repository.js'
+import type {
+  HubData,
+  PlanBoothItem,
+  PlanData,
+  PlanItemPatch,
+  PlanStore,
+  SentShareSummary,
+} from '../src/plans/repository.js'
 
 function makeBooth(id: string, sort_order: number): PlanBoothItem {
   return {
@@ -27,13 +35,16 @@ function makeBooth(id: string, sort_order: number): PlanBoothItem {
     tags: null,
     images: [],
     imageUrls: [],
-    dayLabel: '一日目（土）',
+    dayLabel: '一日目',
     dayOrder: 1,
     hallGroup: '東1',
     colour: '#ff0000',
     memo: 'memo',
     sort_order,
     enabled: true,
+    purchased: false,
+    purchasedByUsername: null,
+    purchasedByMe: false,
     budget: null,
     buy_new: false,
     buy_old: false,
@@ -48,35 +59,71 @@ function makeBooth(id: string, sort_order: number): PlanBoothItem {
 class MemoryPlanStore implements PlanStore {
   plan: PlanData | null = null
   reordered: string[] = []
+  shares: SentShareSummary[] = []
+  receivedTokens = new Set<string>()
 
-  async getByUserAndDay(userId: string, eventId: string, weekday: string, viewerUserId?: string): Promise<PlanData | null> {
-    if (!this.plan || userId !== 'owner' || this.plan.eventId !== eventId || this.plan.weekday !== weekday) return null
+  async getByUserAndEvent(userId: string, eventId: string, viewerUserId?: string): Promise<PlanData | null> {
+    if (!this.plan || userId !== 'owner' || (eventId && this.plan.eventId !== eventId)) return null
     return { ...this.plan, isOwner: viewerUserId === 'owner' }
   }
 
-  async getByUsernameAndDay(username: string, eventId: string, weekday: string, viewerUserId?: string): Promise<PlanData | null> {
-    if (!this.plan || username !== 'alice' || this.plan.eventId !== eventId || this.plan.weekday !== weekday) return null
+  async getOrGenerateByUserAndEvent(userId: string, eventId: string): Promise<PlanData | null> {
+    return this.getByUserAndEvent(userId, eventId, userId)
+  }
+
+  async getByUsernameAndEvent(username: string, eventId: string, viewerUserId?: string): Promise<PlanData | null> {
+    if (!this.plan || username !== 'alice' || (eventId && this.plan.eventId !== eventId)) return null
     return { ...this.plan, isOwner: viewerUserId === 'owner' }
   }
 
   async getByShareToken(shareToken: string, viewerUserId?: string): Promise<PlanData | null> {
-    if (!this.plan || this.plan.shareToken !== shareToken) return null
-    return { ...this.plan, isOwner: viewerUserId === 'owner' }
+    if (!this.plan) return null
+    const share = this.shares.find(s => s.token === shareToken)
+    if (share) {
+      if (!share.active) return null
+      const isOwner = viewerUserId === 'owner'
+      if (viewerUserId && !isOwner) this.receivedTokens.add(shareToken)
+      return {
+        ...this.plan,
+        shareToken: share.token,
+        sharePermission: share.permission,
+        shareName: share.name,
+        isOwner,
+        canEditProgress: isOwner || share.permission === 'progress' || share.permission === 'edit',
+        canEditItems: isOwner || share.permission === 'edit',
+      }
+    }
+    if (this.plan.shareToken !== shareToken) return null
+    const isOwner = viewerUserId === 'owner'
+    if (viewerUserId && !isOwner) this.receivedTokens.add(shareToken)
+    return {
+      ...this.plan,
+      sharePermission: 'read',
+      shareName: null,
+      isOwner,
+      canEditProgress: isOwner,
+      canEditItems: isOwner,
+    }
   }
 
-  async listHiddenStopKeys(): Promise<string[]> {
-    return (this.plan?.items ?? []).filter(i => !i.enabled).map(i => i.stopKey)
+  async listHiddenStopKeys(_userId: string, _eventId: string, weekday: string): Promise<string[]> {
+    return (this.plan?.items ?? []).filter(i => !i.enabled && i.weekday === weekday).map(i => i.stopKey)
   }
 
-  async generateFromRoute(_userId: string, eventId: string, weekday: string): Promise<PlanData> {
+  async generateFromRoute(_userId: string, eventId: string): Promise<PlanData> {
     this.plan = {
       id: 'plan-1',
       eventId,
-      weekday,
       shareToken: '0123456789abcdef01234567',
+      sharePermission: null,
+      shareName: null,
+      canEditProgress: true,
+      canEditItems: true,
       ownerUsername: 'alice',
       isOwner: true,
       updatedAt: new Date().toISOString(),
+      defaultWeekday: '土',
+      days: [{ weekday: '土', label: '一日目', order: 1 }],
       items: [makeBooth('b1', 0), makeBooth('b2', 1)],
     }
     return this.plan
@@ -87,6 +134,64 @@ class MemoryPlanStore implements PlanStore {
     const target = this.plan.items.find(i => i.id === boothId)
     if (!target) return false
     Object.assign(target, patch)
+    if ('purchased' in patch) {
+      target.purchasedByMe = Boolean(patch.purchased)
+      target.purchasedByUsername = patch.purchased ? 'alice' : null
+    }
+    return true
+  }
+
+  async updateSharedItem(
+    shareToken: string,
+    boothId: string,
+    patch: PlanItemPatch,
+    viewerUserId?: string,
+  ): Promise<boolean> {
+    const share = this.shares.find(s => s.token === shareToken && s.active)
+    if (!share || !this.plan || this.plan.id !== share.planId) return false
+    if (share.permission === 'read') return false
+    if (share.permission === 'progress' && Object.keys(patch).some(k => k !== 'enabled' && k !== 'purchased')) {
+      return false
+    }
+    const target = this.plan.items.find(i => i.id === boothId)
+    if (!target) return false
+    Object.assign(target, patch)
+    if ('purchased' in patch) {
+      target.purchasedByMe = Boolean(patch.purchased && viewerUserId === 'owner')
+      target.purchasedByUsername = patch.purchased ? (viewerUserId ?? null) : null
+    }
+    return true
+  }
+
+  async bulkSetPurchased(userId: string, planId: string, boothIds: string[], purchased: boolean): Promise<boolean> {
+    if (userId !== 'owner' || !this.plan || this.plan.id !== planId) return false
+    const idSet = new Set(boothIds)
+    for (const item of this.plan.items) {
+      if (idSet.has(item.id)) {
+        item.purchased = purchased
+        item.purchasedByMe = purchased
+        item.purchasedByUsername = purchased ? 'alice' : null
+      }
+    }
+    return true
+  }
+
+  async bulkSetSharedPurchased(
+    shareToken: string,
+    boothIds: string[],
+    purchased: boolean,
+    viewerUserId?: string,
+  ): Promise<boolean> {
+    const share = this.shares.find(s => s.token === shareToken && s.active)
+    if (!share || !this.plan || this.plan.id !== share.planId || share.permission === 'read') return false
+    const idSet = new Set(boothIds)
+    for (const item of this.plan.items) {
+      if (idSet.has(item.id)) {
+        item.purchased = purchased
+        item.purchasedByMe = Boolean(purchased && viewerUserId === 'owner')
+        item.purchasedByUsername = purchased ? (viewerUserId ?? null) : null
+      }
+    }
     return true
   }
 
@@ -94,6 +199,61 @@ class MemoryPlanStore implements PlanStore {
     if (userId !== 'owner' || !this.plan || this.plan.id !== planId) throw new Error('forbidden')
     this.reordered = boothIds
     this.plan.items = boothIds.map((id, idx) => ({ ...this.plan!.items.find(i => i.id === id)!, sort_order: idx }))
+  }
+
+  async createShare(
+    userId: string,
+    planId: string,
+    name: string,
+    permission: PlanSharePermission,
+  ): Promise<SentShareSummary> {
+    if (userId !== 'owner' || !this.plan || this.plan.id !== planId) throw new Error('forbidden')
+    const now = new Date().toISOString()
+    const share: SentShareSummary = {
+      id: `share-${this.shares.length + 1}`,
+      planId,
+      eventId: this.plan.eventId,
+      eventLabel: 'C109',
+      token: 'fedcba9876543210fedcba98',
+      name,
+      permission,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.shares.push(share)
+    return share
+  }
+
+  async updateShare(
+    userId: string,
+    shareId: string,
+    patch: { name?: string; permission?: PlanSharePermission; active?: boolean },
+  ): Promise<SentShareSummary | null> {
+    if (userId !== 'owner') return null
+    const share = this.shares.find(s => s.id === shareId)
+    if (!share) return null
+    Object.assign(share, patch, { updatedAt: new Date().toISOString() })
+    return share
+  }
+
+  async deleteShare(userId: string, shareId: string): Promise<boolean> {
+    if (userId !== 'owner') return false
+    const idx = this.shares.findIndex(s => s.id === shareId)
+    if (idx < 0) return false
+    this.shares.splice(idx, 1)
+    return true
+  }
+
+  async removeReceivedShare(_userId: string, shareToken: string): Promise<boolean> {
+    return this.receivedTokens.delete(shareToken)
+  }
+
+  async getHub(userId: string): Promise<HubData> {
+    return {
+      received: [],
+      sent: userId === 'owner' ? this.shares : [],
+    }
   }
 }
 
@@ -113,12 +273,12 @@ test('Plan API generates, updates, reorders, shares, and exposes hidden stops', 
   const ownerHeaders = { Cookie: `comike_session=${token}`, Origin: base, 'Content-Type': 'application/json' }
 
   // Unauthenticated access to personal plan is rejected.
-  const unauth = await fetch(`${base}/api/plans/current?eventId=109&weekday=%E5%9C%9F`)
+  const unauth = await fetch(`${base}/api/plans/current?eventId=109`)
   assert.equal(unauth.status, 401)
 
-  // Generate plan from route.
+  // Generate plan from route (event-level).
   const genRes = await fetch(`${base}/api/plans/generate`, {
-    method: 'POST', headers: ownerHeaders, body: JSON.stringify({ eventId: '109', weekday: '土' }),
+    method: 'POST', headers: ownerHeaders, body: JSON.stringify({ eventId: '109' }),
   })
   assert.equal(genRes.status, 200)
   const genBody = await genRes.json() as { plan: PlanData }
@@ -154,8 +314,19 @@ test('Plan API generates, updates, reorders, shares, and exposes hidden stops', 
   assert.deepEqual(shareBody.plan.items.map(i => i.id), ['b2', 'b1'])
   assert.equal(shareBody.plan.items[1]?.budget, 3500)
 
-  // Reserved user-plan interface works by username.
-  const userPlanRes = await fetch(`${base}/api/plans/users/alice?eventId=109&weekday=%E5%9C%9F`)
+  // Create a managed share link and verify Hub lists it.
+  const createShareRes = await fetch(`${base}/api/plans/plan-1/shares`, {
+    method: 'POST', headers: ownerHeaders, body: JSON.stringify({ name: '好友协作', permission: 'progress' }),
+  })
+  assert.equal(createShareRes.status, 201)
+  const hubRes = await fetch(`${base}/api/plans/hub`, { headers: ownerHeaders })
+  assert.equal(hubRes.status, 200)
+  const hubBody = await hubRes.json() as HubData
+  assert.equal(hubBody.sent.length, 1)
+  assert.equal(hubBody.sent[0]?.name, '好友协作')
+
+  // Reserved user-plan interface works by username + eventId.
+  const userPlanRes = await fetch(`${base}/api/plans/users/alice?eventId=109`)
   assert.equal(userPlanRes.status, 200)
   const userPlanBody = await userPlanRes.json() as { plan: PlanData }
   assert.equal(userPlanBody.plan.ownerUsername, 'alice')
