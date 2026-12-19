@@ -22,7 +22,7 @@ import type { SavedRoute } from './planner/savedRoute'
 import { fetchHiddenStopKeys, generatePlanFromRoute } from '../plans/api'
 import { usePdfImages } from './settings/usePdfImages'
 import { useMapBoothImages } from './settings/useMapBoothImages'
-import MapSettings from './settings/MapSettings'
+import MapTopBar from './settings/MapTopBar'
 import MapOverlayLayout from './overlay/MapOverlayLayout'
 import { invalidCoefficient, usePlannerColours } from './planner/usePlannerColours'
 import PlannerPanel from './planner/PlannerPanel'
@@ -80,8 +80,8 @@ export default function ComiketMap({
   const [levels, setLevels] = useState<number[]>([1, 2])
   const [hoverLabel, setHoverLabel] = useState('')
   const [mapHover, setMapHover] = useState<{ hit: MapBoothHit; colour?: string } | null>(null)
-  const [genreEnabled, setGenreEnabled] = useState(false)
-  const [selectedGenres, setSelectedGenres] = useState<string[] | null>(null)
+  const [selectedGenres, setSelectedGenres] = useState<string[] | null>([])
+  const genreEnabled = selectedGenres === null || selectedGenres.length > 0
   const [genreFocus, setGenreFocus] = useState<{
     scope: string; data: MapBoothData | null; loading: boolean; error: string | null
   } | null>(null)
@@ -98,9 +98,7 @@ export default function ComiketMap({
   const routesState = useRef(routesVisible)
   const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
   const selectedRoutesState = useRef(selectedRoutes)
-  const [settingsOpen, setSettingsOpen] = useState(true)
-  const [mobilePanelsOpen, setMobilePanelsOpen] = useState(true)
-  const [mobilePanel, setMobilePanel] = useState<'settings' | 'planner'>('settings')
+  const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false)
   const [plannerSide, setPlannerSide] = useState<PlannerSide>('東')
   const [routeStops, setRouteStops] = useState<RouteListStop[]>([])
   const routeStopsRef = useRef<RouteListStop[]>([])
@@ -605,7 +603,7 @@ export default function ComiketMap({
           const hit = rendererRef.current?.pickBooth({ x: event.clientX - left, y: event.clientY - top })
           if (hit) openColourMenu(event, hit)
         }}>
-        {(_, { quickTools, satelliteControl }) => <>
+        {(_, { navControls, satelliteControl }) => <>
         <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.kind === 'booth' ? inspectedStop.hit
           : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
@@ -621,15 +619,12 @@ export default function ComiketMap({
           onSelect={colour => { void chooseFavouriteColour(colour) }} />}
         <MapOverlayLayout
           userId={userId}
-          settingsOpen={settingsOpen}
-          onToggleSettings={() => setSettingsOpen(open => !open)}
-          mobilePanelsOpen={mobilePanelsOpen}
-          onToggleMobilePanels={() => setMobilePanelsOpen(open => !open)}
-          mobilePanel={mobilePanel}
-          onMobilePanelChange={setMobilePanel}
+          mobilePlannerOpen={mobilePlannerOpen}
+          onToggleMobilePlanner={() => setMobilePlannerOpen(open => !open)}
           hasRouteStops={routeStops.length > 0}
-          settingsPanel={
-            <MapSettings
+          navControls={navControls}
+          topBar={
+            <MapTopBar
               isAdmin={isAdmin}
               days={days}
               weekday={weekday}
@@ -637,7 +632,6 @@ export default function ComiketMap({
               halls={halls}
               data={data}
               boothData={boothData}
-              quickTools={quickTools}
               satelliteControl={satelliteControl}
               pdfVisible={pdfVisible}
               setPdfVisible={setPdfVisible}
@@ -652,8 +646,6 @@ export default function ComiketMap({
               retryBoothImages={boothImages.retry}
               routesVisible={routesVisible}
               setRoutesVisible={setRoutesVisible}
-              genreEnabled={genreEnabled}
-              setGenreEnabled={setGenreEnabled}
               selectedGenres={selectedGenres}
               setSelectedGenres={setSelectedGenres}
               onFocusGenre={key => { void focusGenre(key) }}
@@ -666,7 +658,6 @@ export default function ComiketMap({
               onRecalculateTransforms={onRecalculateTransforms}
               recalculatingHalls={recalculatingHalls}
               recalculateError={recalculateError}
-              onCollapse={() => setSettingsOpen(false)}
             />
           }
           plannerPanel={

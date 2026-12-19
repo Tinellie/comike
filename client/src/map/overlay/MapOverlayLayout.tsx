@@ -1,152 +1,111 @@
 import type { ReactNode } from 'react'
 import { Box, Button, SvgIcon } from '@mui/material'
-import { PanelExpandButton } from '../ui/PanelCollapseButton'
 import { mapPillSx } from '../ui/tokens'
 
-function MobileChevronIcon({ open }: { open: boolean }) {
+function RouteIcon() {
   return (
-    <SvgIcon sx={{ fontSize: 18 }} viewBox="0 0 24 24">
-      {open
-        ? <path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-        : <path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z" />}
+    <SvgIcon sx={{ fontSize: 16 }} viewBox="0 0 24 24">
+      <path d="M19 15.18V7c0-2.21-1.79-4-4-4s-4 1.79-4 4v10c0 1.1-.9 2-2 2s-2-.9-2-2V8.82C8.16 8.4 9 7.3 9 6c0-1.66-1.34-3-3-3S3 4.34 3 6c0 1.3.84 2.4 2 2.82V17c0 2.21 1.79 4 4 4s4-1.79 4-4V7c0-1.1.9-2 2-2s2 .9 2 2v8.18c-1.16.41-2 1.51-2 2.82 0 1.66 1.34 3 3 3s3-1.34 3-3c0-1.3-.84-2.4-2-2.82z" />
     </SvgIcon>
   )
 }
 
 export interface MapOverlayLayoutProps {
   userId?: string
-  settingsOpen: boolean
-  onToggleSettings: () => void
-  mobilePanelsOpen: boolean
-  onToggleMobilePanels: () => void
-  mobilePanel: 'settings' | 'planner'
-  onMobilePanelChange: (panel: 'settings' | 'planner') => void
+  mobilePlannerOpen: boolean
+  onToggleMobilePlanner: () => void
   hasRouteStops: boolean
-  settingsPanel: ReactNode
+  topBar: ReactNode
+  navControls: ReactNode
   plannerPanel: ReactNode
 }
 
 export default function MapOverlayLayout({
   userId,
-  settingsOpen,
-  onToggleSettings,
-  mobilePanelsOpen,
-  onToggleMobilePanels,
-  mobilePanel,
-  onMobilePanelChange,
+  mobilePlannerOpen,
+  onToggleMobilePlanner,
   hasRouteStops,
-  settingsPanel,
+  topBar,
+  navControls,
   plannerPanel,
 }: MapOverlayLayoutProps) {
   return (
-    <Box sx={{
-      position: 'absolute',
-      left: 16,
-      right: 16,
-      top: 16,
-      bottom: 36,
-      zIndex: 1,
-      pointerEvents: 'none',
-      '@media (max-width: 700px)': { right: 8, left: 8, top: 12 },
-    }}>
-      <Box component="nav" aria-label="地图面板" sx={theme => ({
-        display: 'none',
-        position: 'absolute',
-        right: 0,
-        top: 0,
-        pointerEvents: 'auto',
-        alignItems: 'center',
-        p: 0.25,
-        gap: 0.25,
-        ...mapPillSx(theme),
-        '& button[aria-pressed="true"]': {
-          bgcolor: 'action.selected',
-          color: 'primary.main',
-          fontWeight: 700,
-        },
-        '@media (max-width: 700px)': { display: 'flex' },
-      })}>
-        <Button
-          size="small"
-          aria-label={mobilePanelsOpen ? '收起面板' : '展开面板'}
-          aria-expanded={mobilePanelsOpen}
-          onClick={onToggleMobilePanels}
-          sx={{ minWidth: 32, px: 0.5, borderRadius: 2 }}
-        >
-          <MobileChevronIcon open={mobilePanelsOpen} />
-        </Button>
-        {mobilePanelsOpen && <>
-          <Button
-            size="small"
-            aria-pressed={mobilePanel === 'settings' || !userId}
-            onClick={() => onMobilePanelChange('settings')}
-            sx={{ minWidth: 48, px: 1.25, borderRadius: 2, textTransform: 'none' }}
-          >
-            设置
-          </Button>
-          {userId && (
-            <Button
-              size="small"
-              aria-pressed={mobilePanel === 'planner'}
-              onClick={() => onMobilePanelChange('planner')}
-              sx={{ minWidth: 48, px: 1.25, borderRadius: 2, textTransform: 'none' }}
-            >
-              路线
-            </Button>
-          )}
-        </>}
-      </Box>
-
+    <Box sx={{ position: 'absolute', inset: 0, zIndex: 1, pointerEvents: 'none' }}>
+      {/* 顶部居中精简控制栏 */}
       <Box sx={{
         position: 'absolute',
-        right: 0,
-        top: 0,
-        bottom: 0,
-        width: settingsOpen ? 216 : 'auto',
-        '@media (max-width: 700px)': {
-          top: 44,
-          width: 'min(248px, calc(100vw - 24px))',
-          display: mobilePanelsOpen && (mobilePanel === 'settings' || !userId) ? 'block' : 'none',
-        },
+        top: 12,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 2,
+        display: 'flex',
+        justifyContent: 'center',
       }}>
-        {!settingsOpen && (
-          <PanelExpandButton
-            side="right"
-            label="设置"
-            controlsId="map-settings-panel"
-            onClick={onToggleSettings}
-          />
-        )}
-        <Box
-          id="map-settings-panel"
-          sx={{
-            height: '100%',
-            display: settingsOpen ? 'block' : 'none',
-            '@media (max-width: 700px)': { display: 'block' },
-          }}
-        >
-          {settingsPanel}
-        </Box>
+        {topBar}
       </Box>
 
-      {userId && (
+      {/* 右下角垂直导航胶囊 */}
+      <Box sx={{
+        position: 'absolute',
+        right: 16,
+        bottom: 40,
+        zIndex: 2,
+        '@media (max-width: 700px)': { right: 12, bottom: 36 },
+      }}>
+        {navControls}
+      </Box>
+
+      {/* 左侧路线规划面板 */}
+      {userId && <>
+        <Box sx={{
+          display: 'none',
+          position: 'absolute',
+          left: 12,
+          top: 60,
+          zIndex: 2,
+          '@media (max-width: 700px)': { display: 'block' },
+        }}>
+          <Button
+            size="small"
+            startIcon={<RouteIcon />}
+            aria-expanded={mobilePlannerOpen}
+            onClick={onToggleMobilePlanner}
+            sx={theme => ({
+              ...mapPillSx(theme),
+              height: 32,
+              px: 1.25,
+              borderRadius: 999,
+              pointerEvents: 'auto',
+              textTransform: 'none',
+              fontSize: '0.8125rem',
+              fontWeight: mobilePlannerOpen ? 700 : 500,
+              color: mobilePlannerOpen ? 'primary.main' : 'text.primary',
+              bgcolor: mobilePlannerOpen ? 'action.selected' : undefined,
+              '& .MuiButton-startIcon': { mr: 0.5 },
+            })}
+          >
+            路线
+          </Button>
+        </Box>
+
         <Box sx={{
           position: 'absolute',
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: hasRouteStops ? 'min(488px, calc(100% - 248px))' : 240,
+          left: 16,
+          top: 16,
+          bottom: 36,
+          zIndex: 1,
+          width: hasRouteStops ? 'min(488px, calc(100% - 120px))' : 240,
           '@media (max-width: 700px)': {
-            left: 'auto',
-            right: 0,
-            top: 44,
-            width: 'min(248px, calc(100vw - 24px))',
-            display: mobilePanelsOpen && mobilePanel === 'planner' ? 'block' : 'none',
+            left: 12,
+            top: 100,
+            bottom: 36,
+            width: 'min(260px, calc(100vw - 24px))',
+            display: mobilePlannerOpen ? 'block' : 'none',
           },
         }}>
           {plannerPanel}
         </Box>
-      )}
+      </>}
     </Box>
   )
 }
