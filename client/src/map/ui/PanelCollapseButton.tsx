@@ -1,6 +1,6 @@
-import { Button, IconButton, SvgIcon, Tooltip } from '@mui/material'
+import { Button, IconButton, SvgIcon } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material'
-import { MAP_FONT_SIZE, mapPillSx, mapTooltipProps } from './tokens'
+import { MAP_FONT_SIZE, mapPillSx } from './tokens'
 
 function ChevronIcon({ direction }: { direction: 'left' | 'right' }) {
   return (
@@ -21,23 +21,21 @@ export interface PanelCollapseButtonProps {
 
 export function PanelCollapseButton({ side, label, controlsId, onClick }: PanelCollapseButtonProps) {
   return (
-    <Tooltip title={`收起${label}`} {...mapTooltipProps(side === 'right' ? 'left' : 'right')}>
-      <IconButton
-        size="small"
-        aria-label={`收起${label}`}
-        aria-expanded
-        aria-controls={controlsId}
-        onClick={onClick}
-        sx={{
-          p: 0.25,
-          color: 'text.secondary',
-          '&:hover': { color: 'text.primary' },
-          '@media (max-width: 700px)': { display: 'none' },
-        }}
-      >
-        <ChevronIcon direction={side === 'right' ? 'right' : 'left'} />
-      </IconButton>
-    </Tooltip>
+    <IconButton
+      size="small"
+      aria-label={`收起${label}`}
+      aria-expanded
+      aria-controls={controlsId}
+      onClick={onClick}
+      sx={{
+        p: 0.25,
+        color: 'text.secondary',
+        '&:hover': { color: 'text.primary' },
+        '@media (max-width: 700px)': { display: 'none' },
+      }}
+    >
+      <ChevronIcon direction={side === 'right' ? 'right' : 'left'} />
+    </IconButton>
   )
 }
 

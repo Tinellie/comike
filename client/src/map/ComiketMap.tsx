@@ -609,9 +609,9 @@ export default function ComiketMap({
         <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.kind === 'booth' ? inspectedStop.hit
           : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
-        <canvas ref={routeCanvasRef} aria-hidden="true"
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         <canvas ref={boothImageCanvasRef} aria-hidden="true"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+        <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         {currentMenu && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
           config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}

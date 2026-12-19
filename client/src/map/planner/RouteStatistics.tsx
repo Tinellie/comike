@@ -27,16 +27,6 @@ function Counts({ group, showColours }: { group: StatisticsGroup; showColours: b
   }
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.625, fontVariantNumeric: 'tabular-nums' }}>
-      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
-        <Box component="span" title="总数" aria-hidden="true"
-          sx={{
-            width: 8, height: 8, flexShrink: 0, borderRadius: '50%', bgcolor: 'common.white',
-            border: '1px solid', borderColor: 'text.primary',
-          }} />
-        <Typography variant="caption" aria-label={`总数 ${group.total}`} sx={{ fontWeight: 700 }}>
-          {group.total}
-        </Typography>
-      </Box>
       {group.colours.map(({ colour, count }) => (
         <Box key={colour} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
           <Box component="span" title={colour} aria-label={colour}
@@ -47,6 +37,16 @@ function Counts({ group, showColours }: { group: StatisticsGroup; showColours: b
           <Typography variant="caption">{count}</Typography>
         </Box>
       ))}
+      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+        <Box component="span" title="总数" aria-hidden="true"
+          sx={{
+            width: 8, height: 8, flexShrink: 0, borderRadius: '50%', bgcolor: 'common.white',
+            border: '1px solid', borderColor: 'text.primary',
+          }} />
+        <Typography variant="caption" aria-label={`总数 ${group.total}`} sx={{ fontWeight: 700 }}>
+          {group.total}
+        </Typography>
+      </Box>
     </Box>
   )
 }
