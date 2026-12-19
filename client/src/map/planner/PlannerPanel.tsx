@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { Alert, Box, Button, Collapse, Divider, IconButton, LinearProgress, SvgIcon, Tooltip, Typography, useMediaQuery } from '@mui/material'
+import { Alert, Box, Button, Collapse, Divider, IconButton, LinearProgress, SvgIcon, Tab, Tabs, Tooltip, useMediaQuery } from '@mui/material'
 import type { SxProps, Theme } from '@mui/material'
 import MapAccordion from '../ui/MapAccordion'
 import MapPanel from '../ui/MapPanel'
@@ -23,6 +23,14 @@ function TuneIcon() {
   return (
     <SvgIcon sx={{ fontSize: 16 }} viewBox="0 0 24 24">
       <path d="M3 17v2h6v-2zM3 5v2h10V5zm10 16v-2h8v-2h-8v-2h-2v6zM7 9v2H3v2h4v2h2V9zm14 4v-2H11v2zm-6-4h2V7h4V5h-4V3h-2z" />
+    </SvgIcon>
+  )
+}
+
+function ExpandMoreIcon() {
+  return (
+    <SvgIcon sx={{ fontSize: 20 }} viewBox="0 0 24 24">
+      <path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" />
     </SvgIcon>
   )
 }
@@ -62,6 +70,7 @@ interface Props {
   stops: readonly RouteListStop[]
   favorites: readonly MapFavorite[]
   favoritesReady: boolean
+  onMobileClose?: () => void
 }
 
 function PanelAccordion({ id, controlsId, label, mobile, headerAction, children, detailsSx }: {
@@ -81,14 +90,20 @@ export default function PlannerPanel({
   routeList, routeEnabled, routeDisabled, onRouteChange,
   routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
-  calculationDisabled, hasRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady,
+  calculationDisabled, hasRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady, onMobileClose,
 }: Props) {
   const [statisticsOptions, setStatisticsOptions] = useState({ halls: true, genres: true, colours: true, allFavorites: false })
   const [statisticsControlsOpen, setStatisticsControlsOpen] = useState(false)
   const [plannerColumnOpen, setPlannerColumnOpen] = useState(true)
   const [routeColumnOpen, setRouteColumnOpen] = useState(true)
+  const [mobileTab, setMobileTab] = useState<'list' | 'plan' | 'stats'>('list')
   const mobile = useMediaQuery('(max-width: 700px)')
   const showStatistics = favoritesReady && (statisticsControlsOpen || statisticsOptions.allFavorites || (routeEnabled && routeLoad === 'ready'))
+  const resolvedMobileTab: 'list' | 'plan' | 'stats' = mobileTab === 'list' && !routeList
+    ? 'plan'
+    : mobileTab === 'stats' && !showStatistics
+      ? 'plan'
+      : mobileTab
 
   const statsToggleButton = (
     <Tooltip title="统计维度" {...mapTooltipProps('right')}>
@@ -104,6 +119,121 @@ export default function PlannerPanel({
       </IconButton>
     </Tooltip>
   )
+
+  const plannerBody = (
+    <Box role="group" aria-labelledby="map-planner-label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <MapSwitch label="显示路线" checked={routeEnabled} disabled={routeDisabled} onChange={onRouteChange} />
+      {routeEnabled && (
+        <MapSwitch label="动态指引" checked={routePulsesEnabled} onChange={onRoutePulsesChange} />
+      )}
+      {routeEnabled && routeLoad === 'loading' && <LinearProgress aria-label="加载路线" />}
+      {routeEnabled && routeLoadError && (
+        <Alert severity="warning" sx={mapAlertSx} action={
+          <Button size="small" onClick={onRetryLoad}>重试</Button>
+        }>
+          {routeLoadError}
+        </Alert>
+      )}
+      {routeSaveErrors.map(error => (
+        <Alert key={error.scope} severity="warning" sx={mapAlertSx} action={
+          <Button size="small" onClick={() => onRetrySave(error)}>重试</Button>
+        }>
+          {error.message}（{error.weekday}）
+        </Alert>
+      ))}
+
+      <MapSection separated>
+        <PlannerCoefficients userId={userId} colours={colours} />
+        <PlannerSideToggle side={side} onChange={onSideChange} />
+
+        <Button
+          size="small"
+          fullWidth
+          variant={hasRoute && onGeneratePlan ? 'outlined' : 'contained'}
+          disabled={calculationDisabled}
+          onClick={onCalculate}
+          sx={{ mt: 0.25 }}
+        >
+          生成路线
+        </Button>
+
+        {hasRoute && onGeneratePlan && (
+          <Button
+            size="small"
+            fullWidth
+            variant="contained"
+            disabled={generatingPlan}
+            onClick={onGeneratePlan}
+          >
+            {generatingPlan ? '生成中…' : '生成计划'}
+          </Button>
+        )}
+
+        {planError && (
+          <Box component="div" role="status" sx={{ px: 0.5, fontSize: '0.75rem', color: 'error.main' }}>
+            {planError}
+          </Box>
+        )}
+        {issue !== undefined && (
+          <Box component="div" role="status" sx={{ px: 0.5, fontSize: '0.75rem', color: 'warning.dark' }}>
+            {issue}
+          </Box>
+        )}
+      </MapSection>
+    </Box>
+  )
+
+  if (mobile) {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <Box sx={{
+          display: 'flex',
+          alignItems: 'center',
+          flexShrink: 0,
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          pr: 0.5,
+        }}>
+          <Tabs
+            value={resolvedMobileTab}
+            onChange={(_, next: 'list' | 'plan' | 'stats') => setMobileTab(next)}
+            variant="fullWidth"
+            sx={{
+              flex: 1,
+              minHeight: 36,
+              '& .MuiTab-root': { minHeight: 36, py: 0.25, textTransform: 'none', fontSize: '0.8125rem' },
+            }}
+          >
+            {routeList && <Tab value="list" label="路线顺序" />}
+            <Tab value="plan" label="规划" />
+            {showStatistics && <Tab value="stats" label="统计" />}
+          </Tabs>
+          {onMobileClose && (
+            <IconButton size="small" aria-label="收起路线面板" onClick={onMobileClose} sx={{ p: 0.5, flexShrink: 0 }}>
+              <ExpandMoreIcon />
+            </IconButton>
+          )}
+        </Box>
+
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 1.25, py: 0.75 }}>
+          {resolvedMobileTab === 'list' && routeList}
+          {resolvedMobileTab === 'plan' && plannerBody}
+          {resolvedMobileTab === 'stats' && showStatistics && <>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.25 }}>
+              {statsToggleButton}
+            </Box>
+            <Collapse in={statisticsControlsOpen}>
+              <Box sx={mapCollapsibleBodySx}>
+                <StatisticsControls options={statisticsOptions} onChange={setStatisticsOptions} />
+              </Box>
+              <Divider sx={{ my: 0.75 }} />
+            </Collapse>
+            <RouteStatistics stops={stops} favorites={favorites} ready colours={colours} options={statisticsOptions} />
+          </>}
+        </Box>
+      </Box>
+    )
+  }
 
   return (
     <Box sx={{
@@ -149,66 +279,7 @@ export default function PlannerPanel({
               }
               detailsSx={{ p: 0.25, pt: 0.5 }}
             >
-              <Box role="group" aria-labelledby="map-planner-label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                <MapSwitch label="显示路线" checked={routeEnabled} disabled={routeDisabled} onChange={onRouteChange} />
-                {routeEnabled && (
-                  <MapSwitch label="动态指引" checked={routePulsesEnabled} onChange={onRoutePulsesChange} />
-                )}
-                {routeEnabled && routeLoad === 'loading' && <LinearProgress aria-label="加载路线" />}
-                {routeEnabled && routeLoadError && (
-                  <Alert severity="warning" sx={mapAlertSx} action={
-                    <Button size="small" onClick={onRetryLoad}>重试</Button>
-                  }>
-                    {routeLoadError}
-                  </Alert>
-                )}
-                {routeSaveErrors.map(error => (
-                  <Alert key={error.scope} severity="warning" sx={mapAlertSx} action={
-                    <Button size="small" onClick={() => onRetrySave(error)}>重试</Button>
-                  }>
-                    {error.message}（{error.weekday}）
-                  </Alert>
-                ))}
-
-                <MapSection separated>
-                  <PlannerCoefficients userId={userId} colours={colours} />
-                  <PlannerSideToggle side={side} onChange={onSideChange} />
-
-                  <Button
-                    size="small"
-                    fullWidth
-                    variant={hasRoute && onGeneratePlan ? 'outlined' : 'contained'}
-                    disabled={calculationDisabled}
-                    onClick={onCalculate}
-                    sx={{ mt: 0.25 }}
-                  >
-                    生成路线
-                  </Button>
-
-                  {hasRoute && onGeneratePlan && (
-                    <Button
-                      size="small"
-                      fullWidth
-                      variant="contained"
-                      disabled={generatingPlan}
-                      onClick={onGeneratePlan}
-                    >
-                      {generatingPlan ? '生成中…' : '生成计划'}
-                    </Button>
-                  )}
-
-                  {planError && (
-                    <Typography variant="caption" component="div" role="status" color="error.main" sx={{ px: 0.5 }}>
-                      {planError}
-                    </Typography>
-                  )}
-                  {issue !== undefined && (
-                    <Typography variant="caption" component="div" role="status" color="warning.dark" sx={{ px: 0.5 }}>
-                      {issue}
-                    </Typography>
-                  )}
-                </MapSection>
-              </Box>
+              {plannerBody}
             </PanelAccordion>
           </MapPanel>
 

@@ -1,25 +1,18 @@
 import { useMemo, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { Alert, Box, IconButton, LinearProgress, Popover, SvgIcon, Tooltip, Typography } from '@mui/material'
+import { Alert, IconButton, LinearProgress, SvgIcon, Tooltip, Typography } from '@mui/material'
 import type { MapBoothData } from '../../booths/api'
 import { useGenreText } from '../../genres/context'
 import GenrePicker from '../../genres/GenrePicker'
 import type { GenrePickerItem } from '../../genres/GenrePicker'
-import { mapAlertSx, mapSurfaceSx, mapTooltipProps } from '../ui/tokens'
+import MapResponsiveSheet from '../ui/MapResponsiveSheet'
+import { mapAlertSx, mapTooltipProps } from '../ui/tokens'
 import { recordActivity } from '../../activity'
 
 function CategoryIcon() {
   return (
     <SvgIcon sx={{ fontSize: 18 }} viewBox="0 0 24 24">
       <path d="M12 2l-5.5 9h11zM17.5 13a4.5 4.5 0 1 0 4.5 4.5 4.5 4.5 0 0 0-4.5-4.5zM3 13.5h8v8H3z" />
-    </SvgIcon>
-  )
-}
-
-function CloseIcon() {
-  return (
-    <SvgIcon sx={{ fontSize: 18 }} viewBox="0 0 24 24">
-      <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
     </SvgIcon>
   )
 }
@@ -69,36 +62,14 @@ export default function GenreSettings({ boothData, selected, setSelected, onFocu
       </IconButton>
     </Tooltip>
 
-    <Popover
+    <MapResponsiveSheet
       open={open}
       anchorEl={anchor}
       onClose={() => setAnchor(null)}
-      anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      transformOrigin={{ vertical: 'top', horizontal: 'center' }}
-      slotProps={{
-        paper: {
-          elevation: 0,
-          id: 'map-genre-options',
-          role: 'dialog',
-          'aria-labelledby': 'map-genre-title',
-          sx: theme => ({
-            ...mapSurfaceSx(theme),
-            mt: 1,
-            p: 1.5,
-            width: 'min(480px, calc(100vw - 24px))',
-            maxHeight: '65vh',
-            overflowY: 'auto',
-          }),
-        },
-      }}
+      id="map-genre-options"
+      title="类别（社团数）"
+      desktopWidth="min(480px, calc(100vw - 24px))"
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1 }}>
-        <Typography id="map-genre-title" variant="subtitle2">类别（社团数）</Typography>
-        <IconButton size="small" aria-label="关闭类别筛选" onClick={() => setAnchor(null)} sx={{ p: 0.25 }}>
-          <CloseIcon />
-        </IconButton>
-      </Box>
-
       {focus?.loading && <LinearProgress aria-label="定位 Genre" sx={{ mb: 1 }} />}
       {focus?.error && <Alert severity="warning" sx={[mapAlertSx, { mb: 1 }]}>{focus.error}</Alert>}
       {!boothData?.genreReady ? (
@@ -131,6 +102,6 @@ export default function GenreSettings({ boothData, selected, setSelected, onFocu
           }}
         />
       )}
-    </Popover>
+    </MapResponsiveSheet>
   </>
 }

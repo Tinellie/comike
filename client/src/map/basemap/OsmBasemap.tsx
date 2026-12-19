@@ -438,8 +438,22 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
       px: 1,
       py: 0.25,
       '& a': { color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } },
+      '@media (max-width: 700px)': {
+        right: 8,
+        bottom: 4,
+        px: 0.75,
+        py: 0.125,
+        maxWidth: 'calc(100vw - 16px)',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
     })}>
-      <Typography variant="caption" sx={{ fontSize: '0.7rem', color: 'text.secondary' }}>
+      <Typography variant="caption" sx={{
+        fontSize: '0.7rem',
+        color: 'text.secondary',
+        '@media (max-width: 700px)': { fontSize: '0.625rem' },
+      }}>
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
         {satelliteVisible && <> · 影像：<a href={worldImageryService} target="_blank" rel="noreferrer">
           Esri</a>、Vantor、Earthstar Geographics、GIS User Community</>}

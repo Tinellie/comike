@@ -221,13 +221,23 @@ export default function MapNavControls({
         <Divider flexItem sx={{ mx: 0.5, my: 0.25 }} />
 
         <Tooltip title="放大" {...LEFT_TOOLTIP}>
-          <IconButton size="small" aria-label="放大" onClick={onZoomIn}>
+          <IconButton
+            size="small"
+            aria-label="放大"
+            onClick={onZoomIn}
+            sx={{ '@media (max-width: 700px)': { display: 'none' } }}
+          >
             <AddIcon />
           </IconButton>
         </Tooltip>
 
         <Tooltip title="缩小" {...LEFT_TOOLTIP}>
-          <IconButton size="small" aria-label="缩小" onClick={onZoomOut}>
+          <IconButton
+            size="small"
+            aria-label="缩小"
+            onClick={onZoomOut}
+            sx={{ '@media (max-width: 700px)': { display: 'none' } }}
+          >
             <RemoveIcon />
           </IconButton>
         </Tooltip>
@@ -251,7 +261,7 @@ export default function MapNavControls({
             sx: theme => ({
               ...mapSurfaceSx(theme),
               mr: 1,
-              width: 196,
+              width: 184,
               px: 1.5,
               py: 1,
             }),

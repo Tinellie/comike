@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Alert, Box, IconButton, LinearProgress, Typography } from '@mui/material'
+import { Alert, Box, IconButton, LinearProgress, Typography, useMediaQuery } from '@mui/material'
 import { locationLabel } from '../../booths/api'
 import LocationText from '../../locations/LocationText'
 import type { BoothDetail, MapBoothLocation } from '../../booths/api'
@@ -11,6 +11,7 @@ interface Props {
   stops: RouteListStop[]
   load: (hit: MapBoothHit) => Promise<MapBoothLocation>
   onInspect: (stop: RouteListStop | null) => void
+  onFocusStop?: (stop: RouteListStop) => void
   onContextMenu: (event: MouseEvent, stop: RouteListBooth) => void
   onSelect: (stop: RouteListBooth) => void
   onReorder: (from: number, to: number) => void
@@ -64,13 +65,20 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
 }
 
 export default function RouteList({
-  stops, load, onInspect, onContextMenu, onSelect, onReorder, onRemoveWaypoint, error, hoveredStopId, selectedStopId,
+  stops, load, onInspect, onFocusStop, onContextMenu, onSelect, onReorder, onRemoveWaypoint, error, hoveredStopId, selectedStopId,
 }: Props) {
+  const mobile = useMediaQuery('(max-width: 700px)')
   const [dragging, setDragging] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const panel = useRef<HTMLElement>(null)
   const inspectTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(inspectTimer.current), [stops])
+  const longPressTimer = useRef<number | undefined>(undefined)
+  const longPressStart = useRef<{ x: number; y: number } | null>(null)
+  const longPressed = useRef(false)
+  useEffect(() => () => {
+    window.clearTimeout(inspectTimer.current)
+    window.clearTimeout(longPressTimer.current)
+  }, [stops])
 
   useEffect(() => {
     const container = panel.current
@@ -87,6 +95,11 @@ export default function RouteList({
   function cancelInspect() {
     window.clearTimeout(inspectTimer.current)
     onInspect(null)
+  }
+
+  function cancelLongPress() {
+    window.clearTimeout(longPressTimer.current)
+    longPressStart.current = null
   }
 
   function endDrag() {
@@ -110,7 +123,7 @@ export default function RouteList({
       '&::-webkit-scrollbar-track': { background: 'transparent' },
       '&::-webkit-scrollbar-thumb': { backgroundColor: 'rgba(0, 0, 0, 0.12)', borderRadius: 2 },
       '&:hover::-webkit-scrollbar-thumb': { backgroundColor: 'rgba(0, 0, 0, 0.26)' },
-      '@media (max-width: 700px)': { maxHeight: '40vh' },
+      '@media (max-width: 700px)': { maxHeight: '100%', mr: 0, pr: 0 },
     }}>
       {error && <Alert severity="warning" sx={mapAlertSx}>{error}</Alert>}
       <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
@@ -118,20 +131,51 @@ export default function RouteList({
           <Box
             component="li"
             key={stop.id}
-            draggable
+            draggable={!mobile}
             tabIndex={stop.kind === 'waypoint' ? 0 : -1}
             data-map-hovered={hoveredStopId === stop.id ? '' : undefined}
-            onClick={() => { if (stop.kind === 'booth') { cancelInspect(); onSelect(stop) } }}
+            onPointerDown={event => {
+              if ((!mobile && event.pointerType !== 'touch') || stop.kind !== 'booth') return
+              longPressed.current = false
+              longPressStart.current = { x: event.clientX, y: event.clientY }
+              window.clearTimeout(longPressTimer.current)
+              longPressTimer.current = window.setTimeout(() => {
+                longPressed.current = true
+                navigator.vibrate?.(15)
+                onFocusStop?.(stop)
+              }, 450)
+            }}
+            onPointerMove={event => {
+              const start = longPressStart.current
+              if (!start) return
+              if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) {
+                cancelLongPress()
+              }
+            }}
+            onPointerUp={cancelLongPress}
+            onPointerCancel={cancelLongPress}
+            onClick={() => {
+              if (longPressed.current) {
+                longPressed.current = false
+                return
+              }
+              if (stop.kind === 'booth') { cancelInspect(); onSelect(stop) }
+            }}
             onMouseEnter={() => {
+              if (mobile) return
               window.clearTimeout(inspectTimer.current)
               if (dragging !== null) return
               if (stop.kind === 'waypoint') onInspect(stop)
               else inspectTimer.current = window.setTimeout(() => onInspect(stop), 100)
             }}
-            onMouseLeave={cancelInspect}
+            onMouseLeave={() => { if (!mobile) cancelInspect() }}
             onFocus={event => { if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) onInspect(stop) }}
             onBlur={cancelInspect}
             onContextMenu={event => {
+              if (mobile) {
+                event.preventDefault()
+                return
+              }
               cancelInspect()
               if (stop.kind === 'booth') onContextMenu(event, stop)
             }}

@@ -383,6 +383,14 @@ export default function ComiketMap({
     setInspectedStop(stop)
   }
 
+  function focusStop(stop: RouteListStop) {
+    const renderer = rendererRef.current
+    renderer?.focusPlannedStop(stop, mobilePlannerOpen ? 0.38 : 0)
+    const point = renderer?.plannedStopAnchor()
+    if (point) tooltipRef.current?.move(point.x, point.y)
+    setInspectedStop(stop)
+  }
+
   useEffect(() => {
     routesState.current = routesVisible
     rendererRef.current?.setRoutesVisible(routesVisible)
@@ -621,6 +629,8 @@ export default function ComiketMap({
           userId={userId}
           mobilePlannerOpen={mobilePlannerOpen}
           onToggleMobilePlanner={() => setMobilePlannerOpen(open => !open)}
+          onCloseMobilePlanner={() => setMobilePlannerOpen(false)}
+          routeStopCount={routeStops.filter(stop => stop.kind === 'booth').length}
           hasRouteStops={routeStops.length > 0}
           navControls={navControls}
           topBar={
@@ -671,6 +681,7 @@ export default function ComiketMap({
                   selectedStopId={selectedRouteStop ?? undefined}
                   onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
                   onInspect={inspectStop}
+                  onFocusStop={focusStop}
                   onSelect={stop => onBoothClick(stop.hit, stop.suffix)}
                   onReorder={editRoute}
                   onRemoveWaypoint={removeWaypoint}
@@ -723,6 +734,7 @@ export default function ComiketMap({
               }}
               issue={plannerIssue?.favorites === favoriteHighlights && plannerIssue.transforms === transforms
                 ? plannerIssue.message : undefined}
+              onMobileClose={() => setMobilePlannerOpen(false)}
             />
           }
         />

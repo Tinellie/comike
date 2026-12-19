@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { Box, Button, SvgIcon } from '@mui/material'
-import { mapPillSx } from '../ui/tokens'
+import { Box, Button, SvgIcon, useMediaQuery } from '@mui/material'
+import { mapPillSx, mapSurfaceSx } from '../ui/tokens'
 
 function RouteIcon() {
   return (
@@ -14,6 +14,8 @@ export interface MapOverlayLayoutProps {
   userId?: string
   mobilePlannerOpen: boolean
   onToggleMobilePlanner: () => void
+  onCloseMobilePlanner: () => void
+  routeStopCount?: number
   hasRouteStops: boolean
   topBar: ReactNode
   navControls: ReactNode
@@ -24,11 +26,14 @@ export default function MapOverlayLayout({
   userId,
   mobilePlannerOpen,
   onToggleMobilePlanner,
+  routeStopCount = 0,
   hasRouteStops,
   topBar,
   navControls,
   plannerPanel,
 }: MapOverlayLayoutProps) {
+  const mobile = useMediaQuery('(max-width: 700px)')
+
   return (
     <Box sx={{ position: 'absolute', inset: 0, zIndex: 1, pointerEvents: 'none' }}>
       {/* 顶部居中精简控制栏 */}
@@ -47,47 +52,67 @@ export default function MapOverlayLayout({
       {/* 右下角垂直导航胶囊 */}
       <Box sx={{
         position: 'absolute',
-        right: 16,
-        bottom: 40,
+        right: mobile ? 12 : 16,
+        bottom: mobile ? (mobilePlannerOpen ? 'calc(38dvh + 12px)' : 36) : 40,
         zIndex: 2,
-        '@media (max-width: 700px)': { right: 12, bottom: 36 },
+        transition: 'bottom 180ms ease',
       }}>
         {navControls}
       </Box>
 
-      {/* 左侧路线规划面板 */}
-      {userId && <>
-        <Box sx={{
-          display: 'none',
-          position: 'absolute',
-          left: 12,
-          top: 60,
-          zIndex: 2,
-          '@media (max-width: 700px)': { display: 'block' },
-        }}>
-          <Button
-            size="small"
-            startIcon={<RouteIcon />}
-            aria-expanded={mobilePlannerOpen}
-            onClick={onToggleMobilePlanner}
+      {/* 路线规划面板：移动端左下角拇指按钮 + 无遮罩底部分屏面板，桌面端左侧悬浮栏 */}
+      {userId && (mobile ? <>
+        {!mobilePlannerOpen && (
+          <Box sx={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: 36, zIndex: 2 }}>
+            <Button
+              size="small"
+              startIcon={<RouteIcon />}
+              aria-expanded={false}
+              onClick={onToggleMobilePlanner}
+              sx={theme => ({
+                ...mapPillSx(theme),
+                height: 36,
+                px: 1.5,
+                borderRadius: 999,
+                pointerEvents: 'auto',
+                textTransform: 'none',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                color: 'text.primary',
+                '& .MuiButton-startIcon': { mr: 0.5 },
+              })}
+            >
+              {routeStopCount > 0 ? `路线 · ${routeStopCount}` : '路线'}
+            </Button>
+          </Box>
+        )}
+
+        {mobilePlannerOpen && (
+          <Box
+            role="region"
+            aria-label="路线面板"
             sx={theme => ({
-              ...mapPillSx(theme),
-              height: 32,
-              px: 1.25,
-              borderRadius: 999,
+              ...mapSurfaceSx(theme),
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: '38dvh',
+              zIndex: 3,
               pointerEvents: 'auto',
-              textTransform: 'none',
-              fontSize: '0.8125rem',
-              fontWeight: mobilePlannerOpen ? 700 : 500,
-              color: mobilePlannerOpen ? 'primary.main' : 'text.primary',
-              bgcolor: mobilePlannerOpen ? 'action.selected' : undefined,
-              '& .MuiButton-startIcon': { mr: 0.5 },
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              borderRadius: '16px 16px 0 0',
+              borderBottom: 0,
+              borderLeft: 0,
+              borderRight: 0,
             })}
           >
-            路线
-          </Button>
-        </Box>
-
+            {plannerPanel}
+          </Box>
+        )}
+      </> : (
         <Box sx={{
           position: 'absolute',
           left: 16,
@@ -95,17 +120,10 @@ export default function MapOverlayLayout({
           bottom: 36,
           zIndex: 1,
           width: hasRouteStops ? 'min(488px, calc(100% - 120px))' : 240,
-          '@media (max-width: 700px)': {
-            left: 12,
-            top: 100,
-            bottom: 36,
-            width: 'min(260px, calc(100vw - 24px))',
-            display: mobilePlannerOpen ? 'block' : 'none',
-          },
         }}>
           {plannerPanel}
         </Box>
-      </>}
+      ))}
     </Box>
   )
 }

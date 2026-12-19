@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import { Alert, Box, Button, Checkbox, Divider, FormControlLabel, FormGroup, IconButton, LinearProgress, Popover, Stack, SvgIcon, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, Checkbox, Divider, FormControlLabel, FormGroup, IconButton, LinearProgress, Stack, SvgIcon, Tooltip, Typography } from '@mui/material'
 import type { MapBoothData } from '../../booths/api'
 import type { MapHall } from '../hall/halls'
 import type { OsmMapData } from '../basemap/osm'
 import { hallRouteColor } from '../hall/HallMapLayer'
 import DaySlider from '../../locations/DaySlider'
+import MapResponsiveSheet from '../ui/MapResponsiveSheet'
 import MapSwitch from '../ui/MapSwitch'
-import { mapAlertSx, mapCheckboxGroupSx, mapPillSx, mapSurfaceSx, mapTooltipProps } from '../ui/tokens'
+import { mapAlertSx, mapCheckboxGroupSx, mapPillSx, mapTooltipProps } from '../ui/tokens'
 import MapAdminTools from './MapAdminTools'
 import GenreSettings from './GenreSettings'
 import { recordActivity } from '../../activity'
@@ -177,23 +178,12 @@ export default function MapTopBar({
       )}
     </Box>
 
-    <Popover
+    <MapResponsiveSheet
       open={layersOpen}
       anchorEl={layersAnchor}
       onClose={() => setLayersAnchor(null)}
-      anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      transformOrigin={{ vertical: 'top', horizontal: 'center' }}
-      slotProps={{
-        paper: {
-          elevation: 0,
-          sx: theme => ({
-            ...mapSurfaceSx(theme),
-            mt: 1,
-            p: 1.25,
-            width: 224,
-          }),
-        },
-      }}
+      title="图层"
+      desktopWidth={224}
     >
       <Stack spacing={0.5}>
         <MapSwitch
@@ -245,26 +235,15 @@ export default function MapTopBar({
           ))}
         </FormGroup>
       </>}
-    </Popover>
+    </MapResponsiveSheet>
 
     {isAdmin && (
-      <Popover
+      <MapResponsiveSheet
         open={adminOpen}
         anchorEl={adminAnchor}
         onClose={() => setAdminAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-        transformOrigin={{ vertical: 'top', horizontal: 'center' }}
-        slotProps={{
-          paper: {
-            elevation: 0,
-            sx: theme => ({
-              ...mapSurfaceSx(theme),
-              mt: 1,
-              p: 1.25,
-              width: 228,
-            }),
-          },
-        }}
+        title="调试工具"
+        desktopWidth={228}
       >
         <MapAdminTools
           halls={halls}
@@ -289,7 +268,7 @@ export default function MapTopBar({
           recalculatingHalls={recalculatingHalls}
           recalculateError={recalculateError}
         />
-      </Popover>
+      </MapResponsiveSheet>
     )}
   </>
 }

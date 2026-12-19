@@ -28,7 +28,7 @@ export default function MapStatusOverlay({ loadingLabel, alerts }: MapStatusOver
         sx={{
           position: 'absolute',
           left: '50%',
-          bottom: 36,
+          bottom: { xs: 84, md: 36 },
           transform: 'translateX(-50%)',
           zIndex: 3,
           width: 'min(420px, calc(100% - 32px))',
