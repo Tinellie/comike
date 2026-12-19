@@ -92,12 +92,11 @@ export const userPlans = mysqlTable('user_plans', {
   id: varchar('id', { length: 36 }).primaryKey(),
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
   event_id: varchar('event_id', { length: 32 }).notNull(),
-  weekday: char('weekday', { length: 1 }).notNull(),
   share_token: varchar('share_token', { length: 32 }).notNull().unique(),
   created_at: datetime('created_at', { fsp: 3 }).notNull(),
   updated_at: datetime('updated_at', { fsp: 3 }).notNull(),
 }, table => [
-  uniqueIndex('user_plans_user_event_day_idx').on(table.user_id, table.event_id, table.weekday),
+  uniqueIndex('user_plans_user_event_idx').on(table.user_id, table.event_id),
 ])
 
 export const userPlanItems = mysqlTable('user_plan_items', {

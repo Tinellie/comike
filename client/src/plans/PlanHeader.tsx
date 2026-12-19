@@ -52,7 +52,8 @@ export default function PlanHeader({
   onSync,
   onShare,
 }: PlanHeaderProps) {
-  const canSync = !isShareMode && !isUserMode && isLoggedIn && Boolean(eventId) && Boolean(weekday)
+  const canSync = !isShareMode && !isUserMode && isLoggedIn && Boolean(eventId)
+  const dayOptions = days.length > 1 ? [{ weekday: '', label: '全部' }, ...days] : []
 
   return (
     <Stack
@@ -85,7 +86,7 @@ export default function PlanHeader({
         </TextField>
       )}
 
-      {!isShareMode && days.length > 0 && (
+      {dayOptions.length > 0 && (
         <Box
           role="group"
           aria-label="选择日期"
@@ -97,7 +98,7 @@ export default function PlanHeader({
             bgcolor: 'action.hover',
           }}
         >
-          {days.map(day => {
+          {dayOptions.map(day => {
             const active = day.weekday === weekday
             return (
               <ButtonBase

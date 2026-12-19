@@ -730,7 +730,7 @@ export default function ComiketMap({
                   try {
                     const pending = routeSaves.current.get(favoriteScope)
                     if (pending) await pending
-                    await generatePlanFromRoute(eventId, weekday)
+                    await generatePlanFromRoute(eventId)
                     void navigate(`/plan?${new URLSearchParams({ eventId, weekday })}`)
                   } catch (reason) {
                     setPlanError(reason instanceof Error ? reason.message : '生成 Plan 失败')

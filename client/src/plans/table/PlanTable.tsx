@@ -9,6 +9,8 @@ const PLAN_GRID_COLUMNS = '24px 132px minmax(160px, 1.1fr) 108px 96px 152px minm
 export interface PlanTableProps {
   items: PlanBoothItem[]
   canEdit: boolean
+  canReorder?: boolean
+  showDay?: boolean
   onSelectBooth: (item: PlanBoothItem) => void
   onUpdateItem: (item: PlanBoothItem, patch: PlanItemPatch) => void
   onToggleSkip: (item: PlanBoothItem) => void
@@ -22,6 +24,8 @@ export interface PlanTableProps {
 export default function PlanTable({
   items,
   canEdit,
+  canReorder = canEdit,
+  showDay = false,
   onSelectBooth,
   onUpdateItem,
   onToggleSkip,
@@ -77,6 +81,8 @@ export default function PlanTable({
           index={index}
           total={items.length}
           canEdit={canEdit}
+          canReorder={canReorder}
+          showDay={showDay}
           isDragging={dragging === index}
           isDropTarget={over === index && dragging !== null && dragging !== index}
           dropBelow={dragging !== null && dragging < index}

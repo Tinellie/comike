@@ -14,14 +14,20 @@ export interface PlanBoothItem extends BoothListItem {
   stopKey: string
 }
 
+export interface PlanDayOption {
+  weekday: string
+  label: string
+  order: number
+}
+
 export interface PlanData {
   id: string
   eventId: string
-  weekday: string
   shareToken: string
   ownerUsername: string
   isOwner: boolean
   updatedAt: string
+  days: PlanDayOption[]
   items: PlanBoothItem[]
 }
 
@@ -46,8 +52,8 @@ async function readJson<T>(response: Response, fallbackMessage: string): Promise
   return body
 }
 
-export async function fetchCurrentPlan(eventId: string, weekday: string, signal?: AbortSignal): Promise<PlanData | null> {
-  const query = new URLSearchParams({ eventId, weekday })
+export async function fetchCurrentPlan(eventId: string, signal?: AbortSignal): Promise<PlanData | null> {
+  const query = new URLSearchParams({ eventId })
   const response = await fetch(`/api/plans/current?${query}`, { cache: 'no-store', signal })
   const body = await readJson<{ plan: PlanData | null }>(response, 'Plan 读取失败')
   return body.plan
@@ -59,8 +65,8 @@ export async function fetchSharedPlan(shareToken: string, signal?: AbortSignal):
   return body.plan
 }
 
-export async function fetchUserPlan(username: string, eventId: string, weekday: string, signal?: AbortSignal): Promise<PlanData> {
-  const query = new URLSearchParams({ eventId, weekday })
+export async function fetchUserPlan(username: string, eventId: string, signal?: AbortSignal): Promise<PlanData> {
+  const query = new URLSearchParams({ eventId })
   const response = await fetch(`/api/plans/users/${encodeURIComponent(username)}?${query}`, { cache: 'no-store', signal })
   const body = await readJson<{ plan: PlanData }>(response, '用户 Plan 读取失败')
   return body.plan
@@ -73,11 +79,11 @@ export async function fetchHiddenStopKeys(eventId: string, weekday: string, sign
   return body.hiddenStopKeys
 }
 
-export async function generatePlanFromRoute(eventId: string, weekday: string): Promise<PlanData> {
+export async function generatePlanFromRoute(eventId: string): Promise<PlanData> {
   const response = await fetch('/api/plans/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eventId, weekday }),
+    body: JSON.stringify({ eventId }),
     signal: AbortSignal.timeout(20_000),
   })
   const body = await readJson<{ plan: PlanData }>(response, '生成 Plan 失败')

@@ -67,11 +67,11 @@ export default function Plan() {
 
       {!data.loading && !data.error && !data.plan && (data.isShareMode || data.isUserMode || data.user) && (
         <Stack spacing={1.5} sx={{ alignItems: 'center', py: 6 }}>
-          <Typography color="text.secondary">该日期尚未生成 Plan</Typography>
+          <Typography color="text.secondary">该活动尚未生成 Plan</Typography>
           {!data.isShareMode && !data.isUserMode && (
             <Stack direction="row" spacing={1}>
               <Button variant="contained" size="small" component={Link} to="/map">前往 Map 规划路线</Button>
-              {data.eventId && data.weekday && (
+              {data.eventId && (
                 <Button size="small" disabled={data.syncing} onClick={() => { void data.syncFromRoute() }}>
                   从已有路线生成
                 </Button>
@@ -82,12 +82,14 @@ export default function Plan() {
       )}
 
       {!data.loading && data.plan && <>
-        <PlanSummaryBar plan={data.plan} />
+        <PlanSummaryBar plan={data.plan} items={data.visibleItems} />
 
         {isMobile ? (
           <PlanCardList
-            items={data.plan.items}
+            items={data.visibleItems}
             canEdit={data.plan.isOwner}
+            canReorder={data.canReorder}
+            showDay={!data.weekday && data.days.length > 1}
             onSelectBooth={setSelected}
             onUpdateItem={(item, patch) => { void data.updateItem(item, patch) }}
             onToggleSkip={data.toggleSkip}
@@ -99,8 +101,10 @@ export default function Plan() {
           />
         ) : (
           <PlanTable
-            items={data.plan.items}
+            items={data.visibleItems}
             canEdit={data.plan.isOwner}
+            canReorder={data.canReorder}
+            showDay={!data.weekday && data.days.length > 1}
             onSelectBooth={setSelected}
             onUpdateItem={(item, patch) => { void data.updateItem(item, patch) }}
             onToggleSkip={data.toggleSkip}

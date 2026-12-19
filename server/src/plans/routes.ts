@@ -88,17 +88,16 @@ export function planRouter(
     } catch (error) { next(error) }
   })
 
-  // Reserved interface for accessing another user's plan by username + eventId + weekday.
+  // Reserved interface for accessing another user's plan by username + eventId.
   router.get('/users/:username', async (req, res, next) => {
     try {
       const username = String(req.params.username ?? '')
       const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
-      const weekday = typeof req.query.weekday === 'string' ? req.query.weekday : ''
-      if (!VALID_USERNAME.test(username) || !VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+      if (!VALID_USERNAME.test(username) || !VALID_EVENT_ID.test(eventId)) {
         res.status(400).json({ message: 'Plan 查询参数无效' }); return
       }
       const viewer = await auth.currentUser(req)
-      const plan = await store.getByUsernameAndDay(username, eventId, weekday, viewer?.id)
+      const plan = await store.getByUsernameAndEvent(username, eventId, viewer?.id)
       if (!plan) {
         res.status(404).json({ message: '未找到该用户的 Plan' }); return
       }
@@ -109,12 +108,11 @@ export function planRouter(
   router.get('/current', auth.requireUser, async (req, res, next) => {
     try {
       const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : ''
-      const weekday = typeof req.query.weekday === 'string' ? req.query.weekday : ''
-      if (!VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+      if (!VALID_EVENT_ID.test(eventId)) {
         res.status(400).json({ message: 'Plan 查询参数无效' }); return
       }
       const user = auth.userFor(req)
-      const plan = await store.getOrGenerateByUserAndDay(user.id, eventId, weekday)
+      const plan = await store.getOrGenerateByUserAndEvent(user.id, eventId)
       res.json({ plan })
     } catch (error) { next(error) }
   })
@@ -136,12 +134,11 @@ export function planRouter(
     try {
       const body = req.body as Record<string, unknown> | null
       const eventId = typeof body?.eventId === 'string' ? body.eventId : ''
-      const weekday = typeof body?.weekday === 'string' ? body.weekday : ''
-      if (!VALID_EVENT_ID.test(eventId) || !VALID_WEEKDAY.test(weekday)) {
+      if (!VALID_EVENT_ID.test(eventId)) {
         res.status(400).json({ message: '生成参数无效' }); return
       }
       const user = auth.userFor(req)
-      const plan = await store.generateFromRoute(user.id, eventId, weekday)
+      const plan = await store.generateFromRoute(user.id, eventId)
       res.json({ plan })
     } catch (error) { next(error) }
   })

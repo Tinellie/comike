@@ -28,6 +28,8 @@ export interface PlanCardProps {
   index: number
   total: number
   canEdit: boolean
+  canReorder?: boolean
+  showDay?: boolean
   onSelectBooth: (item: PlanBoothItem) => void
   onUpdateItem: (item: PlanBoothItem, patch: PlanItemPatch) => void
   onToggleSkip: (item: PlanBoothItem) => void
@@ -43,6 +45,8 @@ export default function PlanCard({
   index,
   total,
   canEdit,
+  canReorder = canEdit,
+  showDay = false,
   onSelectBooth,
   onUpdateItem,
   onToggleSkip,
@@ -99,6 +103,11 @@ export default function PlanCard({
       <Box sx={{ flex: 1, minWidth: 0, p: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
         {/* 顶行：位置 | 金额 + 编辑 */}
         <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }} onClick={event => event.stopPropagation()}>
+          {showDay && (
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 500, mr: 0.25 }}>
+              {item.dayLabel}
+            </Typography>
+          )}
           <Typography variant="body2" sx={{ fontWeight: 600, fontSize: '0.8125rem', color: locationColor }}>
             <LocationText location={item} />
           </Typography>
@@ -206,7 +215,7 @@ export default function PlanCard({
             borderColor: 'divider',
           }}
         >
-          {canEdit ? (
+          {canReorder ? (
             <Stack direction="row" spacing={0.75} sx={{ flexShrink: 0 }} onClick={event => event.stopPropagation()}>
               <IconButton
                 size="small"
