@@ -54,7 +54,7 @@ export function projectGenres(geometry: ReturnType<typeof mapGeometry>, circles:
   }
 }
 
-function palette(index: number) {
+export function genrePaletteColor(index: number) {
   const hue = (index * 137.507764) % 360
   const component = (n: number) => {
     const k = (n + hue / 30) % 12
@@ -84,7 +84,7 @@ export async function organizeMapGenres(
     for (const key of [...new Set(projected.categories.map(category => category.genre_key))].sort()) {
       if (colors.has(key)) continue
       let color: string
-      do { color = palette(next++) } while (used.has(color))
+      do { color = genrePaletteColor(next++) } while (used.has(color))
       colors.set(key, color)
       used.add(color)
     }

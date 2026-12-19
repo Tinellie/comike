@@ -43,12 +43,23 @@ export interface BoothEventOption {
   shortName?: string
 }
 
+export interface BoothGenreOption {
+  key: string
+  name: string | null
+  code: string | null
+  color: string
+  days: string[]
+  dayCounts: Record<string, number>
+  totalCount: number
+}
+
 export interface BoothOptions {
   event: BoothEventOption | null
   events: BoothEventOption[]
   days: { weekday: string; order: number; label: string }[]
   halls: string[]
   genres: (string | null)[]
+  genreItems?: BoothGenreOption[]
   colours: string[]
   warnings: string[]
 }

@@ -17,6 +17,7 @@ function database() {
 
 export interface PlanItemPatch {
   enabled?: boolean
+  purchased?: boolean
   budget?: number | null
   buy_new?: boolean
   buy_old?: boolean
@@ -52,6 +53,7 @@ export interface PlanBoothItem {
   memo: string | null
   sort_order: number
   enabled: boolean
+  purchased: boolean
   budget: number | null
   buy_new: boolean
   buy_old: boolean
@@ -129,6 +131,7 @@ export class MysqlPlanRepository {
         memo: userFavorites.memo,
         sort_order: userPlanItems.sort_order,
         enabled: userPlanItems.enabled,
+        purchased: userPlanItems.purchased,
         budget: userPlanItems.budget,
         buy_new: userPlanItems.buy_new,
         buy_old: userPlanItems.buy_old,
@@ -331,6 +334,7 @@ export class MysqlPlanRepository {
           booth_id: boothId,
           sort_order: index,
           enabled: old ? old.enabled : true,
+          purchased: old ? old.purchased : false,
           budget: old ? old.budget : null,
           buy_new: old ? old.buy_new : false,
           buy_old: old ? old.buy_old : false,
@@ -357,6 +361,21 @@ export class MysqlPlanRepository {
       if (!item) return false
       await tx.update(userPlanItems).set(patch)
         .where(and(eq(userPlanItems.plan_id, planId), eq(userPlanItems.booth_id, boothId)))
+      await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, planId))
+      return true
+    })
+  }
+
+  async bulkSetPurchased(userId: string, planId: string, boothIds: string[], purchased: boolean): Promise<boolean> {
+    if (!boothIds.length) return true
+    return this.database.transaction(async tx => {
+      const [owner] = await tx.select({ internal_id: users.internal_id }).from(users).where(eq(users.id, userId))
+      if (!owner) return false
+      const [plan] = await tx.select({ id: userPlans.id }).from(userPlans)
+        .where(and(eq(userPlans.id, planId), eq(userPlans.user_id, owner.internal_id)))
+      if (!plan) return false
+      await tx.update(userPlanItems).set({ purchased })
+        .where(and(eq(userPlanItems.plan_id, planId), inArray(userPlanItems.booth_id, boothIds)))
       await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, planId))
       return true
     })
@@ -431,5 +450,5 @@ export class MysqlPlanRepository {
 
 export type PlanStore = Pick<
   MysqlPlanRepository,
-  'getByUserAndDay' | 'getByUsernameAndDay' | 'getByShareToken' | 'listHiddenStopKeys' | 'generateFromRoute' | 'updateItem' | 'reorderItems'
+  'getByUserAndDay' | 'getByUsernameAndDay' | 'getByShareToken' | 'listHiddenStopKeys' | 'generateFromRoute' | 'updateItem' | 'bulkSetPurchased' | 'reorderItems'
 >

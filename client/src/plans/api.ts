@@ -3,6 +3,7 @@ import type { BoothListItem } from '../booths/api'
 export interface PlanBoothItem extends BoothListItem {
   sort_order: number
   enabled: boolean
+  purchased: boolean
   budget: number | null
   buy_new: boolean
   buy_old: boolean
@@ -26,6 +27,7 @@ export interface PlanData {
 
 export interface PlanItemPatch {
   enabled?: boolean
+  purchased?: boolean
   budget?: number | null
   buy_new?: boolean
   buy_old?: boolean
@@ -105,5 +107,18 @@ export async function reorderPlanItems(planId: string, boothIds: string[]): Prom
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { message?: string } | null
     throw new Error(body?.message ?? `排序保存失败（HTTP ${response.status}）`)
+  }
+}
+
+export async function bulkUpdatePlanPurchased(planId: string, boothIds: string[], purchased: boolean): Promise<void> {
+  const response = await fetch(`/api/plans/${encodeURIComponent(planId)}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ boothIds, purchased }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(body?.message ?? `进度保存失败（HTTP ${response.status}）`)
   }
 }

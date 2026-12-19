@@ -82,7 +82,15 @@ export default function BoothTableRow({
 
     {/* 列 6：Memo 备注 */}
     <TableCell>
-      <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      <Typography variant="body2" sx={{
+        whiteSpace: 'pre-wrap',
+        overflowWrap: 'anywhere',
+        display: '-webkit-box',
+        WebkitLineClamp: 3,
+        WebkitBoxOrient: 'vertical',
+        overflow: 'hidden',
+        color: booth.memo?.trim() ? 'text.primary' : 'text.disabled',
+      }}>
         {booth.memo?.trim() ? booth.memo : '—'}
       </Typography>
     </TableCell>

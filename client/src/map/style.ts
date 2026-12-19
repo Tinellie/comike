@@ -1,6 +1,7 @@
 import { featureLevels, hallCodes, onewayDirection, tagValues } from './basemap/osm'
 import type { OsmFeature, Tags } from './basemap/osm'
 import type { Point } from './basemap/viewport'
+import { HALL_DIRECTION_COLORS } from '../locations/hallColors'
 
 export const mapBackground = '#f6f4ef'
 export const gridColor = 'rgba(80, 87, 90, 0.12)'
@@ -31,9 +32,7 @@ export function opaqueOnWhite(color: string): string {
 
 export function hallLabel(tags: Tags, occupiedCodes?: ReadonlySet<string>): MapStyle['hallLabel'] {
   const codes = hallCodes(tags).filter(code => !occupiedCodes?.has(code))
-  for (const [direction, prefix, color] of [
-    ['E', '東', '#b43a3a'], ['W', '西', '#2a57ad'], ['S', '南', '#2f8a4d'], ['N', '北', '#ad7132'],
-  ]) {
+  for (const { code: direction, prefix, color } of HALL_DIRECTION_COLORS) {
     const code = codes.find(value => value.startsWith(direction))
     if (code) return { text: prefix + code.slice(1), color }
   }

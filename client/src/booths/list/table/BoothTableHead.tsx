@@ -1,11 +1,6 @@
-import { IconButton, SvgIcon, TableCell, TableHead, TableRow, TableSortLabel, Tooltip } from '@mui/material'
+import { TableHead, TableRow } from '@mui/material'
 import type { BoothFilterKind, BoothSortColumn, SortDirection } from '../types'
-
-function FilterIcon() {
-  return <SvgIcon fontSize="small" viewBox="0 0 24 24">
-    <path d="M3 5h18v2H3zm4 6h10v2H7zm3 6h4v2h-4z" />
-  </SvgIcon>
-}
+import HeaderCell from './HeaderCell'
 
 export interface BoothTableHeadProps {
   isLoggedIn: boolean
@@ -19,94 +14,66 @@ export interface BoothTableHeadProps {
 }
 
 export default function BoothTableHead({
-  isLoggedIn, sort, direction, colourFilterActive, locationFilterActive, genreFilterActive,
-  onSortChange, onOpenFilter,
+  isLoggedIn,
+  sort,
+  direction,
+  colourFilterActive,
+  locationFilterActive,
+  genreFilterActive,
+  onSortChange,
+  onOpenFilter,
 }: BoothTableHeadProps) {
-  return <TableHead>
-    <TableRow>
-      <TableCell
-        aria-label="颜色标记"
-        sortDirection={sort === 'colour' ? direction : false}
-        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-      >
-        {isLoggedIn && <>
-          <Tooltip title="按颜色排序">
-            <TableSortLabel
-              aria-label="按颜色排序"
-              active={sort === 'colour'}
-              direction={sort === 'colour' ? direction : 'asc'}
-              sx={{ width: 28, height: 28, justifyContent: 'center', '& .MuiTableSortLabel-icon': { opacity: 1, mx: 0 } }}
-              onClick={() => onSortChange('colour')}
-            />
-          </Tooltip>
-          <Tooltip title="按收藏颜色筛选">
-            <IconButton
-              size="small"
-              aria-label="筛选颜色"
-              color={colourFilterActive ? 'primary' : 'default'}
-              onClick={event => onOpenFilter('colour', event.currentTarget)}
-            >
-              <FilterIcon />
-            </IconButton>
-          </Tooltip>
-        </>}
-      </TableCell>
+  return (
+    <TableHead>
+      <TableRow>
+        <HeaderCell
+          ariaLabel="颜色标记"
+          align="center"
+          sortActive={isLoggedIn && sort === 'colour'}
+          sortDirection={direction}
+          sortTooltip="按颜色排序"
+          onSort={isLoggedIn ? () => onSortChange('colour') : undefined}
+          filterActive={isLoggedIn && colourFilterActive}
+          filterTooltip="按收藏颜色筛选"
+          onFilter={isLoggedIn ? anchor => onOpenFilter('colour', anchor) : undefined}
+        />
 
-      <TableCell align="center">社团图片</TableCell>
+        <HeaderCell label="图片" align="center" />
 
-      <TableCell sortDirection={sort === 'name' ? direction : false}>
-        <TableSortLabel
-          active={sort === 'name'}
-          direction={sort === 'name' ? direction : 'asc'}
-          onClick={() => onSortChange('name')}
-        >
-          社团 / 作者
-        </TableSortLabel>
-      </TableCell>
+        <HeaderCell
+          label="社团"
+          sortActive={sort === 'name'}
+          sortDirection={direction}
+          sortTooltip="按社团名排序"
+          onSort={() => onSortChange('name')}
+        />
 
-      <TableCell sortDirection={sort === 'location' ? direction : false}>
-        <TableSortLabel
-          active={sort === 'location'}
-          direction={sort === 'location' ? direction : 'asc'}
-          onClick={() => onSortChange('location')}
-        >
-          位置
-        </TableSortLabel>
-        <Tooltip title="按日期和场馆筛选">
-          <IconButton
-            size="small"
-            aria-label="筛选日期和场馆"
-            color={locationFilterActive ? 'primary' : 'default'}
-            onClick={event => onOpenFilter('location', event.currentTarget)}
-          >
-            <FilterIcon />
-          </IconButton>
-        </Tooltip>
-      </TableCell>
+        <HeaderCell
+          label="位置"
+          sortActive={sort === 'location'}
+          sortDirection={direction}
+          sortTooltip="按位置排序"
+          onSort={() => onSortChange('location')}
+          filterActive={locationFilterActive}
+          filterTooltip="按日期和场馆筛选"
+          onFilter={anchor => onOpenFilter('location', anchor)}
+        />
 
-      <TableCell sortDirection={sort === 'genre' ? direction : false}>
-        <TableSortLabel
-          active={sort === 'genre'}
-          direction={sort === 'genre' ? direction : 'asc'}
-          onClick={() => onSortChange('genre')}
-        >
-          类别 / 标签
-        </TableSortLabel>
-        <Tooltip title="按类别筛选">
-          <IconButton
-            size="small"
-            aria-label="筛选类别"
-            color={genreFilterActive ? 'primary' : 'default'}
-            onClick={event => onOpenFilter('genre', event.currentTarget)}
-          >
-            <FilterIcon />
-          </IconButton>
-        </Tooltip>
-      </TableCell>
+        <HeaderCell
+          label="类别"
+          sortActive={sort === 'genre'}
+          sortDirection={direction}
+          sortTooltip="按类别排序"
+          onSort={() => onSortChange('genre')}
+          filterActive={genreFilterActive}
+          filterTooltip="按类别筛选"
+          onFilter={anchor => onOpenFilter('genre', anchor)}
+        />
 
-      <TableCell>Memo</TableCell>
-      <TableCell>Links</TableCell>
-      <TableCell><span aria-label="操作">⋯</span></TableCell>
-    </TableRow>
-  </TableHead>
+        <HeaderCell label="Memo" />
+        <HeaderCell label="Links" />
+        <HeaderCell label="⋯" ariaLabel="操作" align="center" />
+      </TableRow>
+    </TableHead>
+  )
 }

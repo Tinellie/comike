@@ -2,6 +2,7 @@ import type { MapFavorite } from '../../booths/api'
 import type { ColourPriority } from '../../booths/colourApi'
 import type { RouteListStop } from '../ComiketMapLayer'
 import { savedStopKey } from './savedRoute'
+import { compareHallNames } from '../../locations/hallColors'
 
 export interface StatisticsGroup {
   key: string
@@ -85,14 +86,17 @@ export function routeStatistics(stops: readonly RouteListStop[], favorites: read
       add(getGroup(nested, genreKey, genreLabel, genreName), entry.colour)
     }
   }
-  function sort(items: StatisticsGroup[]) {
-    items.sort((a, b) => a.label.localeCompare(b.label, 'ja', { numeric: true }) || a.key.localeCompare(b.key))
+  function sortColours(items: StatisticsGroup[]) {
     for (const item of items) {
       item.colours.sort((a, b) => order.get(a.colour.toUpperCase())! - order.get(b.colour.toUpperCase())!)
-      sort(item.children)
+      sortColours(item.children)
     }
     return items
   }
   for (const [key, nested] of children) groups.get(key)!.children = [...nested.values()]
-  return { groups: sort([...groups.values()]) }
+  const result = sortColours([...groups.values()])
+  if (options.halls) {
+    result.sort((a, b) => compareHallNames(a.label, b.label) || a.key.localeCompare(b.key))
+  }
+  return { groups: result }
 }

@@ -105,6 +105,7 @@ export const userPlanItems = mysqlTable('user_plan_items', {
   booth_id: varchar('booth_id', { length: 32 }).notNull(),
   sort_order: int('sort_order').notNull(),
   enabled: boolean('enabled').notNull().default(true),
+  purchased: boolean('purchased').notNull().default(false),
   budget: int('budget'),
   buy_new: boolean('buy_new').notNull().default(false),
   buy_old: boolean('buy_old').notNull().default(false),

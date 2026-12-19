@@ -218,6 +218,13 @@
       "when": 1797420000000,
       "tag": "0030_user_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "5",
+      "when": 1797430000000,
+      "tag": "0031_plan_item_purchased",
+      "breakpoints": true
     }
   ]
 }
