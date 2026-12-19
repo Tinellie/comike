@@ -7,6 +7,7 @@ import type { PlanBoothItem } from '../plans/api'
 import PlanCardList from '../plans/card/PlanCardList'
 import PlanHeader from '../plans/PlanHeader'
 import PlanItemEditor from '../plans/PlanItemEditor'
+import PlanShareDialog from '../plans/PlanShareDialog'
 import PlanSummaryBar from '../plans/PlanSummaryBar'
 import PlanTable from '../plans/table/PlanTable'
 import { usePlanData } from '../plans/usePlanData'
@@ -18,9 +19,10 @@ export default function Plan() {
 
   const [selected, setSelected] = useState<BoothSummary | null>(null)
   const [editor, setEditor] = useState<{ item: PlanBoothItem; anchor: HTMLElement } | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
 
   const title = data.isShareMode
-    ? 'Plan（分享）'
+    ? (data.plan ? `${data.plan.ownerUsername} 的 Plan` : 'Plan')
     : data.isUserMode
       ? `${data.username} 的 Plan`
       : 'Plan'
@@ -42,7 +44,13 @@ export default function Plan() {
         onEventChange={data.changeEvent}
         onWeekdayChange={data.changeWeekday}
         onSync={() => { void data.syncFromRoute() }}
-        onShare={() => { void data.copyShareLink() }}
+        onShare={() => {
+          if (data.isShareMode || !data.plan?.isOwner) {
+            void data.copyShareLink()
+          } else {
+            setShareOpen(true)
+          }
+        }}
       />
 
       {data.daysError && <Alert severity="error" sx={{ mb: 1.5 }}>{data.daysError}</Alert>}
@@ -67,11 +75,11 @@ export default function Plan() {
 
       {!data.loading && !data.error && !data.plan && (data.isShareMode || data.isUserMode || data.user) && (
         <Stack spacing={1.5} sx={{ alignItems: 'center', py: 6 }}>
-          <Typography color="text.secondary">该日期尚未生成 Plan</Typography>
+          <Typography color="text.secondary">该活动尚未生成 Plan</Typography>
           {!data.isShareMode && !data.isUserMode && (
             <Stack direction="row" spacing={1}>
               <Button variant="contained" size="small" component={Link} to="/map">前往 Map 规划路线</Button>
-              {data.eventId && data.weekday && (
+              {data.eventId && (
                 <Button size="small" disabled={data.syncing} onClick={() => { void data.syncFromRoute() }}>
                   从已有路线生成
                 </Button>
@@ -82,12 +90,14 @@ export default function Plan() {
       )}
 
       {!data.loading && data.plan && <>
-        <PlanSummaryBar plan={data.plan} />
+        <PlanSummaryBar plan={data.plan} items={data.visibleItems} />
 
         {isMobile ? (
           <PlanCardList
-            items={data.plan.items}
-            canEdit={data.plan.isOwner}
+            items={data.visibleItems}
+            canEditProgress={data.canEditProgress}
+            canEditItems={data.canEditItems}
+            canReorder={data.canReorder}
             onSelectBooth={setSelected}
             onUpdateItem={(item, patch) => { void data.updateItem(item, patch) }}
             onToggleSkip={data.toggleSkip}
@@ -99,8 +109,10 @@ export default function Plan() {
           />
         ) : (
           <PlanTable
-            items={data.plan.items}
-            canEdit={data.plan.isOwner}
+            items={data.visibleItems}
+            canEditProgress={data.canEditProgress}
+            canEditItems={data.canEditItems}
+            canReorder={data.canReorder}
             onSelectBooth={setSelected}
             onUpdateItem={(item, patch) => { void data.updateItem(item, patch) }}
             onToggleSkip={data.toggleSkip}
@@ -112,10 +124,12 @@ export default function Plan() {
           />
         )}
 
-        {editor && data.plan.isOwner && (
+        {editor && data.canEditItems && (
           <PlanItemEditor
             key={`${data.plan.id}:${editor.item.id}`}
             planId={data.plan.id}
+            shareToken={data.isShareMode && !data.plan.isOwner ? data.shareToken : undefined}
+            canEditMemo={data.plan.isOwner}
             item={editor.item}
             anchor={editor.anchor}
             onChange={patch => {
@@ -123,6 +137,16 @@ export default function Plan() {
               setEditor(previous => previous ? { ...previous, item: { ...previous.item, ...patch } } : null)
             }}
             onClose={() => setEditor(null)}
+          />
+        )}
+
+        {shareOpen && data.plan.isOwner && (
+          <PlanShareDialog
+            key={data.plan.id}
+            open
+            planId={data.plan.id}
+            defaultName={`${data.eventLabel} 分享`}
+            onClose={() => setShareOpen(false)}
           />
         )}
       </>}

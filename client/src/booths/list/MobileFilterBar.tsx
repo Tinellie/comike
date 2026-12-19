@@ -50,7 +50,15 @@ export default function MobileFilterBar({
         size="small"
         color="inherit"
         onClick={event => setSortAnchor(event.currentTarget)}
-        sx={{ flexShrink: 0, textTransform: 'none', bgcolor: 'action.hover', borderRadius: 1.5, px: 1.25 }}
+        sx={{
+          flexShrink: 0,
+          height: 30,
+          fontSize: '0.8125rem',
+          textTransform: 'none',
+          bgcolor: 'action.hover',
+          borderRadius: 1.5,
+          px: 1.25,
+        }}
       >
         排序：{SORT_LABELS[sort]} {direction === 'asc' ? '↑' : '↓'}
       </Button>
@@ -81,6 +89,8 @@ export default function MobileFilterBar({
           onClick={event => onOpenFilter('colour', event.currentTarget)}
           sx={{
             flexShrink: 0,
+            height: 30,
+            fontSize: '0.8125rem',
             textTransform: 'none',
             borderRadius: 1.5,
             px: 1.25,
@@ -98,6 +108,8 @@ export default function MobileFilterBar({
         onClick={event => onOpenFilter('location', event.currentTarget)}
         sx={{
           flexShrink: 0,
+          height: 30,
+          fontSize: '0.8125rem',
           textTransform: 'none',
           borderRadius: 1.5,
           px: 1.25,
@@ -114,6 +126,8 @@ export default function MobileFilterBar({
         onClick={event => onOpenFilter('genre', event.currentTarget)}
         sx={{
           flexShrink: 0,
+          height: 30,
+          fontSize: '0.8125rem',
           textTransform: 'none',
           borderRadius: 1.5,
           px: 1.25,

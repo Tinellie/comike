@@ -5,8 +5,10 @@ import { readBoothApi } from '../booths/api'
 import type { BoothOptions } from '../booths/api'
 import { useShinagaki } from '../social/shinagakiContext'
 import {
-  bulkUpdatePlanPurchased, fetchCurrentPlan, fetchSharedPlan, fetchUserPlan,
-  generatePlanFromRoute, reorderPlanItems, updatePlanItem,
+  bulkUpdatePlanPurchased, bulkUpdateSharedPlanPurchased,
+  fetchCurrentPlan, fetchSharedPlan, fetchUserPlan,
+  generatePlanFromRoute, reorderPlanItems,
+  updatePlanItem, updateSharedPlanItem,
 } from './api'
 import type { PlanBoothItem, PlanData, PlanItemPatch } from './api'
 
@@ -32,8 +34,8 @@ export function usePlanData() {
 
   const requestKey = isShareMode
     ? `share:${shareToken}`
-    : !authLoading && (isUserMode || Boolean(user)) && eventId && weekday
-      ? (isUserMode ? `user:${username}:${eventId}:${weekday}` : `self:${user!.id}:${eventId}:${weekday}`)
+    : !authLoading && (isUserMode || Boolean(user)) && eventId
+      ? (isUserMode ? `user:${username}:${eventId}` : `self:${user!.id}:${eventId}`)
       : null
 
   useEffect(() => {
@@ -45,22 +47,32 @@ export function usePlanData() {
       setDaysInfo(result)
       setDaysError(null)
       const nextEventId = result.event?.eventId ?? ''
-      const nextWeekday = result.days.some(d => d.weekday === weekday)
-        ? weekday
-        : (result.days[0]?.weekday ?? '')
       if (nextEventId && nextEventId !== eventId) setEventId(nextEventId)
-      if (nextWeekday && nextWeekday !== weekday) setWeekday(nextWeekday)
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return
       setDaysError(reason instanceof Error ? reason.message : '活动日期读取失败')
     })
     return () => controller.abort()
-  }, [isShareMode, eventId, weekday])
+  }, [isShareMode, eventId])
 
   const currentLoaded = requestKey && loaded?.key === requestKey ? loaded : null
   const plan = currentLoaded?.plan ?? null
   const loading = Boolean(requestKey) && currentLoaded === null
   const error = syncError ?? currentLoaded?.error ?? null
+
+  const days = isShareMode ? (plan?.days ?? []) : (daysInfo?.days ?? plan?.days ?? [])
+  const activeWeekday = weekday && days.some(d => d.weekday === weekday)
+    ? weekday
+    : (plan?.defaultWeekday && days.some(d => d.weekday === plan.defaultWeekday)
+      ? plan.defaultWeekday
+      : (days[0]?.weekday ?? ''))
+  const visibleItems = plan
+    ? (activeWeekday ? plan.items.filter(item => item.weekday === activeWeekday) : plan.items)
+    : []
+  const canEditProgress = Boolean(plan?.canEditProgress)
+  const canEditItems = Boolean(plan?.canEditItems)
+  const canReorder = Boolean(plan?.isOwner)
+  const eventLabel = daysInfo?.event?.shortName ?? daysInfo?.event?.code ?? (eventId ? `活动 ${eventId}` : 'Plan')
 
   useEffect(() => {
     const activeEvent = daysInfo?.event?.code ?? plan?.eventId ?? eventId
@@ -73,8 +85,8 @@ export function usePlanData() {
     const request = isShareMode
       ? fetchSharedPlan(shareToken!, controller.signal)
       : isUserMode
-        ? fetchUserPlan(username!, eventId, weekday, controller.signal)
-        : fetchCurrentPlan(eventId, weekday, controller.signal)
+        ? fetchUserPlan(username!, eventId, controller.signal)
+        : fetchCurrentPlan(eventId, controller.signal)
 
     void request.then(data => {
       if (!controller.signal.aborted) setLoaded({ key: requestKey, plan: data, error: null })
@@ -84,7 +96,7 @@ export function usePlanData() {
       }
     })
     return () => controller.abort()
-  }, [requestKey, isShareMode, shareToken, isUserMode, username, eventId, weekday])
+  }, [requestKey, isShareMode, shareToken, isUserMode, username, eventId])
 
   function changeEvent(nextEventId: string) {
     setSyncError(null)
@@ -95,18 +107,21 @@ export function usePlanData() {
   }
 
   function changeWeekday(nextWeekday: string) {
-    setSyncError(null)
     setActionError(null)
     setWeekday(nextWeekday)
-    if (eventId) setSearchParams({ eventId, weekday: nextWeekday }, { replace: true })
+    if (isShareMode) {
+      setSearchParams(nextWeekday ? { weekday: nextWeekday } : {}, { replace: true })
+    } else if (eventId) {
+      setSearchParams(nextWeekday ? { eventId, weekday: nextWeekday } : { eventId }, { replace: true })
+    }
   }
 
   async function syncFromRoute() {
-    if (!eventId || !weekday || !requestKey) return
+    if (!eventId || !requestKey) return
     setSyncing(true)
     setSyncError(null)
     try {
-      const generated = await generatePlanFromRoute(eventId, weekday)
+      const generated = await generatePlanFromRoute(eventId)
       setLoaded({ key: requestKey, plan: generated, error: null })
     } catch (reason) {
       setSyncError(reason instanceof Error ? reason.message : '同步路线失败')
@@ -130,14 +145,25 @@ export function usePlanData() {
 
   async function updateItem(item: PlanBoothItem, patch: PlanItemPatch) {
     if (!plan) return
-    const rollback: PlanItemPatch = {}
+    const rollback: Partial<PlanBoothItem> = {}
     for (const key of Object.keys(patch) as (keyof PlanItemPatch)[]) {
       rollback[key] = item[key] as never
     }
+    const optimistic: Partial<PlanBoothItem> = { ...patch }
+    if ('purchased' in patch) {
+      rollback.purchasedByMe = item.purchasedByMe
+      rollback.purchasedByUsername = item.purchasedByUsername
+      optimistic.purchasedByMe = patch.purchased ? Boolean(user) : false
+      optimistic.purchasedByUsername = patch.purchased ? (user?.username ?? null) : null
+    }
     setActionError(null)
-    patchItem(item.id, patch)
+    patchItem(item.id, optimistic)
     try {
-      await updatePlanItem(plan.id, item.id, patch)
+      if (isShareMode && !plan.isOwner && shareToken) {
+        await updateSharedPlanItem(shareToken, item.id, patch)
+      } else {
+        await updatePlanItem(plan.id, item.id, patch)
+      }
     } catch (reason) {
       patchItem(item.id, rollback)
       setActionError(reason instanceof Error ? reason.message : '更新失败')
@@ -160,10 +186,10 @@ export function usePlanData() {
     }
   }
 
-  async function markPurchasedUpTo(index: number) {
+  async function markPurchasedUpTo(visibleIndex: number) {
     if (!plan) return
-    const targetIds = plan.items
-      .slice(0, index + 1)
+    const targetIds = visibleItems
+      .slice(0, visibleIndex + 1)
       .filter(entry => entry.enabled && !entry.purchased)
       .map(entry => entry.id)
     if (!targetIds.length) return
@@ -174,11 +200,22 @@ export function usePlanData() {
       ...previous,
       plan: {
         ...previous.plan,
-        items: previous.plan.items.map(entry => targetSet.has(entry.id) ? { ...entry, purchased: true } : entry),
+        items: previous.plan.items.map(entry => targetSet.has(entry.id)
+          ? {
+            ...entry,
+            purchased: true,
+            purchasedByMe: Boolean(user),
+            purchasedByUsername: user?.username ?? null,
+          }
+          : entry),
       },
     } : previous)
     try {
-      await bulkUpdatePlanPurchased(plan.id, targetIds, true)
+      if (isShareMode && !plan.isOwner && shareToken) {
+        await bulkUpdateSharedPlanPurchased(shareToken, targetIds, true)
+      } else {
+        await bulkUpdatePlanPurchased(plan.id, targetIds, true)
+      }
     } catch (reason) {
       setLoaded(previous => previous?.plan ? { ...previous, plan: { ...previous.plan, items: previousItems } } : previous)
       setActionError(reason instanceof Error ? reason.message : '进度保存失败')
@@ -189,15 +226,25 @@ export function usePlanData() {
     void updateItem(item, { enabled: true, purchased: false })
   }
 
-  async function reorder(fromIndex: number, toIndex: number) {
-    if (!plan || fromIndex === toIndex || toIndex < 0 || toIndex >= plan.items.length) return
+  async function reorder(fromVisibleIndex: number, toVisibleIndex: number) {
+    if (!plan || !canReorder || fromVisibleIndex === toVisibleIndex
+      || toVisibleIndex < 0 || toVisibleIndex >= visibleItems.length) return
     setActionError(null)
     const previousItems = plan.items
-    const nextItems = [...previousItems]
-    const [moved] = nextItems.splice(fromIndex, 1)
+    const nextVisible = [...visibleItems]
+    const [moved] = nextVisible.splice(fromVisibleIndex, 1)
     if (!moved) return
-    nextItems.splice(toIndex, 0, moved)
-    const reindexed = nextItems.map((entry, idx) => ({ ...entry, sort_order: idx }))
+    nextVisible.splice(toVisibleIndex, 0, moved)
+
+    let nextAll: PlanBoothItem[]
+    if (activeWeekday) {
+      let cursor = 0
+      nextAll = previousItems.map(entry => entry.weekday === activeWeekday ? nextVisible[cursor++]! : entry)
+    } else {
+      nextAll = nextVisible
+    }
+
+    const reindexed = nextAll.map((entry, idx) => ({ ...entry, sort_order: idx }))
     setLoaded(previous => previous?.plan ? { ...previous, plan: { ...previous.plan, items: reindexed } } : previous)
     try {
       await reorderPlanItems(plan.id, reindexed.map(entry => entry.id))
@@ -209,7 +256,7 @@ export function usePlanData() {
 
   async function copyShareLink() {
     if (!plan) return
-    const shareUrl = `${window.location.origin}/plan/share/${plan.shareToken}`
+    const shareUrl = window.location.href
     try {
       await navigator.clipboard.writeText(shareUrl)
       setCopied(true)
@@ -224,13 +271,19 @@ export function usePlanData() {
     authLoading,
     isShareMode,
     isUserMode,
+    shareToken,
     username,
     events: daysInfo?.events ?? [],
-    days: daysInfo?.days ?? [],
+    days,
     eventId,
-    weekday,
+    eventLabel,
+    weekday: activeWeekday,
     daysError,
     plan,
+    visibleItems,
+    canEditProgress,
+    canEditItems,
+    canReorder,
     loading,
     error,
     syncing,

@@ -31,8 +31,8 @@ export default function BoothSearchBar({
   return (
     <Stack
       direction={{ xs: 'column', md: 'row' }}
-      spacing={1.25}
-      sx={{ mb: 1.5, alignItems: { xs: 'stretch', md: 'center' } }}
+      spacing={1}
+      sx={{ mb: 1.25, alignItems: { xs: 'stretch', md: 'center' } }}
     >
       {showSearch && (
         <TextField
@@ -41,7 +41,11 @@ export default function BoothSearchBar({
           placeholder={isLoggedIn ? '搜索社团、作者、ID、标签、Memo' : '搜索社团、作者、ID、标签'}
           value={search}
           slotProps={{ htmlInput: { maxLength: 255, 'aria-label': '搜索社团' } }}
-          sx={{ flex: { md: '1 1 300px' }, maxWidth: { md: 440 } }}
+          sx={{
+            flex: { md: '1 1 300px' },
+            maxWidth: { md: 440 },
+            '& .MuiInputBase-input': { fontSize: '0.875rem' },
+          }}
           onChange={event => onSearchChange(event.target.value)}
         />
       )}

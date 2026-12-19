@@ -92,12 +92,11 @@ export const userPlans = mysqlTable('user_plans', {
   id: varchar('id', { length: 36 }).primaryKey(),
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
   event_id: varchar('event_id', { length: 32 }).notNull(),
-  weekday: char('weekday', { length: 1 }).notNull(),
   share_token: varchar('share_token', { length: 32 }).notNull().unique(),
   created_at: datetime('created_at', { fsp: 3 }).notNull(),
   updated_at: datetime('updated_at', { fsp: 3 }).notNull(),
 }, table => [
-  uniqueIndex('user_plans_user_event_day_idx').on(table.user_id, table.event_id, table.weekday),
+  uniqueIndex('user_plans_user_event_idx').on(table.user_id, table.event_id),
 ])
 
 export const userPlanItems = mysqlTable('user_plan_items', {
@@ -106,6 +105,7 @@ export const userPlanItems = mysqlTable('user_plan_items', {
   sort_order: int('sort_order').notNull(),
   enabled: boolean('enabled').notNull().default(true),
   purchased: boolean('purchased').notNull().default(false),
+  purchased_by: int('purchased_by').references(() => users.internal_id, { onDelete: 'set null' }),
   budget: int('budget'),
   buy_new: boolean('buy_new').notNull().default(false),
   buy_old: boolean('buy_old').notNull().default(false),
@@ -116,6 +116,34 @@ export const userPlanItems = mysqlTable('user_plan_items', {
 }, table => [
   primaryKey({ columns: [table.plan_id, table.booth_id] }),
   index('user_plan_items_order_idx').on(table.plan_id, table.sort_order),
+])
+
+export type PlanSharePermission = 'read' | 'progress' | 'edit'
+
+export const planShares = mysqlTable('plan_shares', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  plan_id: varchar('plan_id', { length: 36 }).notNull().references(() => userPlans.id, { onDelete: 'cascade' }),
+  owner_user_id: int('owner_user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  token: varchar('token', { length: 32 }).notNull().unique(),
+  name: varchar('name', { length: 80 }).notNull(),
+  permission: varchar('permission', { length: 16 }).$type<PlanSharePermission>().notNull().default('read'),
+  active: boolean('active').notNull().default(true),
+  created_at: datetime('created_at', { fsp: 3 }).notNull(),
+  updated_at: datetime('updated_at', { fsp: 3 }).notNull(),
+}, table => [
+  index('plan_shares_owner_idx').on(table.owner_user_id, table.created_at),
+  index('plan_shares_plan_idx').on(table.plan_id),
+])
+
+export const userReceivedPlanShares = mysqlTable('user_received_plan_shares', {
+  user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  share_token: varchar('share_token', { length: 32 }).notNull(),
+  plan_id: varchar('plan_id', { length: 36 }).notNull().references(() => userPlans.id, { onDelete: 'cascade' }),
+  first_opened_at: datetime('first_opened_at', { fsp: 3 }).notNull(),
+  last_opened_at: datetime('last_opened_at', { fsp: 3 }).notNull(),
+}, table => [
+  primaryKey({ columns: [table.user_id, table.share_token] }),
+  index('user_received_plan_shares_user_idx').on(table.user_id, table.last_opened_at),
 ])
 
 export interface MapRectangle { x: number; y: number; width: number; height: number }

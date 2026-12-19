@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Drawer, LinearProgress, Stack } from '@mui/material'
+import { Alert, Button, Drawer, LinearProgress, Stack, useMediaQuery, useTheme } from '@mui/material'
 import { readBoothApi } from './api'
 import type { BoothDetail as Detail, BoothSummary, MapVacancy } from './api'
 import { BoothImages, BoothLinks } from './BoothMedia'
@@ -12,6 +12,7 @@ import { useShinagaki } from '../social/shinagakiContext'
 import { recordActivity } from '../activity'
 import BoothDetailHeader from './detail/BoothDetailHeader'
 import BoothDetailMeta from './detail/BoothDetailMeta'
+import MobileDetailSheet from './detail/MobileDetailSheet'
 import VacancyDetailView from './detail/VacancyDetailView'
 
 export default function BoothDetail({ booth, initialDetail, vacancy, alternatives, onSelect, onClose }: {
@@ -22,6 +23,8 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
   onSelect?: (booth: BoothSummary) => void
   onClose: () => void
 }) {
+  const theme = useTheme()
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const { user } = useAuth()
   const { error: shinagakiError, refresh: refreshShinagaki } = useShinagaki()
   const userId = user?.id
@@ -60,40 +63,61 @@ export default function BoothDetail({ booth, initialDetail, vacancy, alternative
     Boolean(booth),
   )
 
-  return <Drawer anchor="right" open={Boolean(booth) || Boolean(vacancy)} onClose={onClose}
-    slotProps={{ paper: { sx: { width: 760, maxWidth: '100vw' } } }}>
-    {vacancy && !booth && <VacancyDetailView vacancy={vacancy} onClose={onClose} />}
+  const isOpen = Boolean(booth) || Boolean(vacancy)
+  const content = (
+    <>
+      {vacancy && !booth && <VacancyDetailView vacancy={vacancy} onClose={onClose} />}
 
-    {booth && <Stack spacing={2.5} sx={{ p: 3 }}>
-      <BoothDetailHeader
-        booth={booth}
-        colour={loaded?.colour}
-        lastCrawledAt={current?.last_crawled_at}
-        alternatives={alternatives}
-        onSelect={onSelect}
-        onClose={onClose}
-      />
-
-      {error && <Alert severity="error" action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
-      {userId && shinagakiError && <Alert severity="error" action={<Button onClick={() => { void refreshShinagaki() }}>重试</Button>}>{shinagakiError}</Alert>}
-      {translations.error && <Alert severity="warning" action={<Button onClick={translations.retry}>重试</Button>}>{translations.error}</Alert>}
-      {!loaded && !error && <LinearProgress aria-label="加载社团详情" />}
-
-      <BoothImages booth={current ?? booth} large />
-      <BoothLinks booth={current ?? booth} />
-
-      {current && <>
-        <BoothDetailMeta
-          detail={current}
-          memo={loaded?.memo}
-          genreText={genreText}
-          appealText={translations.text('circle_appeal', current.circle_appeal)}
-          tagsText={translations.text('tags', current.tags)}
+      {booth && <Stack spacing={isMobile ? 2 : 2.5} sx={{ p: isMobile ? 2 : 3 }}>
+        <BoothDetailHeader
+          booth={booth}
+          colour={loaded?.colour}
+          lastCrawledAt={current?.last_crawled_at}
+          alternatives={alternatives}
+          onSelect={onSelect}
+          onClose={onClose}
         />
-        {userId && loaded?.colour && current.twitter_id && <ShinagakiImages key={`shinagaki:${current.id}:${current.twitter_id}`} boothId={current.id} />}
-        {current.twitter_id && <SocialImages key={`twitter:${current.id}:${current.twitter_id}`} provider="twitter" boothId={current.id} />}
-        {current.pixiv_id && <SocialImages key={`pixiv:${current.id}:${current.pixiv_id}`} provider="pixiv" boothId={current.id} />}
-      </>}
-    </Stack>}
-  </Drawer>
+
+        {error && <Alert severity="error" action={<Button onClick={() => { setError(null); setRetry(value => value + 1) }}>重试</Button>}>{error}</Alert>}
+        {userId && shinagakiError && <Alert severity="error" action={<Button onClick={() => { void refreshShinagaki() }}>重试</Button>}>{shinagakiError}</Alert>}
+        {translations.error && <Alert severity="warning" action={<Button onClick={translations.retry}>重试</Button>}>{translations.error}</Alert>}
+        {!loaded && !error && <LinearProgress aria-label="加载社团详情" />}
+
+        <BoothImages booth={current ?? booth} large />
+        <BoothLinks booth={current ?? booth} />
+
+        {current && <>
+          <BoothDetailMeta
+            detail={current}
+            memo={loaded?.memo}
+            genreText={genreText}
+            appealText={translations.text('circle_appeal', current.circle_appeal)}
+            tagsText={translations.text('tags', current.tags)}
+          />
+          {userId && loaded?.colour && current.twitter_id && <ShinagakiImages key={`shinagaki:${current.id}:${current.twitter_id}`} boothId={current.id} />}
+          {current.twitter_id && <SocialImages key={`twitter:${current.id}:${current.twitter_id}`} provider="twitter" boothId={current.id} />}
+          {current.pixiv_id && <SocialImages key={`pixiv:${current.id}:${current.pixiv_id}`} provider="pixiv" boothId={current.id} />}
+        </>}
+      </Stack>}
+    </>
+  )
+
+  if (isMobile) {
+    return (
+      <MobileDetailSheet
+        key={id ?? (vacancy ? `vacancy:${vacancy.hall_group}-${vacancy.island_code}-${vacancy.booth_number}-${vacancy.booth_suffix}` : 'closed')}
+        open={isOpen}
+        onClose={onClose}
+      >
+        {content}
+      </MobileDetailSheet>
+    )
+  }
+
+  return (
+    <Drawer anchor="right" open={isOpen} onClose={onClose}
+      slotProps={{ paper: { sx: { width: 760, maxWidth: '100vw' } } }}>
+      {content}
+    </Drawer>
+  )
 }

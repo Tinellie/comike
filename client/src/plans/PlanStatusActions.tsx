@@ -65,9 +65,23 @@ export default function PlanStatusActions({
       return <Typography variant="caption" color="text.disabled">已跳过</Typography>
     }
     if (item.purchased) {
+      const label = item.purchasedByUsername ? `已购（${item.purchasedByUsername}）` : '已购'
       return (
-        <Box sx={{ display: 'inline-flex', alignItems: 'center', color: 'success.main' }} title="已购">
+        <Box
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 0.375,
+            color: item.purchasedByMe ? 'success.main' : 'info.main',
+          }}
+          title={label}
+        >
           <CheckIcon />
+          {!item.purchasedByMe && item.purchasedByUsername && (
+            <Typography variant="caption" sx={{ color: 'inherit', fontWeight: 600 }} noWrap>
+              {item.purchasedByUsername}
+            </Typography>
+          )}
         </Box>
       )
     }
@@ -94,10 +108,17 @@ export default function PlanStatusActions({
         </IconButton>
       </Tooltip>
 
-      <Tooltip title={item.purchased ? '取消已购' : '已购'} disableInteractive>
+      <Tooltip
+        title={item.purchased
+          ? (item.purchasedByUsername && !item.purchasedByMe
+            ? `已购（${item.purchasedByUsername}），点击取消`
+            : '取消已购')
+          : '已购'}
+        disableInteractive
+      >
         <IconButton
           size="small"
-          color={item.purchased ? 'success' : 'default'}
+          color={item.purchased ? (item.purchasedByMe ? 'success' : 'info') : 'default'}
           aria-label={item.purchased ? `取消已购 ${item.circle_name}` : `标记已购 ${item.circle_name}`}
           aria-pressed={item.purchased}
           onClick={onTogglePurchased}

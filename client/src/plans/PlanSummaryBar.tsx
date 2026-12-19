@@ -1,14 +1,16 @@
 import { Box, Divider, Stack, Typography } from '@mui/material'
 import { compareHallNames, hallColor } from '../locations/hallColors'
-import type { PlanData } from './api'
+import type { PlanBoothItem, PlanData } from './api'
 import { budgetTierColor, formatYen } from './budget'
 
 export interface PlanSummaryBarProps {
   plan: PlanData
+  items?: PlanBoothItem[]
 }
 
-export default function PlanSummaryBar({ plan }: PlanSummaryBarProps) {
-  const enabledItems = plan.items.filter(item => item.enabled)
+export default function PlanSummaryBar({ plan, items }: PlanSummaryBarProps) {
+  const sourceItems = items ?? plan.items
+  const enabledItems = sourceItems.filter(item => item.enabled)
   const purchasedCount = enabledItems.filter(item => item.purchased).length
   const totalBudget = enabledItems.reduce((sum, item) => sum + (item.budget ?? 0), 0)
 
@@ -103,12 +105,6 @@ export default function PlanSummaryBar({ plan }: PlanSummaryBarProps) {
           {buySummary.join(' · ')}
         </Typography>
       </>}
-
-      {!plan.isOwner && (
-        <Typography variant="caption" color="text.secondary" sx={{ ml: { xs: 0, sm: 'auto' } }}>
-          来自 {plan.ownerUsername}
-        </Typography>
-      )}
     </Box>
   )
 }

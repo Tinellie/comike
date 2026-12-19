@@ -36,9 +36,9 @@ function BoothCatalogContent() {
     <TextField
       select
       size="small"
-      label="活动"
+      aria-label="活动"
       value={options?.event?.eventId ?? ''}
-      sx={{ minWidth: 108 }}
+      sx={{ minWidth: 100, '& .MuiInputBase-input': { py: 0.75, fontSize: '0.875rem' } }}
       onChange={event => {
         setOptions(null)
         setError(null)
@@ -54,7 +54,7 @@ function BoothCatalogContent() {
   )
 
   return (
-    <Box sx={{ maxWidth: 1700, mx: 'auto', p: { xs: 1.5, md: 2.5 } }}>
+    <Box sx={{ maxWidth: 1680, mx: 'auto', p: { xs: 1.5, md: 2.5 } }}>
       {!options?.event && (
         <BoothSearchBar
           userId={user?.id}

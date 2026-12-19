@@ -11,7 +11,10 @@ export interface PlanTableRowProps {
   item: PlanBoothItem
   index: number
   total: number
-  canEdit: boolean
+  canEditProgress: boolean
+  canEditItems: boolean
+  canReorder?: boolean
+  showDay?: boolean
   isDragging: boolean
   isDropTarget: boolean
   dropBelow: boolean
@@ -33,7 +36,10 @@ export default function PlanTableRow({
   item,
   index,
   total,
-  canEdit,
+  canEditProgress,
+  canEditItems,
+  canReorder = canEditItems,
+  showDay = false,
   isDragging,
   isDropTarget,
   dropBelow,
@@ -67,13 +73,13 @@ export default function PlanTableRow({
         }
       }}
       onDragOver={event => {
-        if (!canEdit) return
+        if (!canReorder) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
         onDragOver()
       }}
       onDrop={event => {
-        if (!canEdit) return
+        if (!canReorder) return
         event.preventDefault()
         onDrop()
       }}
@@ -81,7 +87,9 @@ export default function PlanTableRow({
         position: 'relative',
         cursor: 'pointer',
         opacity: isDragging ? 0.35 : (!item.enabled || item.purchased) ? 0.48 : 1,
-        bgcolor: item.enabled && item.purchased ? alpha(theme.palette.success.main, 0.2) : undefined,
+        bgcolor: item.enabled && item.purchased
+          ? alpha(item.purchasedByMe ? theme.palette.success.main : theme.palette.info.main, 0.2)
+          : undefined,
         transition: 'opacity 120ms ease, background-color 120ms ease',
         '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
         ...(isDropTarget && {
@@ -99,22 +107,22 @@ export default function PlanTableRow({
     >
       {/* 列 1：直边颜色拖动手柄 + 状态操作图标组 */}
       <TableCell onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-        <Tooltip title={canEdit ? '拖动调整顺序' : ''}>
+        <Tooltip title={canReorder ? '拖动调整顺序' : ''}>
           <Box
             component="div"
-            role={canEdit ? 'button' : undefined}
-            tabIndex={canEdit ? 0 : -1}
-            aria-label={canEdit ? `拖动调整 ${item.circle_name} 顺序` : undefined}
-            draggable={canEdit}
+            role={canReorder ? 'button' : undefined}
+            tabIndex={canReorder ? 0 : -1}
+            aria-label={canReorder ? `拖动调整 ${item.circle_name} 顺序` : undefined}
+            draggable={canReorder}
             onDragStart={event => {
-              if (!canEdit) return
+              if (!canReorder) return
               event.dataTransfer.setData('text/plain', item.id)
               event.dataTransfer.effectAllowed = 'move'
               onDragStart()
             }}
             onDragEnd={onDragEnd}
             onKeyDown={event => {
-              if (!canEdit || !event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+              if (!canReorder || !event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
               const target = index + (event.key === 'ArrowUp' ? -1 : 1)
               event.preventDefault()
               if (target >= 0 && target < total) onReorder(index, target)
@@ -130,10 +138,10 @@ export default function PlanTableRow({
               fontWeight: 700,
               fontVariantNumeric: 'tabular-nums',
               textShadow: '0 1px 2px rgba(0, 0, 0, 0.35)',
-              cursor: canEdit ? 'grab' : 'default',
-              touchAction: canEdit ? 'none' : 'auto',
+              cursor: canReorder ? 'grab' : 'default',
+              touchAction: canReorder ? 'none' : 'auto',
               userSelect: 'none',
-              '&:active': { cursor: canEdit ? 'grabbing' : 'default' },
+              '&:active': { cursor: canReorder ? 'grabbing' : 'default' },
             }}
           >
             {index + 1}
@@ -149,6 +157,8 @@ export default function PlanTableRow({
       {/* 列 4：社团 / 作者 */}
       <TableCell>
         <Typography variant="body2" sx={{
+          fontSize: '0.8125rem',
+          lineHeight: 1.25,
           fontWeight: 700,
           overflowWrap: 'anywhere',
           display: '-webkit-box',
@@ -158,14 +168,19 @@ export default function PlanTableRow({
         }}>
           {item.circle_name}
         </Typography>
-        <Typography variant="caption" color="text.secondary" noWrap>
+        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }} noWrap>
           {item.author_name || '—'}
         </Typography>
       </TableCell>
 
       {/* 列 5：位置（按馆色着色） */}
       <TableCell>
-        <Typography variant="body2" sx={{ fontWeight: 600, color: locationColor }}>
+        {showDay && (
+          <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
+            {item.dayLabel}
+          </Typography>
+        )}
+        <Typography variant="body2" sx={{ fontSize: '0.8125rem', lineHeight: 1.25, fontWeight: 600, color: locationColor }}>
           <LocationText location={item} />
         </Typography>
       </TableCell>
@@ -174,7 +189,7 @@ export default function PlanTableRow({
       <TableCell sx={{ alignItems: 'flex-end' }}>
         <InlineBudgetCell
           budget={item.budget}
-          canEdit={canEdit}
+          canEdit={canEditItems}
           align="right"
           onSave={budget => onUpdateItem(item, { budget })}
         />
@@ -184,7 +199,7 @@ export default function PlanTableRow({
       <TableCell>
         <PurchaseMarkers
           item={item}
-          interactive={canEdit}
+          interactive={canEditItems}
           onToggle={field => onUpdateItem(item, { [field]: !item[field] })}
         />
       </TableCell>
@@ -197,6 +212,8 @@ export default function PlanTableRow({
           </Typography>
         )}
         <Typography variant="body2" sx={{
+          fontSize: '0.8125rem',
+          lineHeight: 1.25,
           whiteSpace: 'pre-wrap',
           overflowWrap: 'anywhere',
           display: '-webkit-box',
@@ -211,14 +228,14 @@ export default function PlanTableRow({
 
       {/* 列 8：Twitter 链接 */}
       <TableCell sx={{ alignItems: 'center' }}>
-        <BoothLinks booth={item} only={['twitter']} size={32} />
+        <BoothLinks booth={item} only={['twitter']} size={26} />
       </TableCell>
 
       {/* 列 9：状态操作图标组 */}
       <TableCell sx={{ alignItems: 'center', px: 0.25 }}>
         <PlanStatusActions
           item={item}
-          canEdit={canEdit}
+          canEdit={canEditProgress}
           onToggleSkip={() => onToggleSkip(item)}
           onTogglePurchased={() => onTogglePurchased(item)}
           onMarkPurchasedUpTo={() => onMarkPurchasedUpTo(index)}
@@ -228,12 +245,13 @@ export default function PlanTableRow({
 
       {/* 列 10：编辑按钮 */}
       <TableCell sx={{ alignItems: 'center', px: 0.25 }}>
-        {canEdit && (
+        {canEditItems && (
           <IconButton
             size="small"
             aria-label={`编辑 ${item.circle_name}`}
             onClick={event => { event.stopPropagation(); onOpenEditor(item, event.currentTarget) }}
             onKeyDown={event => event.stopPropagation()}
+            sx={{ p: 0.25 }}
           >
             ⋯
           </IconButton>

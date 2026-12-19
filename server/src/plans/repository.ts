@@ -1,8 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '../db/index.js'
-import { booths, circles, userFavorites, userMapRoutes, userPlanItems, userPlans, users } from '../db/schema.js'
-import type { SavedRoute } from '../db/schema.js'
+import {
+  booths, circles, events, planShares, userFavorites, userMapRoutes,
+  userPlanItems, userPlans, userReceivedPlanShares, users,
+} from '../db/schema.js'
+import type { PlanSharePermission, SavedRoute } from '../db/schema.js'
 import { eventDays, hallGroup } from '../booths/catalog.js'
 import type { HallGroup } from '../booths/catalog.js'
 import { boothImageNames } from '../booths/images.js'
@@ -54,6 +58,8 @@ export interface PlanBoothItem {
   sort_order: number
   enabled: boolean
   purchased: boolean
+  purchasedByUsername: string | null
+  purchasedByMe: boolean
   budget: number | null
   buy_new: boolean
   buy_old: boolean
@@ -64,15 +70,61 @@ export interface PlanBoothItem {
   stopKey: string
 }
 
+export interface PlanDayOption {
+  weekday: string
+  label: string
+  order: number
+}
+
 export interface PlanData {
   id: string
   eventId: string
-  weekday: string
   shareToken: string
+  sharePermission: PlanSharePermission | null
+  shareName: string | null
+  canEditProgress: boolean
+  canEditItems: boolean
   ownerUsername: string
   isOwner: boolean
   updatedAt: string
+  defaultWeekday: string
+  days: PlanDayOption[]
   items: PlanBoothItem[]
+}
+
+export interface SentShareSummary {
+  id: string
+  planId: string
+  eventId: string
+  eventLabel: string
+  token: string
+  name: string
+  permission: PlanSharePermission
+  active: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ReceivedShareSummary {
+  shareToken: string
+  planId: string
+  eventId: string
+  eventLabel: string
+  dayWeekday: string
+  dayLabel: string
+  ownerUsername: string
+  shareName: string | null
+  permission: PlanSharePermission
+  active: boolean
+  itemCount: number
+  purchasedCount: number
+  totalBudget: number
+  lastOpenedAt: string
+}
+
+export interface HubData {
+  received: ReceivedShareSummary[]
+  sent: SentShareSummary[]
 }
 
 export class PlanError extends Error {
@@ -81,6 +133,41 @@ export class PlanError extends Error {
     super(message)
     this.status = status
   }
+}
+
+const MS_PER_DAY = 86_400_000
+
+function parseUtcDayNumber(value: string | Date | null | undefined): number | null {
+  if (!value) return null
+  const text = value instanceof Date
+    ? new Date(value.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)
+    : String(value).slice(0, 10)
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+  if (!match) return null
+  return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / MS_PER_DAY)
+}
+
+function todayJstDayNumber(): number {
+  const jst = new Date(Date.now() + 9 * 3_600_000)
+  return Math.floor(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) / MS_PER_DAY)
+}
+
+function pickNearestDay(days: PlanDayOption[], startDate: string | Date | null | undefined): PlanDayOption | null {
+  if (!days.length) return null
+  const startDay = parseUtcDayNumber(startDate)
+  if (startDay === null) return days[0]!
+  const today = todayJstDayNumber()
+  let best = days[0]!
+  let bestDiff = Math.abs(startDay + (best.order - 1) - today)
+  for (let i = 1; i < days.length; i += 1) {
+    const candidate = days[i]!
+    const diff = Math.abs(startDay + (candidate.order - 1) - today)
+    if (diff < bestDiff) {
+      best = candidate
+      bestDiff = diff
+    }
+  }
+  return best
 }
 
 export function stopKeyOf(group: string, island: string, number: string, suffix: string | null | undefined): string {
@@ -100,15 +187,18 @@ export class MysqlPlanRepository {
   private get database() { return this.connection ?? database() }
 
   private async hydratePlan(
-    plan: { id: string; user_id: number; event_id: string; weekday: string; share_token: string; updated_at: Date },
+    plan: { id: string; user_id: number; event_id: string; share_token: string; updated_at: Date },
     owner: { id: string; username: string },
     viewerUserId?: string,
     tx?: Transaction,
+    shareMeta?: { token: string; permission: PlanSharePermission; name: string | null },
   ): Promise<PlanData> {
     const conn = tx ?? this.database
-    const [groups, dayRows, rows] = await Promise.all([
+    const purchaser = alias(users, 'purchaser')
+    const [groups, dayRows, metaMap, rows] = await Promise.all([
       this.loadGroups(),
       conn.selectDistinct({ weekday: booths.weekday }).from(booths).where(eq(booths.event_id, plan.event_id)),
+      this.loadEventMeta([plan.event_id], conn),
       conn.select({
         id: booths.id,
         event_id: booths.event_id,
@@ -132,6 +222,8 @@ export class MysqlPlanRepository {
         sort_order: userPlanItems.sort_order,
         enabled: userPlanItems.enabled,
         purchased: userPlanItems.purchased,
+        purchased_by_id: purchaser.id,
+        purchased_by_username: purchaser.username,
         budget: userPlanItems.budget,
         buy_new: userPlanItems.buy_new,
         buy_old: userPlanItems.buy_old,
@@ -144,18 +236,23 @@ export class MysqlPlanRepository {
         .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
         .innerJoin(circles, eq(circles.circle_id, booths.circle_id))
         .leftJoin(userFavorites, and(eq(userFavorites.user_id, plan.user_id), eq(userFavorites.circle_id, booths.circle_id)))
+        .leftJoin(purchaser, eq(purchaser.internal_id, userPlanItems.purchased_by))
         .where(eq(userPlanItems.plan_id, plan.id))
         .orderBy(asc(userPlanItems.sort_order), asc(booths.id)),
     ])
 
-    const { days } = eventDays(dayRows.length ? dayRows.map(r => r.weekday) : [plan.weekday])
-    const dayInfo = days.find(d => d.weekday === plan.weekday) ?? { label: plan.weekday, order: 1 }
+    const allWeekdays = dayRows.length ? dayRows.map(r => r.weekday) : rows.map(r => r.weekday)
+    const { days } = eventDays(allWeekdays)
+    const dayByWeekday = new Map(days.map(d => [d.weekday, d]))
 
     const items: PlanBoothItem[] = rows.map(row => {
       const images = boothImageNames(row)
       const group = hallGroup(groups, row.hall, row.island_code)
+      const dayInfo = dayByWeekday.get(row.weekday) ?? { label: row.weekday, order: 99 }
       return {
         ...row,
+        purchasedByUsername: row.purchased ? (row.purchased_by_username ?? null) : null,
+        purchasedByMe: Boolean(row.purchased && viewerUserId && row.purchased_by_id === viewerUserId),
         images,
         imageUrls: images.map(name => `/api/booths/images/c${row.comiket}/${name}`),
         dayLabel: dayInfo.label,
@@ -163,47 +260,98 @@ export class MysqlPlanRepository {
         hallGroup: group,
         stopKey: stopKeyOf(group, row.island_code, row.booth_number, row.booth_suffix),
       }
-    })
+    }).sort((a, b) => (a.dayOrder - b.dayOrder) || (a.sort_order - b.sort_order))
+
+    const isOwner = viewerUserId === owner.id
+    const sharePermission = shareMeta?.permission ?? null
+    const dayOptions: PlanDayOption[] = days.map(d => ({ weekday: d.weekday, label: d.label, order: d.order }))
+    const defaultWeekday = pickNearestDay(dayOptions, metaMap.get(plan.event_id)?.startDate)?.weekday ?? dayOptions[0]?.weekday ?? ''
 
     return {
       id: plan.id,
       eventId: plan.event_id,
-      weekday: plan.weekday,
-      shareToken: plan.share_token,
+      shareToken: shareMeta?.token ?? plan.share_token,
+      sharePermission,
+      shareName: shareMeta?.name ?? null,
+      canEditProgress: isOwner || sharePermission === 'progress' || sharePermission === 'edit',
+      canEditItems: isOwner || sharePermission === 'edit',
       ownerUsername: owner.username,
-      isOwner: viewerUserId === owner.id,
+      isOwner,
       updatedAt: plan.updated_at.toISOString(),
+      defaultWeekday,
+      days: dayOptions,
       items,
     }
   }
 
-  async getByUserAndDay(userId: string, eventId: string, weekday: string, viewerUserId = userId): Promise<PlanData | null> {
+  async getByUserAndEvent(userId: string, eventId: string, viewerUserId = userId): Promise<PlanData | null> {
     const [owner] = await this.database.select({ id: users.id, internal_id: users.internal_id, username: users.username })
       .from(users).where(eq(users.id, userId))
     if (!owner) return null
     const [plan] = await this.database.select().from(userPlans).where(and(
       eq(userPlans.user_id, owner.internal_id),
       eq(userPlans.event_id, eventId),
-      eq(userPlans.weekday, weekday),
     ))
     if (!plan) return null
     return this.hydratePlan(plan, owner, viewerUserId)
   }
 
-  async getByUsernameAndDay(username: string, eventId: string, weekday: string, viewerUserId?: string): Promise<PlanData | null> {
+  async getByUsernameAndEvent(username: string, eventId: string, viewerUserId?: string): Promise<PlanData | null> {
     const [owner] = await this.database.select({ id: users.id, internal_id: users.internal_id, username: users.username })
       .from(users).where(eq(users.username, username))
     if (!owner) return null
     const [plan] = await this.database.select().from(userPlans).where(and(
       eq(userPlans.user_id, owner.internal_id),
       eq(userPlans.event_id, eventId),
-      eq(userPlans.weekday, weekday),
     ))
     if (!plan) return null
     return this.hydratePlan(plan, owner, viewerUserId)
   }
 
+  private async recordReceivedShare(viewerUserId: string, shareToken: string, planId: string): Promise<void> {
+    const [viewer] = await this.database.select({ internal_id: users.internal_id })
+      .from(users).where(eq(users.id, viewerUserId))
+    if (!viewer) return
+    const now = new Date()
+    await database().insert(userReceivedPlanShares).values({
+      user_id: viewer.internal_id,
+      share_token: shareToken,
+      plan_id: planId,
+      first_opened_at: now,
+      last_opened_at: now,
+    }).onDuplicateKeyUpdate({
+      set: {
+        plan_id: planId,
+        last_opened_at: now,
+      },
+    })
+  }
+
   async getByShareToken(shareToken: string, viewerUserId?: string): Promise<PlanData | null> {
+    const [shareRow] = await this.database.select({
+      share: planShares,
+      plan: userPlans,
+      ownerId: users.id,
+      ownerUsername: users.username,
+    }).from(planShares)
+      .innerJoin(userPlans, eq(userPlans.id, planShares.plan_id))
+      .innerJoin(users, eq(users.internal_id, userPlans.user_id))
+      .where(eq(planShares.token, shareToken))
+
+    if (shareRow) {
+      if (!shareRow.share.active) return null
+      if (viewerUserId && viewerUserId !== shareRow.ownerId) {
+        await this.recordReceivedShare(viewerUserId, shareToken, shareRow.plan.id)
+      }
+      return this.hydratePlan(
+        shareRow.plan,
+        { id: shareRow.ownerId, username: shareRow.ownerUsername },
+        viewerUserId,
+        undefined,
+        { token: shareRow.share.token, permission: shareRow.share.permission, name: shareRow.share.name },
+      )
+    }
+
     const [row] = await this.database.select({
       plan: userPlans,
       ownerId: users.id,
@@ -212,7 +360,16 @@ export class MysqlPlanRepository {
       .innerJoin(users, eq(users.internal_id, userPlans.user_id))
       .where(eq(userPlans.share_token, shareToken))
     if (!row) return null
-    return this.hydratePlan(row.plan, { id: row.ownerId, username: row.ownerUsername }, viewerUserId)
+    if (viewerUserId && viewerUserId !== row.ownerId) {
+      await this.recordReceivedShare(viewerUserId, shareToken, row.plan.id)
+    }
+    return this.hydratePlan(
+      row.plan,
+      { id: row.ownerId, username: row.ownerUsername },
+      viewerUserId,
+      undefined,
+      { token: row.plan.share_token, permission: 'read', name: null },
+    )
   }
 
   async listHiddenStopKeys(userId: string, eventId: string, weekday: string): Promise<string[]> {
@@ -221,7 +378,6 @@ export class MysqlPlanRepository {
     const [plan] = await this.database.select({ id: userPlans.id }).from(userPlans).where(and(
       eq(userPlans.user_id, owner.internal_id),
       eq(userPlans.event_id, eventId),
-      eq(userPlans.weekday, weekday),
     ))
     if (!plan) return []
     const [groups, rows] = await Promise.all([
@@ -233,38 +389,103 @@ export class MysqlPlanRepository {
         booth_suffix: booths.booth_suffix,
       }).from(userPlanItems)
         .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
-        .where(and(eq(userPlanItems.plan_id, plan.id), eq(userPlanItems.enabled, false))),
+        .where(and(
+          eq(userPlanItems.plan_id, plan.id),
+          eq(userPlanItems.enabled, false),
+          eq(booths.weekday, weekday),
+        )),
     ])
     return [...new Set(rows.map(row => stopKeyOf(hallGroup(groups, row.hall, row.island_code), row.island_code, row.booth_number, row.booth_suffix)))]
   }
 
-  async generateFromRoute(userId: string, eventId: string, weekday: string): Promise<PlanData> {
+  async getOrGenerateByUserAndEvent(userId: string, eventId: string): Promise<PlanData | null> {
+    const [owner] = await this.database.select({ id: users.id, internal_id: users.internal_id, username: users.username })
+      .from(users).where(eq(users.id, userId))
+    if (!owner) return null
+    const [existingPlan] = await this.database.select().from(userPlans).where(and(
+      eq(userPlans.user_id, owner.internal_id),
+      eq(userPlans.event_id, eventId),
+    ))
+    if (!existingPlan) {
+      return this.buildFromRoute(userId, eventId, true)
+    }
+
+    const [routeRows, itemDays] = await Promise.all([
+      this.database.select({ weekday: userMapRoutes.weekday, route: userMapRoutes.route })
+        .from(userMapRoutes)
+        .where(and(eq(userMapRoutes.user_id, owner.internal_id), eq(userMapRoutes.event_id, eventId))),
+      this.database.selectDistinct({ weekday: booths.weekday })
+        .from(userPlanItems)
+        .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
+        .where(eq(userPlanItems.plan_id, existingPlan.id)),
+    ])
+
+    const existingWeekdays = new Set(itemDays.map(d => d.weekday))
+    const hasMissingRouteDay = routeRows.some(r => r.route?.stops?.length && !existingWeekdays.has(r.weekday))
+    if (!hasMissingRouteDay) {
+      return this.hydratePlan(existingPlan, owner, userId)
+    }
+    return this.buildFromRoute(userId, eventId, true)
+  }
+
+  async generateFromRoute(userId: string, eventId: string): Promise<PlanData> {
+    const plan = await this.buildFromRoute(userId, eventId, false)
+    if (!plan) throw new PlanError(500, '生成 Plan 失败')
+    return plan
+  }
+
+  private async buildFromRoute(userId: string, eventId: string, onlyIfMissing: boolean): Promise<PlanData | null> {
     const groups = await this.loadGroups()
     return this.database.transaction(async tx => {
       const [owner] = await tx.select({ id: users.id, internal_id: users.internal_id, username: users.username })
         .from(users).where(eq(users.id, userId)).for('update')
-      if (!owner) throw new PlanError(404, '用户不存在')
-
-      const [routeRow] = await tx.select({ route: userMapRoutes.route }).from(userMapRoutes).where(and(
-        eq(userMapRoutes.user_id, owner.internal_id),
-        eq(userMapRoutes.event_id, eventId),
-        eq(userMapRoutes.weekday, weekday),
-      ))
-      if (!routeRow?.route?.stops?.length) {
-        throw new PlanError(400, '尚未规划该日期的路线，请先在地图中规划路线')
+      if (!owner) {
+        if (onlyIfMissing) return null
+        throw new PlanError(404, '用户不存在')
       }
 
-      const dayBooths = await tx.select({
+      const [existingPlan] = await tx.select().from(userPlans).where(and(
+        eq(userPlans.user_id, owner.internal_id),
+        eq(userPlans.event_id, eventId),
+      ))
+
+      const routeRows = await tx.select({
+        weekday: userMapRoutes.weekday,
+        route: userMapRoutes.route,
+      }).from(userMapRoutes).where(and(
+        eq(userMapRoutes.user_id, owner.internal_id),
+        eq(userMapRoutes.event_id, eventId),
+      ))
+      const validRoutes = routeRows.filter(r => r.route?.stops?.length)
+
+      if (!validRoutes.length) {
+        if (onlyIfMissing) {
+          return existingPlan ? this.hydratePlan(existingPlan, owner, userId, tx) : null
+        }
+        throw new PlanError(400, '尚未规划该活动的路线，请先在地图中规划路线')
+      }
+
+      const eventBooths = await tx.select({
         id: booths.id,
+        weekday: booths.weekday,
         hall: booths.hall,
         island_code: booths.island_code,
         booth_number: booths.booth_number,
         booth_suffix: booths.booth_suffix,
-      }).from(booths).where(and(eq(booths.event_id, eventId), eq(booths.weekday, weekday)))
+      }).from(booths).where(eq(booths.event_id, eventId))
 
-      const byStopKey = new Map<string, string[]>()
-      const byBaseKey = new Map<string, string[]>()
-      for (const b of dayBooths) {
+      const { days } = eventDays(eventBooths.map(b => b.weekday))
+      const dayOrderMap = new Map(days.map(d => [d.weekday, d.order]))
+      validRoutes.sort((a, b) => (dayOrderMap.get(a.weekday) ?? 99) - (dayOrderMap.get(b.weekday) ?? 99))
+
+      const byDayStopKey = new Map<string, Map<string, string[]>>()
+      const byDayBaseKey = new Map<string, Map<string, string[]>>()
+      for (const b of eventBooths) {
+        let byStopKey = byDayStopKey.get(b.weekday)
+        if (!byStopKey) { byStopKey = new Map(); byDayStopKey.set(b.weekday, byStopKey) }
+        let byBaseKey = byDayBaseKey.get(b.weekday)
+        if (!byBaseKey) { byBaseKey = new Map(); byDayBaseKey.set(b.weekday, byBaseKey) }
+
         const group = hallGroup(groups, b.hall, b.island_code)
         const key = stopKeyOf(group, b.island_code, b.booth_number, b.booth_suffix)
         const list = byStopKey.get(key) ?? []
@@ -276,36 +497,68 @@ export class MysqlPlanRepository {
         byBaseKey.set(baseKey, baseList)
       }
 
-      const orderedBoothIds: string[] = []
+      const orderedBooths: { boothId: string; weekday: string }[] = []
       const seenBoothIds = new Set<string>()
-      for (const stop of routeRow.route.stops) {
-        if ('type' in stop) continue
-        const key = stopKeyOf(stop.hallGroup, stop.island, stop.number, stop.suffix)
-        let matched = byStopKey.get(key)
-        if (!matched?.length && stop.suffix === 'ab') {
-          const baseKey = JSON.stringify([stop.hallGroup, stop.island.normalize('NFKC'), stop.number.padStart(2, '0')])
-          matched = byBaseKey.get(baseKey)
-        }
-        if (!matched?.length) continue
-        for (const boothId of matched) {
-          if (!seenBoothIds.has(boothId)) {
-            seenBoothIds.add(boothId)
-            orderedBoothIds.push(boothId)
+      for (const routeRow of validRoutes) {
+        const byStopKey = byDayStopKey.get(routeRow.weekday)
+        const byBaseKey = byDayBaseKey.get(routeRow.weekday)
+        if (!byStopKey || !byBaseKey) continue
+        for (const stop of routeRow.route.stops) {
+          if ('type' in stop) continue
+          const key = stopKeyOf(stop.hallGroup, stop.island, stop.number, stop.suffix)
+          let matched = byStopKey.get(key)
+          if (!matched?.length && stop.suffix === 'ab') {
+            const baseKey = JSON.stringify([stop.hallGroup, stop.island.normalize('NFKC'), stop.number.padStart(2, '0')])
+            matched = byBaseKey.get(baseKey)
+          }
+          if (!matched?.length) continue
+          for (const boothId of matched) {
+            if (!seenBoothIds.has(boothId)) {
+              seenBoothIds.add(boothId)
+              orderedBooths.push({ boothId, weekday: routeRow.weekday })
+            }
           }
         }
       }
 
-      if (!orderedBoothIds.length) {
+      if (onlyIfMissing && existingPlan) {
+        const existingItems = await tx.select({
+          sort_order: userPlanItems.sort_order,
+          weekday: booths.weekday,
+        }).from(userPlanItems)
+          .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
+          .where(eq(userPlanItems.plan_id, existingPlan.id))
+        const existingWeekdays = new Set(existingItems.map(i => i.weekday))
+        const newDayBooths = orderedBooths.filter(b => !existingWeekdays.has(b.weekday))
+        if (!newDayBooths.length) {
+          return this.hydratePlan(existingPlan, owner, userId, tx)
+        }
+        const maxSortOrder = existingItems.reduce((max, i) => Math.max(max, i.sort_order), -1)
+        const now = new Date()
+        await tx.update(userPlans).set({ updated_at: now }).where(eq(userPlans.id, existingPlan.id))
+        await tx.insert(userPlanItems).values(newDayBooths.map((entry, idx) => ({
+          plan_id: existingPlan.id,
+          booth_id: entry.boothId,
+          sort_order: maxSortOrder + 1 + idx,
+          enabled: true,
+          purchased: false,
+          budget: null,
+          buy_new: false,
+          buy_old: false,
+          buy_old_count: 1,
+          buy_set: false,
+          buy_other: false,
+          buy_other_text: '',
+        })))
+        return this.hydratePlan({ ...existingPlan, updated_at: now }, owner, userId, tx)
+      }
+
+      if (!orderedBooths.length) {
+        if (onlyIfMissing) return null
         throw new PlanError(400, '当前路线中没有可匹配的摊位')
       }
 
       const now = new Date()
-      const [existingPlan] = await tx.select().from(userPlans).where(and(
-        eq(userPlans.user_id, owner.internal_id),
-        eq(userPlans.event_id, eventId),
-        eq(userPlans.weekday, weekday),
-      ))
-
       let plan = existingPlan
       const preserved = new Map<string, typeof userPlanItems.$inferSelect>()
       if (plan) {
@@ -319,7 +572,6 @@ export class MysqlPlanRepository {
           id: randomUUID(),
           user_id: owner.internal_id,
           event_id: eventId,
-          weekday,
           share_token: randomBytes(12).toString('hex'),
           created_at: now,
           updated_at: now,
@@ -327,14 +579,15 @@ export class MysqlPlanRepository {
         await tx.insert(userPlans).values(plan)
       }
 
-      await tx.insert(userPlanItems).values(orderedBoothIds.map((boothId, index) => {
-        const old = preserved.get(boothId)
+      await tx.insert(userPlanItems).values(orderedBooths.map((entry, index) => {
+        const old = preserved.get(entry.boothId)
         return {
           plan_id: plan.id,
-          booth_id: boothId,
+          booth_id: entry.boothId,
           sort_order: index,
           enabled: old ? old.enabled : true,
           purchased: old ? old.purchased : false,
+          purchased_by: old ? old.purchased_by : null,
           budget: old ? old.budget : null,
           buy_new: old ? old.buy_new : false,
           buy_old: old ? old.buy_old : false,
@@ -359,7 +612,10 @@ export class MysqlPlanRepository {
       const [item] = await tx.select({ booth_id: userPlanItems.booth_id }).from(userPlanItems)
         .where(and(eq(userPlanItems.plan_id, planId), eq(userPlanItems.booth_id, boothId)))
       if (!item) return false
-      await tx.update(userPlanItems).set(patch)
+      const values = 'purchased' in patch
+        ? { ...patch, purchased_by: patch.purchased ? owner.internal_id : null }
+        : patch
+      await tx.update(userPlanItems).set(values)
         .where(and(eq(userPlanItems.plan_id, planId), eq(userPlanItems.booth_id, boothId)))
       await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, planId))
       return true
@@ -374,7 +630,7 @@ export class MysqlPlanRepository {
       const [plan] = await tx.select({ id: userPlans.id }).from(userPlans)
         .where(and(eq(userPlans.id, planId), eq(userPlans.user_id, owner.internal_id)))
       if (!plan) return false
-      await tx.update(userPlanItems).set({ purchased })
+      await tx.update(userPlanItems).set({ purchased, purchased_by: purchased ? owner.internal_id : null })
         .where(and(eq(userPlanItems.plan_id, planId), inArray(userPlanItems.booth_id, boothIds)))
       await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, planId))
       return true
@@ -404,51 +660,402 @@ export class MysqlPlanRepository {
       }
       await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, planId))
 
-      // Sync new booth order back to user_map_routes if a saved route exists.
-      const [routeRow] = await tx.select({ route: userMapRoutes.route }).from(userMapRoutes).where(and(
-        eq(userMapRoutes.user_id, owner.internal_id),
-        eq(userMapRoutes.event_id, plan.event_id),
-        eq(userMapRoutes.weekday, plan.weekday),
-      ))
-      if (routeRow?.route?.stops?.length && boothIds.length) {
+      // Sync new booth order back to each weekday's saved route in user_map_routes.
+      const routeRows = await tx.select({ weekday: userMapRoutes.weekday, route: userMapRoutes.route })
+        .from(userMapRoutes)
+        .where(and(
+          eq(userMapRoutes.user_id, owner.internal_id),
+          eq(userMapRoutes.event_id, plan.event_id),
+        ))
+      if (routeRows.length && boothIds.length) {
         const boothRows = await tx.select({
           id: booths.id,
+          weekday: booths.weekday,
           hall: booths.hall,
           island_code: booths.island_code,
           booth_number: booths.booth_number,
           booth_suffix: booths.booth_suffix,
         }).from(booths).where(inArray(booths.id, boothIds))
-        const stopKeyByBoothId = new Map<string, string>()
-        for (const b of boothRows) {
-          stopKeyByBoothId.set(b.id, stopKeyOf(hallGroup(groups, b.hall, b.island_code), b.island_code, b.booth_number, b.booth_suffix))
+        const boothMap = new Map(boothRows.map(b => [b.id, b]))
+        const idsByWeekday = new Map<string, string[]>()
+        for (const id of boothIds) {
+          const b = boothMap.get(id)
+          if (!b) continue
+          const list = idsByWeekday.get(b.weekday) ?? []
+          list.push(id)
+          idsByWeekday.set(b.weekday, list)
         }
-        const rankByStopKey = new Map<string, number>()
-        boothIds.forEach((id, idx) => {
-          const key = stopKeyByBoothId.get(id)
-          if (key && !rankByStopKey.has(key)) rankByStopKey.set(key, idx)
-        })
 
-        const boothStops = routeRow.route.stops.filter((s): s is Exclude<SavedRoute['stops'][number], { type: 'waypoint' }> => !('type' in s))
-        const sortedBoothStops = [...boothStops].sort((a, b) => {
-          const ra = rankByStopKey.get(stopKeyOf(a.hallGroup, a.island, a.number, a.suffix)) ?? Number.MAX_SAFE_INTEGER
-          const rb = rankByStopKey.get(stopKeyOf(b.hallGroup, b.island, b.number, b.suffix)) ?? Number.MAX_SAFE_INTEGER
-          return ra - rb
-        })
-        let cursor = 0
-        const nextStops: SavedRoute['stops'] = routeRow.route.stops.map(stop =>
-          'type' in stop && stop.type === 'waypoint' ? stop : sortedBoothStops[cursor++]!,
-        )
-        await tx.update(userMapRoutes).set({ route: { ...routeRow.route, stops: nextStops } }).where(and(
-          eq(userMapRoutes.user_id, owner.internal_id),
-          eq(userMapRoutes.event_id, plan.event_id),
-          eq(userMapRoutes.weekday, plan.weekday),
-        ))
+        for (const routeRow of routeRows) {
+          if (!routeRow.route?.stops?.length) continue
+          const dayIds = idsByWeekday.get(routeRow.weekday)
+          if (!dayIds?.length) continue
+          const rankByStopKey = new Map<string, number>()
+          dayIds.forEach((id, idx) => {
+            const b = boothMap.get(id)
+            if (!b) return
+            const key = stopKeyOf(hallGroup(groups, b.hall, b.island_code), b.island_code, b.booth_number, b.booth_suffix)
+            if (!rankByStopKey.has(key)) rankByStopKey.set(key, idx)
+          })
+
+          const boothStops = routeRow.route.stops.filter((s): s is Exclude<SavedRoute['stops'][number], { type: 'waypoint' }> => !('type' in s))
+          const sortedBoothStops = [...boothStops].sort((a, b) => {
+            const ra = rankByStopKey.get(stopKeyOf(a.hallGroup, a.island, a.number, a.suffix)) ?? Number.MAX_SAFE_INTEGER
+            const rb = rankByStopKey.get(stopKeyOf(b.hallGroup, b.island, b.number, b.suffix)) ?? Number.MAX_SAFE_INTEGER
+            return ra - rb
+          })
+          let cursor = 0
+          const nextStops: SavedRoute['stops'] = routeRow.route.stops.map(stop =>
+            'type' in stop && stop.type === 'waypoint' ? stop : sortedBoothStops[cursor++]!,
+          )
+          await tx.update(userMapRoutes).set({ route: { ...routeRow.route, stops: nextStops } }).where(and(
+            eq(userMapRoutes.user_id, owner.internal_id),
+            eq(userMapRoutes.event_id, plan.event_id),
+            eq(userMapRoutes.weekday, routeRow.weekday),
+          ))
+        }
       }
     })
+  }
+  async updateSharedItem(
+    shareToken: string,
+    boothId: string,
+    patch: PlanItemPatch,
+    viewerUserId?: string,
+  ): Promise<boolean> {
+    return this.database.transaction(async tx => {
+      const [share] = await tx.select().from(planShares).where(eq(planShares.token, shareToken))
+      if (!share || !share.active) throw new PlanError(404, '分享链接不存在或已停用')
+      if (share.permission === 'read') throw new PlanError(403, '该分享链接仅支持查看')
+      if (share.permission === 'progress') {
+        const keys = Object.keys(patch)
+        if (keys.some(k => k !== 'enabled' && k !== 'purchased')) {
+          throw new PlanError(403, '该分享链接仅允许调整状态')
+        }
+      }
+      const [item] = await tx.select({ booth_id: userPlanItems.booth_id }).from(userPlanItems)
+        .where(and(eq(userPlanItems.plan_id, share.plan_id), eq(userPlanItems.booth_id, boothId)))
+      if (!item) return false
+      let values: Partial<typeof userPlanItems.$inferInsert> = patch
+      if ('purchased' in patch) {
+        let viewerInternalId: number | null = null
+        if (patch.purchased && viewerUserId) {
+          const [viewer] = await tx.select({ internal_id: users.internal_id }).from(users).where(eq(users.id, viewerUserId))
+          viewerInternalId = viewer?.internal_id ?? null
+        }
+        values = { ...patch, purchased_by: patch.purchased ? viewerInternalId : null }
+      }
+      await tx.update(userPlanItems).set(values)
+        .where(and(eq(userPlanItems.plan_id, share.plan_id), eq(userPlanItems.booth_id, boothId)))
+      await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, share.plan_id))
+      return true
+    })
+  }
+
+  async bulkSetSharedPurchased(
+    shareToken: string,
+    boothIds: string[],
+    purchased: boolean,
+    viewerUserId?: string,
+  ): Promise<boolean> {
+    if (!boothIds.length) return true
+    return this.database.transaction(async tx => {
+      const [share] = await tx.select().from(planShares).where(eq(planShares.token, shareToken))
+      if (!share || !share.active) throw new PlanError(404, '分享链接不存在或已停用')
+      if (share.permission === 'read') throw new PlanError(403, '该分享链接仅支持查看')
+      let viewerInternalId: number | null = null
+      if (purchased && viewerUserId) {
+        const [viewer] = await tx.select({ internal_id: users.internal_id }).from(users).where(eq(users.id, viewerUserId))
+        viewerInternalId = viewer?.internal_id ?? null
+      }
+      await tx.update(userPlanItems).set({ purchased, purchased_by: purchased ? viewerInternalId : null })
+        .where(and(eq(userPlanItems.plan_id, share.plan_id), inArray(userPlanItems.booth_id, boothIds)))
+      await tx.update(userPlans).set({ updated_at: new Date() }).where(eq(userPlans.id, share.plan_id))
+      return true
+    })
+  }
+
+  private async loadEventMeta(
+    eventIds: string[],
+    conn: Pick<Database, 'select' | 'selectDistinct'> = this.database,
+  ): Promise<Map<string, { label: string; startDate: string | Date | null }>> {
+    const unique = [...new Set(eventIds.filter(Boolean))]
+    const meta = new Map<string, { label: string; startDate: string | Date | null }>()
+    if (!unique.length) return meta
+
+    const eventRows = await conn.select({
+      catalog_prefix: events.catalog_prefix,
+      short_name: events.short_name,
+      name: events.name,
+      start_date: events.start_date,
+    }).from(events).where(inArray(events.catalog_prefix, unique))
+    for (const row of eventRows) {
+      if (row.catalog_prefix && !meta.has(row.catalog_prefix)) {
+        meta.set(row.catalog_prefix, {
+          label: row.short_name || row.name,
+          startDate: row.start_date ?? null,
+        })
+      }
+    }
+
+    const remaining = unique.filter(id => !meta.has(id))
+    if (remaining.length) {
+      const boothRows = await conn.selectDistinct({
+        event_id: booths.event_id,
+        comiket: booths.comiket,
+      }).from(booths).where(inArray(booths.event_id, remaining))
+      for (const row of boothRows) {
+        if (!meta.has(row.event_id)) {
+          meta.set(row.event_id, { label: `C${row.comiket}`, startDate: null })
+        }
+      }
+    }
+    return meta
+  }
+
+  async createShare(
+    userId: string,
+    planId: string,
+    name: string,
+    permission: PlanSharePermission,
+  ): Promise<SentShareSummary> {
+    const [owner] = await this.database.select({ internal_id: users.internal_id })
+      .from(users).where(eq(users.id, userId))
+    if (!owner) throw new PlanError(404, '用户不存在')
+
+    const [plan] = await this.database.select().from(userPlans)
+      .where(and(eq(userPlans.id, planId), eq(userPlans.user_id, owner.internal_id)))
+    if (!plan) throw new PlanError(404, 'Plan 不存在或无权分享')
+
+    const now = new Date()
+    const share = {
+      id: randomUUID(),
+      plan_id: plan.id,
+      owner_user_id: owner.internal_id,
+      token: randomBytes(12).toString('hex'),
+      name,
+      permission,
+      active: true,
+      created_at: now,
+      updated_at: now,
+    }
+    await database().insert(planShares).values(share)
+    const meta = await this.loadEventMeta([plan.event_id])
+
+    return {
+      id: share.id,
+      planId: share.plan_id,
+      eventId: plan.event_id,
+      eventLabel: meta.get(plan.event_id)?.label ?? plan.event_id,
+      token: share.token,
+      name: share.name,
+      permission: share.permission,
+      active: share.active,
+      createdAt: share.created_at.toISOString(),
+      updatedAt: share.updated_at.toISOString(),
+    }
+  }
+
+  async updateShare(
+    userId: string,
+    shareId: string,
+    patch: { name?: string; permission?: PlanSharePermission; active?: boolean },
+  ): Promise<SentShareSummary | null> {
+    const [owner] = await this.database.select({ internal_id: users.internal_id })
+      .from(users).where(eq(users.id, userId))
+    if (!owner) return null
+
+    const [existing] = await this.database.select({
+      share: planShares,
+      eventId: userPlans.event_id,
+    }).from(planShares)
+      .innerJoin(userPlans, eq(userPlans.id, planShares.plan_id))
+      .where(and(eq(planShares.id, shareId), eq(planShares.owner_user_id, owner.internal_id)))
+    if (!existing) return null
+
+    const now = new Date()
+    const nextName = patch.name ?? existing.share.name
+    const nextPermission = patch.permission ?? existing.share.permission
+    const nextActive = patch.active ?? existing.share.active
+
+    await database().update(planShares).set({
+      name: nextName,
+      permission: nextPermission,
+      active: nextActive,
+      updated_at: now,
+    }).where(and(eq(planShares.id, shareId), eq(planShares.owner_user_id, owner.internal_id)))
+    const meta = await this.loadEventMeta([existing.eventId])
+
+    return {
+      id: existing.share.id,
+      planId: existing.share.plan_id,
+      eventId: existing.eventId,
+      eventLabel: meta.get(existing.eventId)?.label ?? existing.eventId,
+      token: existing.share.token,
+      name: nextName,
+      permission: nextPermission,
+      active: nextActive,
+      createdAt: existing.share.created_at.toISOString(),
+      updatedAt: now.toISOString(),
+    }
+  }
+
+  async deleteShare(userId: string, shareId: string): Promise<boolean> {
+    const [owner] = await this.database.select({ internal_id: users.internal_id })
+      .from(users).where(eq(users.id, userId))
+    if (!owner) return false
+    const [result] = await database().delete(planShares)
+      .where(and(eq(planShares.id, shareId), eq(planShares.owner_user_id, owner.internal_id)))
+    return (result?.affectedRows ?? 0) > 0
+  }
+
+  async removeReceivedShare(userId: string, shareToken: string): Promise<boolean> {
+    const [owner] = await this.database.select({ internal_id: users.internal_id })
+      .from(users).where(eq(users.id, userId))
+    if (!owner) return false
+    const [result] = await database().delete(userReceivedPlanShares)
+      .where(and(
+        eq(userReceivedPlanShares.user_id, owner.internal_id),
+        eq(userReceivedPlanShares.share_token, shareToken),
+      ))
+    return (result?.affectedRows ?? 0) > 0
+  }
+
+  async getHub(userId: string): Promise<HubData> {
+    const [owner] = await this.database.select({ internal_id: users.internal_id })
+      .from(users).where(eq(users.id, userId))
+    if (!owner) return { received: [], sent: [] }
+
+    const [sentRows, receivedRows] = await Promise.all([
+      this.database.select({
+        share: planShares,
+        eventId: userPlans.event_id,
+      }).from(planShares)
+        .innerJoin(userPlans, eq(userPlans.id, planShares.plan_id))
+        .where(eq(planShares.owner_user_id, owner.internal_id))
+        .orderBy(desc(planShares.created_at)),
+      this.database.select({
+        received: userReceivedPlanShares,
+        eventId: userPlans.event_id,
+        legacyShareToken: userPlans.share_token,
+        ownerUsername: users.username,
+        shareName: planShares.name,
+        sharePermission: planShares.permission,
+        shareActive: planShares.active,
+      }).from(userReceivedPlanShares)
+        .innerJoin(userPlans, eq(userPlans.id, userReceivedPlanShares.plan_id))
+        .innerJoin(users, eq(users.internal_id, userPlans.user_id))
+        .leftJoin(planShares, eq(planShares.token, userReceivedPlanShares.share_token))
+        .where(eq(userReceivedPlanShares.user_id, owner.internal_id))
+        .orderBy(desc(userReceivedPlanShares.last_opened_at)),
+    ])
+
+    const eventMeta = await this.loadEventMeta([
+      ...sentRows.map(r => r.eventId),
+      ...receivedRows.map(r => r.eventId),
+    ])
+
+    const receivedEventIds = [...new Set(receivedRows.map(r => r.eventId))]
+    const nearestDayByEvent = new Map<string, PlanDayOption | null>()
+    if (receivedEventIds.length) {
+      const dayRows = await this.database.selectDistinct({
+        event_id: booths.event_id,
+        weekday: booths.weekday,
+      }).from(booths).where(inArray(booths.event_id, receivedEventIds))
+      const weekdaysByEvent = new Map<string, string[]>()
+      for (const row of dayRows) {
+        const list = weekdaysByEvent.get(row.event_id) ?? []
+        list.push(row.weekday)
+        weekdaysByEvent.set(row.event_id, list)
+      }
+      for (const eventId of receivedEventIds) {
+        const list = weekdaysByEvent.get(eventId) ?? []
+        const { days } = eventDays(list)
+        nearestDayByEvent.set(eventId, pickNearestDay(days, eventMeta.get(eventId)?.startDate))
+      }
+    }
+
+    const receivedPlanIds = [...new Set(receivedRows.map(r => r.received.plan_id))]
+    const statsByPlanDay = new Map<string, { itemCount: number; purchasedCount: number; totalBudget: number }>()
+    if (receivedPlanIds.length) {
+      const itemRows = await this.database.select({
+        plan_id: userPlanItems.plan_id,
+        weekday: booths.weekday,
+        enabled: userPlanItems.enabled,
+        purchased: userPlanItems.purchased,
+        budget: userPlanItems.budget,
+      }).from(userPlanItems)
+        .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
+        .where(inArray(userPlanItems.plan_id, receivedPlanIds))
+      for (const item of itemRows) {
+        if (!item.enabled) continue
+        const key = `${item.plan_id}:${item.weekday}`
+        const stat = statsByPlanDay.get(key) ?? { itemCount: 0, purchasedCount: 0, totalBudget: 0 }
+        stat.itemCount += 1
+        if (item.purchased) stat.purchasedCount += 1
+        stat.totalBudget += item.budget ?? 0
+        statsByPlanDay.set(key, stat)
+      }
+    }
+
+    const sent: SentShareSummary[] = sentRows.map(row => ({
+      id: row.share.id,
+      planId: row.share.plan_id,
+      eventId: row.eventId,
+      eventLabel: eventMeta.get(row.eventId)?.label ?? row.eventId,
+      token: row.share.token,
+      name: row.share.name,
+      permission: row.share.permission,
+      active: row.share.active,
+      createdAt: row.share.created_at.toISOString(),
+      updatedAt: row.share.updated_at.toISOString(),
+    }))
+
+    const received: ReceivedShareSummary[] = receivedRows.map(row => {
+      const nearestDay = nearestDayByEvent.get(row.eventId) ?? null
+      const dayWeekday = nearestDay?.weekday ?? ''
+      const dayLabel = nearestDay?.label ?? ''
+      const stat = statsByPlanDay.get(`${row.received.plan_id}:${dayWeekday}`) ?? { itemCount: 0, purchasedCount: 0, totalBudget: 0 }
+      const isLegacy = row.received.share_token === row.legacyShareToken
+      const active = row.shareActive === null ? isLegacy : Boolean(row.shareActive)
+      return {
+        shareToken: row.received.share_token,
+        planId: row.received.plan_id,
+        eventId: row.eventId,
+        eventLabel: eventMeta.get(row.eventId)?.label ?? row.eventId,
+        dayWeekday,
+        dayLabel,
+        ownerUsername: row.ownerUsername,
+        shareName: row.shareName ?? null,
+        permission: row.sharePermission ?? 'read',
+        active,
+        itemCount: stat.itemCount,
+        purchasedCount: stat.purchasedCount,
+        totalBudget: stat.totalBudget,
+        lastOpenedAt: row.received.last_opened_at.toISOString(),
+      }
+    })
+
+    return { received, sent }
   }
 }
 
 export type PlanStore = Pick<
   MysqlPlanRepository,
-  'getByUserAndDay' | 'getByUsernameAndDay' | 'getByShareToken' | 'listHiddenStopKeys' | 'generateFromRoute' | 'updateItem' | 'bulkSetPurchased' | 'reorderItems'
+  | 'getByUserAndEvent'
+  | 'getOrGenerateByUserAndEvent'
+  | 'getByUsernameAndEvent'
+  | 'getByShareToken'
+  | 'listHiddenStopKeys'
+  | 'generateFromRoute'
+  | 'updateItem'
+  | 'updateSharedItem'
+  | 'bulkSetPurchased'
+  | 'bulkSetSharedPurchased'
+  | 'reorderItems'
+  | 'createShare'
+  | 'updateShare'
+  | 'deleteShare'
+  | 'removeReceivedShare'
+  | 'getHub'
 >
