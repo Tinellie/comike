@@ -238,12 +238,36 @@ export class MysqlPlanRepository {
     return [...new Set(rows.map(row => stopKeyOf(hallGroup(groups, row.hall, row.island_code), row.island_code, row.booth_number, row.booth_suffix)))]
   }
 
+  async getOrGenerateByUserAndDay(userId: string, eventId: string, weekday: string): Promise<PlanData | null> {
+    const existing = await this.getByUserAndDay(userId, eventId, weekday, userId)
+    if (existing) return existing
+    return this.buildFromRoute(userId, eventId, weekday, true)
+  }
+
   async generateFromRoute(userId: string, eventId: string, weekday: string): Promise<PlanData> {
+    const plan = await this.buildFromRoute(userId, eventId, weekday, false)
+    if (!plan) throw new PlanError(500, '生成 Plan 失败')
+    return plan
+  }
+
+  private async buildFromRoute(userId: string, eventId: string, weekday: string, onlyIfMissing: boolean): Promise<PlanData | null> {
     const groups = await this.loadGroups()
     return this.database.transaction(async tx => {
       const [owner] = await tx.select({ id: users.id, internal_id: users.internal_id, username: users.username })
         .from(users).where(eq(users.id, userId)).for('update')
-      if (!owner) throw new PlanError(404, '用户不存在')
+      if (!owner) {
+        if (onlyIfMissing) return null
+        throw new PlanError(404, '用户不存在')
+      }
+
+      const [existingPlan] = await tx.select().from(userPlans).where(and(
+        eq(userPlans.user_id, owner.internal_id),
+        eq(userPlans.event_id, eventId),
+        eq(userPlans.weekday, weekday),
+      ))
+      if (onlyIfMissing && existingPlan) {
+        return this.hydratePlan(existingPlan, owner, userId, tx)
+      }
 
       const [routeRow] = await tx.select({ route: userMapRoutes.route }).from(userMapRoutes).where(and(
         eq(userMapRoutes.user_id, owner.internal_id),
@@ -251,6 +275,7 @@ export class MysqlPlanRepository {
         eq(userMapRoutes.weekday, weekday),
       ))
       if (!routeRow?.route?.stops?.length) {
+        if (onlyIfMissing) return null
         throw new PlanError(400, '尚未规划该日期的路线，请先在地图中规划路线')
       }
 
@@ -296,16 +321,11 @@ export class MysqlPlanRepository {
       }
 
       if (!orderedBoothIds.length) {
+        if (onlyIfMissing) return null
         throw new PlanError(400, '当前路线中没有可匹配的摊位')
       }
 
       const now = new Date()
-      const [existingPlan] = await tx.select().from(userPlans).where(and(
-        eq(userPlans.user_id, owner.internal_id),
-        eq(userPlans.event_id, eventId),
-        eq(userPlans.weekday, weekday),
-      ))
-
       let plan = existingPlan
       const preserved = new Map<string, typeof userPlanItems.$inferSelect>()
       if (plan) {
@@ -450,5 +470,5 @@ export class MysqlPlanRepository {
 
 export type PlanStore = Pick<
   MysqlPlanRepository,
-  'getByUserAndDay' | 'getByUsernameAndDay' | 'getByShareToken' | 'listHiddenStopKeys' | 'generateFromRoute' | 'updateItem' | 'bulkSetPurchased' | 'reorderItems'
+  'getByUserAndDay' | 'getOrGenerateByUserAndDay' | 'getByUsernameAndDay' | 'getByShareToken' | 'listHiddenStopKeys' | 'generateFromRoute' | 'updateItem' | 'bulkSetPurchased' | 'reorderItems'
 >

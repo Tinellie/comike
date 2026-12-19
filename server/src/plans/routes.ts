@@ -114,7 +114,7 @@ export function planRouter(
         res.status(400).json({ message: 'Plan 查询参数无效' }); return
       }
       const user = auth.userFor(req)
-      const plan = await store.getByUserAndDay(user.id, eventId, weekday, user.id)
+      const plan = await store.getOrGenerateByUserAndDay(user.id, eventId, weekday)
       res.json({ plan })
     } catch (error) { next(error) }
   })
