@@ -284,25 +284,37 @@ export class MysqlPlanRepository {
     }
   }
 
+  private async resolveDefaultEventId(): Promise<string | null> {
+    const [latest] = await this.database.select({ event_id: booths.event_id })
+      .from(booths)
+      .orderBy(desc(booths.comiket), desc(booths.event_id))
+      .limit(1)
+    return latest?.event_id ?? null
+  }
+
   async getByUserAndEvent(userId: string, eventId: string, viewerUserId = userId): Promise<PlanData | null> {
+    const targetEventId = eventId || await this.resolveDefaultEventId()
+    if (!targetEventId) return null
     const [owner] = await this.database.select({ id: users.id, internal_id: users.internal_id, username: users.username })
       .from(users).where(eq(users.id, userId))
     if (!owner) return null
     const [plan] = await this.database.select().from(userPlans).where(and(
       eq(userPlans.user_id, owner.internal_id),
-      eq(userPlans.event_id, eventId),
+      eq(userPlans.event_id, targetEventId),
     ))
     if (!plan) return null
     return this.hydratePlan(plan, owner, viewerUserId)
   }
 
   async getByUsernameAndEvent(username: string, eventId: string, viewerUserId?: string): Promise<PlanData | null> {
+    const targetEventId = eventId || await this.resolveDefaultEventId()
+    if (!targetEventId) return null
     const [owner] = await this.database.select({ id: users.id, internal_id: users.internal_id, username: users.username })
       .from(users).where(eq(users.username, username))
     if (!owner) return null
     const [plan] = await this.database.select().from(userPlans).where(and(
       eq(userPlans.user_id, owner.internal_id),
-      eq(userPlans.event_id, eventId),
+      eq(userPlans.event_id, targetEventId),
     ))
     if (!plan) return null
     return this.hydratePlan(plan, owner, viewerUserId)
@@ -399,21 +411,23 @@ export class MysqlPlanRepository {
   }
 
   async getOrGenerateByUserAndEvent(userId: string, eventId: string): Promise<PlanData | null> {
+    const targetEventId = eventId || await this.resolveDefaultEventId()
+    if (!targetEventId) return null
     const [owner] = await this.database.select({ id: users.id, internal_id: users.internal_id, username: users.username })
       .from(users).where(eq(users.id, userId))
     if (!owner) return null
     const [existingPlan] = await this.database.select().from(userPlans).where(and(
       eq(userPlans.user_id, owner.internal_id),
-      eq(userPlans.event_id, eventId),
+      eq(userPlans.event_id, targetEventId),
     ))
     if (!existingPlan) {
-      return this.buildFromRoute(userId, eventId, true)
+      return this.buildFromRoute(userId, targetEventId, true)
     }
 
     const [routeRows, itemDays] = await Promise.all([
       this.database.select({ weekday: userMapRoutes.weekday, route: userMapRoutes.route })
         .from(userMapRoutes)
-        .where(and(eq(userMapRoutes.user_id, owner.internal_id), eq(userMapRoutes.event_id, eventId))),
+        .where(and(eq(userMapRoutes.user_id, owner.internal_id), eq(userMapRoutes.event_id, targetEventId))),
       this.database.selectDistinct({ weekday: booths.weekday })
         .from(userPlanItems)
         .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
@@ -425,7 +439,7 @@ export class MysqlPlanRepository {
     if (!hasMissingRouteDay) {
       return this.hydratePlan(existingPlan, owner, userId)
     }
-    return this.buildFromRoute(userId, eventId, true)
+    return this.buildFromRoute(userId, targetEventId, true)
   }
 
   async generateFromRoute(userId: string, eventId: string): Promise<PlanData> {

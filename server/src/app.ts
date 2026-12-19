@@ -2,8 +2,66 @@ import express from 'express'
 import type { ErrorRequestHandler } from 'express'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
+import { readFile, writeFile, rename, unlink, stat } from 'node:fs/promises'
+import { promisify } from 'node:util'
+import { gzip as gzipCallback } from 'node:zlib'
 import { randomUUID } from 'node:crypto'
+
+const gzipAsync = promisify(gzipCallback)
+
+interface CachedMapAsset {
+  mtimeMs: number
+  size: number
+  etag: string
+  raw: Buffer
+  gzipped: Buffer
+}
+
+const mapAssetCache = new Map<string, CachedMapAsset>()
+
+async function sendMapAsset(
+  req: express.Request,
+  res: express.Response,
+  file: string,
+  contentType: string,
+  cacheControl: string,
+  notFoundMessage: string,
+) {
+  let info
+  try {
+    info = await stat(file)
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+      res.status(404).type('json').json({ message: notFoundMessage })
+      return
+    }
+    throw error
+  }
+  const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`
+  let entry = mapAssetCache.get(file)
+  if (!entry || entry.mtimeMs !== info.mtimeMs || entry.size !== info.size) {
+    const raw = await readFile(file)
+    const gzipped = await gzipAsync(raw, { level: 6 })
+    entry = { mtimeMs: info.mtimeMs, size: info.size, etag, raw, gzipped }
+    mapAssetCache.set(file, entry)
+  }
+  res.set({
+    'Cache-Control': cacheControl,
+    ETag: entry.etag,
+    Vary: 'Accept-Encoding',
+  })
+  if (req.get('if-none-match') === entry.etag) {
+    res.status(304).end()
+    return
+  }
+  res.type(contentType)
+  const acceptEncoding = req.get('accept-encoding') ?? ''
+  if (/\bgzip\b/i.test(acceptEncoding)) {
+    res.set('Content-Encoding', 'gzip').send(entry.gzipped)
+  } else {
+    res.send(entry.raw)
+  }
+}
 import { validHallTransforms } from './hallTransforms.js'
 import type { CrawlerService } from './crawler/service.js'
 import { crawlerRouter } from './crawler/routes.js'
@@ -303,51 +361,49 @@ export function createApp({
     }
   })
 
-  app.get('/api/map/osm-map.osm', (_req, res, next) => {
+  app.get('/api/map/osm-map.osm', async (req, res, next) => {
     const file = osmFile
     if (!file) {
       res.status(404).json({ message: 'OSM map is not configured' })
       return
     }
-    res.type('application/xml')
-    res.sendFile(file, (error) => {
-      if (!error) return
-      if (res.headersSent || res.destroyed) {
-        next(error)
-        return
-      }
-      if ('code' in error && error.code === 'ENOENT') {
-        console.warn('OSM map file missing:', file)
-        res.status(404).type('json').json({ message: 'OSM map not found. Add ref/osm-map.osm first.' })
-        return
-      }
-      res.removeHeader('Content-Type')
+    try {
+      await sendMapAsset(
+        req,
+        res,
+        file,
+        'application/xml',
+        'public, max-age=3600, stale-while-revalidate=86400',
+        'OSM map not found. Add ref/osm-map.osm first.',
+      )
+    } catch (error) {
+      if (res.headersSent || res.destroyed) { next(error); return }
       next(error)
-    })
+    }
   })
 
-  app.get(/^\/api\/map\/(final\.json|hall-transforms\.json)$/, (req, res, next) => {
-    const file = req.params[0] === 'final.json'
+  app.get(/^\/api\/map\/(final\.json|hall-transforms\.json)$/, async (req, res, next) => {
+    const isFinal = req.params[0] === 'final.json'
+    const file = isFinal
       ? recognitionDirectory && join(recognitionDirectory, 'final.json')
       : hallTransformsFile
     if (!file) {
       res.status(404).json({ message: 'Hall data is not configured' })
       return
     }
-    res.set('Cache-Control', 'no-store')
-    res.sendFile(file, error => {
-      if (!error) return
-      if (res.headersSent || res.destroyed) {
-        next(error)
-        return
-      }
-      if ('code' in error && error.code === 'ENOENT') {
-        console.warn('Hall asset missing:', file)
-        res.status(404).json({ message: 'Hall data file not found' })
-        return
-      }
+    try {
+      await sendMapAsset(
+        req,
+        res,
+        file,
+        'application/json',
+        isFinal ? 'public, max-age=3600, stale-while-revalidate=86400' : 'no-cache',
+        'Hall data file not found',
+      )
+    } catch (error) {
+      if (res.headersSent || res.destroyed) { next(error); return }
       next(error)
-    })
+    }
   })
 
   app.put('/api/map/hall-transforms.json', async (req, res, next) => {

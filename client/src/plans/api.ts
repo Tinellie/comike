@@ -61,8 +61,8 @@ async function readJson<T>(response: Response, fallbackMessage: string): Promise
 }
 
 export async function fetchCurrentPlan(eventId: string, signal?: AbortSignal): Promise<PlanData | null> {
-  const query = new URLSearchParams({ eventId })
-  const response = await fetch(`/api/plans/current?${query}`, { cache: 'no-store', signal })
+  const query = eventId ? `?${new URLSearchParams({ eventId })}` : ''
+  const response = await fetch(`/api/plans/current${query}`, { cache: 'no-store', signal })
   const body = await readJson<{ plan: PlanData | null }>(response, 'Plan 读取失败')
   return body.plan
 }
@@ -74,8 +74,8 @@ export async function fetchSharedPlan(shareToken: string, signal?: AbortSignal):
 }
 
 export async function fetchUserPlan(username: string, eventId: string, signal?: AbortSignal): Promise<PlanData> {
-  const query = new URLSearchParams({ eventId })
-  const response = await fetch(`/api/plans/users/${encodeURIComponent(username)}?${query}`, { cache: 'no-store', signal })
+  const query = eventId ? `?${new URLSearchParams({ eventId })}` : ''
+  const response = await fetch(`/api/plans/users/${encodeURIComponent(username)}${query}`, { cache: 'no-store', signal })
   const body = await readJson<{ plan: PlanData }>(response, '用户 Plan 读取失败')
   return body.plan
 }
