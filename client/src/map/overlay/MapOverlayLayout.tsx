@@ -12,6 +12,7 @@ function RouteIcon() {
 
 export interface MapOverlayLayoutProps {
   userId?: string
+  chromeHidden?: boolean
   mobilePlannerOpen: boolean
   onToggleMobilePlanner: () => void
   onCloseMobilePlanner: () => void
@@ -24,6 +25,7 @@ export interface MapOverlayLayoutProps {
 
 export default function MapOverlayLayout({
   userId,
+  chromeHidden = false,
   mobilePlannerOpen,
   onToggleMobilePlanner,
   routeStopCount = 0,
@@ -35,7 +37,16 @@ export default function MapOverlayLayout({
   const mobile = useMediaQuery('(max-width: 700px)')
 
   return (
-    <Box sx={{ position: 'absolute', inset: 0, zIndex: 1, pointerEvents: 'none' }}>
+    <Box sx={{
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: chromeHidden ? 0 : { xs: 52, md: 56 },
+      bottom: chromeHidden ? 0 : { xs: 'calc(56px + env(safe-area-inset-bottom))', md: 0 },
+      transition: 'top 220ms cubic-bezier(0.4, 0, 0.2, 1), bottom 220ms cubic-bezier(0.4, 0, 0.2, 1)',
+      zIndex: 1,
+      pointerEvents: 'none',
+    }}>
       {/* 顶部居中精简控制栏 */}
       <Box sx={{
         position: 'absolute',

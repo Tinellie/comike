@@ -8,7 +8,6 @@ import { BasemapRenderer } from './BasemapRenderer'
 import type { BasemapData, BasemapLayer, BasemapStyle, MapPointer } from './BasemapRenderer'
 import { mapRotationFromOrientation, smoothMapRotation } from './deviceHeading'
 import MapNavControls, { BasemapSatelliteControl } from './MapNavControls'
-import { mapPillSx } from '../ui/tokens'
 import { recordActivity } from '../../activity'
 
 const defaultRotation = 34
@@ -25,10 +24,12 @@ interface Props {
   attachLayer?: (map: BasemapRenderer) => BasemapLayer
   onError?: (message: string) => void
   onContextMenu?: MouseEventHandler<HTMLCanvasElement>
+  chromeHidden?: boolean
+  onDoubleClick?: () => void
   children?: (controls: ReactNode, parts: OsmBasemapRenderArgs) => ReactNode
 }
 
-export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onContextMenu, children }: Props) {
+export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onContextMenu, chromeHidden = false, onDoubleClick, children }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mapRef = useRef<BasemapRenderer | null>(null)
   const [rotation, setRotation] = useState(defaultRotation)
@@ -51,6 +52,8 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     map.setUserLocation(locationPoint)
   })
   const reportError = useEffectEvent((message: string) => onError?.(message))
+  const isChromeHidden = useEffectEvent(() => chromeHidden)
+  const handleDoubleClick = useEffectEvent(() => onDoubleClick?.())
   const directionFollowing = useEffectEvent(() => directionState !== 'off')
   const stopDirectionFollowing = useEffectEvent(() => { void changeDirection(false) })
 
@@ -207,6 +210,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     mapRef.current = map
     let drag: { id: number; type: string; x: number; y: number; startX: number; startY: number; moved: boolean } | null = null
     let secondTouch: (Point & { id: number }) | null = null
+    let lastTap: { time: number; x: number; y: number } | null = null
     let touchRotation = 0
     let touchRotating = false
     const resize = () => {
@@ -230,6 +234,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
         event.preventDefault()
         canvas.setPointerCapture(event.pointerId)
         secondTouch = { id: event.pointerId, x: event.clientX, y: event.clientY }
+        lastTap = null
         touchRotation = 0
         touchRotating = false
         drag.moved = true
@@ -304,12 +309,28 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
       }
       if (!drag || drag.id !== event.pointerId) return
       const clicked = event.type === 'pointerup' && !drag.moved
+      if (drag.moved) lastTap = null
       drag = null
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
       canvas.style.cursor = 'grab'
       const point = event.type === 'pointerup' ? pointer(event) : null
       layer?.pointer?.(point)
-      if (point && clicked) layer?.click?.(point)
+      if (point && clicked) {
+        if (isChromeHidden()) {
+          const now = Date.now()
+          if (lastTap && now - lastTap.time < 320
+            && Math.hypot(point.client.x - lastTap.x, point.client.y - lastTap.y) < 28) {
+            lastTap = null
+            handleDoubleClick()
+          } else {
+            lastTap = { time: now, x: point.client.x, y: point.client.y }
+            layer?.click?.(point)
+          }
+        } else {
+          lastTap = null
+          layer?.click?.(point)
+        }
+      }
     }
     const leave = () => {
       if (!drag) canvas.style.cursor = 'grab'
@@ -429,26 +450,22 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     {children ? children(controls, { navControls, satelliteControl, controls }) : <Box sx={{
       position: 'absolute', right: 16, top: 16, bgcolor: 'background.paper', width: 180, p: 1.5,
     }}>{controls}</Box>}
-    <Box sx={theme => ({
+    <Box sx={{
       position: 'absolute',
-      right: 16,
-      bottom: 8,
-      ...mapPillSx(theme),
-      borderRadius: 1.5,
-      px: 1,
-      py: 0.25,
+      left: 12,
+      bottom: 6,
+      textShadow: '0 0 3px rgba(255, 255, 255, 0.9), 0 1px 2px rgba(255, 255, 255, 0.8)',
+      transition: 'bottom 220ms cubic-bezier(0.4, 0, 0.2, 1)',
       '& a': { color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } },
       '@media (max-width: 700px)': {
-        right: 8,
-        bottom: 4,
-        px: 0.75,
-        py: 0.125,
+        left: 8,
+        bottom: chromeHidden ? 4 : 'calc(60px + env(safe-area-inset-bottom))',
         maxWidth: 'calc(100vw - 16px)',
         whiteSpace: 'nowrap',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
       },
-    })}>
+    }}>
       <Typography variant="caption" sx={{
         fontSize: '0.7rem',
         color: 'text.secondary',

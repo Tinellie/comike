@@ -13,6 +13,8 @@ export interface TopNavBarProps {
   toolItems: readonly NavItem[]
   adminItems: readonly NavItem[]
   onSignOut: () => void
+  floating?: boolean
+  hidden?: boolean
 }
 
 const navButtonSx = {
@@ -36,9 +38,23 @@ export default function TopNavBar({
   toolItems,
   adminItems,
   onSignOut,
+  floating = false,
+  hidden = false,
 }: TopNavBarProps) {
   return (
-    <AppBar position="static" elevation={0} component="header">
+    <AppBar
+      position={floating ? 'fixed' : 'static'}
+      elevation={0}
+      component="header"
+      sx={floating ? {
+        top: 0,
+        left: 0,
+        right: 0,
+        transform: hidden ? 'translateY(-100%)' : 'translateY(0)',
+        transition: 'transform 220ms cubic-bezier(0.4, 0, 0.2, 1)',
+        pointerEvents: hidden ? 'none' : 'auto',
+      } : undefined}
+    >
       <Toolbar variant="dense" sx={{ minHeight: { xs: 52, md: 56 }, gap: { xs: 1, md: 2.5 }, px: { xs: 1.5, sm: 2.5 } }}>
         <Typography
           variant="h6"

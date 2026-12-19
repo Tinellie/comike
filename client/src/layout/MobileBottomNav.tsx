@@ -27,9 +27,10 @@ function NavGlyph({ kind }: { kind?: NavIconKey }) {
 
 export interface MobileBottomNavProps {
   items: readonly NavItem[]
+  hidden?: boolean
 }
 
-export default function MobileBottomNav({ items }: MobileBottomNavProps) {
+export default function MobileBottomNav({ items, hidden = false }: MobileBottomNavProps) {
   const { pathname } = useLocation()
   const activeItem = items.find(item => isNavItemActive(item, pathname))
 
@@ -49,6 +50,9 @@ export default function MobileBottomNav({ items }: MobileBottomNavProps) {
         borderTop: 1,
         borderColor: 'divider',
         pb: 'env(safe-area-inset-bottom)',
+        transform: hidden ? 'translateY(100%)' : 'translateY(0)',
+        transition: 'transform 220ms cubic-bezier(0.4, 0, 0.2, 1)',
+        pointerEvents: hidden ? 'none' : 'auto',
       }}
     >
       <BottomNavigation

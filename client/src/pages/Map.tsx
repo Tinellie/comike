@@ -1,18 +1,42 @@
-import { useMemo } from 'react'
-import { Box } from '@mui/material'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Box, Fade } from '@mui/material'
+import { useOutletContext } from 'react-router-dom'
 import ComiketMap from '../map/ComiketMap'
 import BoothDetail from '../booths/BoothDetail'
 import { useAuth } from '../auth/context'
 import { useShinagaki } from '../social/shinagakiContext'
+import type { AppLayoutOutletContext } from '../layout/AppLayout'
 import { useMapData } from '../map/useMapData'
 import MapStatusOverlay from '../map/overlay/MapStatusOverlay'
 import type { MapStatusAlert } from '../map/overlay/MapStatusOverlay'
 
 export default function Map() {
   const { user } = useAuth()
+  const { chromeHidden, hideChrome, showChrome } = useOutletContext<AppLayoutOutletContext>()
   const isAdmin = Boolean(user?.isAdmin)
   const { refresh: refreshShinagaki } = useShinagaki()
   const map = useMapData({ userId: user?.id, isAdmin, refreshShinagaki })
+  const [hintVisible, setHintVisible] = useState(false)
+  const hintTimer = useRef<number | undefined>(undefined)
+  const collapsedAt = useRef(0)
+
+  useEffect(() => () => window.clearTimeout(hintTimer.current), [])
+
+  const handleHideChrome = useCallback(() => {
+    if (chromeHidden) return
+    collapsedAt.current = Date.now()
+    hideChrome()
+    setHintVisible(true)
+    window.clearTimeout(hintTimer.current)
+    hintTimer.current = window.setTimeout(() => setHintVisible(false), 2000)
+  }, [chromeHidden, hideChrome])
+
+  const handleShowChrome = useCallback(() => {
+    if (Date.now() - collapsedAt.current < 350) return
+    window.clearTimeout(hintTimer.current)
+    setHintVisible(false)
+    showChrome()
+  }, [showChrome])
 
   const loadingLabel = map.lookingUp
     ? '查询地图社团'
@@ -62,19 +86,26 @@ export default function Map() {
   ])
 
   return (
-    <Box sx={{
-      position: 'relative',
-      display: 'flex',
-      flexDirection: 'column',
-      overflow: 'hidden',
-      height: { xs: 'calc(100dvh - 108px - env(safe-area-inset-bottom))', md: 'calc(100dvh - 56px)' },
-    }}>
+    <Box
+      onPointerDownCapture={() => {
+        if (!chromeHidden) handleHideChrome()
+      }}
+      sx={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        height: '100dvh',
+      }}
+    >
       {map.data && map.transforms && (
         <ComiketMap
           data={map.data}
           halls={map.halls}
           transforms={map.transforms}
           onError={map.setError}
+          chromeHidden={chromeHidden}
+          onDoubleClick={handleShowChrome}
           boothData={map.boothData}
           favoriteHighlights={map.highlights}
           favorites={map.favorites}
@@ -94,6 +125,31 @@ export default function Map() {
           recalculateError={isAdmin ? map.error : null}
         />
       )}
+
+      <Fade in={hintVisible && chromeHidden}>
+        <Box
+          role="status"
+          sx={{
+            position: 'absolute',
+            bottom: { xs: 96, md: 64 },
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 4,
+            pointerEvents: 'none',
+            bgcolor: 'rgba(24, 24, 27, 0.78)',
+            color: '#fff',
+            borderRadius: 999,
+            px: 1.75,
+            py: 0.5,
+            fontSize: '0.75rem',
+            lineHeight: 1.4,
+            whiteSpace: 'nowrap',
+            backdropFilter: 'blur(6px)',
+          }}
+        >
+          双击展开
+        </Box>
+      </Fade>
 
       <MapStatusOverlay loadingLabel={loadingLabel} alerts={alerts} />
 

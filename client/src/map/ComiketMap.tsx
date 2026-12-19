@@ -62,12 +62,16 @@ interface ComiketMapProps {
   onRecalculateTransforms?: () => void
   recalculatingHalls?: boolean
   recalculateError?: string | null
+  chromeHidden?: boolean
+  onDoubleClick?: () => void
 }
 
 export default function ComiketMap({
   data, halls, transforms, onError, onBoothClick, days, weekday, onDayChange, boothData,
   favoriteHighlights, favorites, favoriteScope, eventId, favoritesReady, onRecolourFavorite,
   userId, loadBooth, loadBoothDetails, onRecalculateTransforms, recalculatingHalls, recalculateError,
+  chromeHidden = false,
+  onDoubleClick,
 }: ComiketMapProps) {
   const { annotateKana } = useLocationSettings()
   const { user } = useAuth()
@@ -606,6 +610,8 @@ export default function ComiketMap({
 
   return (
       <OsmBasemap data={data} mapStyle={comiketStyle} attachLayer={attachLayer} onError={onError}
+        chromeHidden={chromeHidden}
+        onDoubleClick={onDoubleClick}
         onContextMenu={event => {
           const { left, top } = event.currentTarget.getBoundingClientRect()
           const hit = rendererRef.current?.pickBooth({ x: event.clientX - left, y: event.clientY - top })
@@ -627,6 +633,7 @@ export default function ComiketMap({
           onSelect={colour => { void chooseFavouriteColour(colour) }} />}
         <MapOverlayLayout
           userId={userId}
+          chromeHidden={chromeHidden}
           mobilePlannerOpen={mobilePlannerOpen}
           onToggleMobilePlanner={() => setMobilePlannerOpen(open => !open)}
           onCloseMobilePlanner={() => setMobilePlannerOpen(false)}

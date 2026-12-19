@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Box, Button } from '@mui/material'
 import { Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/context'
@@ -11,6 +11,12 @@ import TopNavBar from './TopNavBar'
 
 const TwitterWarning = lazy(() => import('../social/TwitterWarning'))
 
+export interface AppLayoutOutletContext {
+  chromeHidden: boolean
+  hideChrome: () => void
+  showChrome: () => void
+}
+
 export default function AppLayout() {
   const { user, loading, error, logout, refresh } = useAuth()
   const genres = useGenreSettings()
@@ -18,9 +24,17 @@ export default function AppLayout() {
   const previous = useRef<string | null>(null)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
+  const [mapChromeHidden, setMapChromeHidden] = useState(false)
 
   const { primary, tools, admin } = useMemo(() => visibleNavItems(user), [user])
   const isMapPage = pathname === '/map'
+  const chromeHidden = isMapPage && mapChromeHidden
+  const hideChrome = useCallback(() => setMapChromeHidden(true), [])
+  const showChrome = useCallback(() => setMapChromeHidden(false), [])
+  const outletContext = useMemo<AppLayoutOutletContext>(
+    () => ({ chromeHidden, hideChrome, showChrome }),
+    [chromeHidden, hideChrome, showChrome],
+  )
 
   useEffect(() => {
     if (loading || previous.current === pathname) return
@@ -51,6 +65,8 @@ export default function AppLayout() {
         toolItems={tools}
         adminItems={admin}
         onSignOut={() => { void signOut() }}
+        floating={isMapPage}
+        hidden={chromeHidden}
       />
 
       {error && (
@@ -75,10 +91,10 @@ export default function AppLayout() {
           pb: isMapPage ? 0 : { xs: 'calc(56px + env(safe-area-inset-bottom))', md: 0 },
         }}
       >
-        <Outlet />
+        <Outlet context={outletContext} />
       </Box>
 
-      <MobileBottomNav items={primary} />
+      <MobileBottomNav items={primary} hidden={chromeHidden} />
 
       {user?.isAdmin && (
         <Suspense fallback={null}>
