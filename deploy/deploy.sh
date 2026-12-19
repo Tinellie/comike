@@ -16,6 +16,9 @@ previous=""
 if [[ -f .release.env ]]; then previous="$(sed -n 's/^COMIKE_IMAGE=//p' .release.env)"; fi
 compose() { COMIKE_IMAGE="$image" docker compose --env-file .env "$@"; }
 compose config --quiet
+rm -f backups/*.partial
+docker image prune -a -f || true
+df -h .
 compose pull app db
 compose up -d --wait --wait-timeout 180 db
 stopped=false
@@ -47,4 +50,5 @@ if [[ -f .release.env ]]; then cp .release.env .release.env.previous; fi
 mv .release.env.tmp .release.env
 stopped=false
 compose ps
+df -h .
 echo "Comike deployed: $image"

@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react'
 import {
-  Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, InputAdornment, Popover, Stack, TextField, Typography,
+  Alert, Box, Button, Checkbox, CircularProgress, Drawer, FormControlLabel,
+  InputAdornment, Popover, Stack, TextField, Typography, useMediaQuery, useTheme,
 } from '@mui/material'
 import { saveBoothFavorite } from '../booths/api'
 import { updatePlanItem } from './api'
 import type { PlanBoothItem, PlanItemPatch } from './api'
 import { formatBudgetDigits, parseBudgetDigits } from './budget'
+
+const QUICK_BUDGETS = [1000, 2000, 3000, 5000] as const
 
 export interface PlanItemEditorProps {
   planId: string
@@ -16,6 +19,8 @@ export interface PlanItemEditorProps {
 }
 
 export default function PlanItemEditor({ planId, item, anchor, onChange, onClose }: PlanItemEditorProps) {
+  const theme = useTheme()
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const [budgetText, setBudgetText] = useState(item.budget ? item.budget.toLocaleString('en-US') : '')
   const [buyNew, setBuyNew] = useState(item.buy_new)
   const [buyOld, setBuyOld] = useState(item.buy_old)
@@ -95,32 +100,62 @@ export default function PlanItemEditor({ planId, item, anchor, onChange, onClose
     if (okPlan && okMemo) onClose()
   }
 
-  return <Popover
-    open
-    anchorEl={anchor}
-    onClose={() => { void flushAndClose() }}
-    anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-    transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-  >
-    <Stack role="dialog" aria-label={`${item.circle_name} 计划编辑`} spacing={1.5}
-      sx={{ p: 2, width: 380, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box' }}>
+  const content = (
+    <Stack
+      role="dialog"
+      aria-label={`${item.circle_name} 计划编辑`}
+      spacing={1.5}
+      sx={{
+        p: 2,
+        pb: isMobile ? 'calc(16px + env(safe-area-inset-bottom))' : 2,
+        width: isMobile ? '100%' : 380,
+        maxWidth: isMobile ? '100%' : 'calc(100vw - 32px)',
+        boxSizing: 'border-box',
+      }}
+    >
       <Typography variant="subtitle2" noWrap>{item.circle_name}</Typography>
 
-      <TextField
-        label="预计消费"
-        size="small"
-        value={budgetText}
-        placeholder="0"
-        onChange={event => {
-          setBudgetText(formatBudgetDigits(event.target.value))
-          setSaved(false)
-        }}
-        onBlur={() => { void savePlanPatch({ budget: parseBudgetDigits(budgetText) }) }}
-        slotProps={{
-          htmlInput: { inputMode: 'numeric' },
-          input: { startAdornment: <InputAdornment position="start">¥</InputAdornment> },
-        }}
-      />
+      <Stack spacing={0.75}>
+        <TextField
+          label="预计消费"
+          size="small"
+          value={budgetText}
+          placeholder="0"
+          onChange={event => {
+            setBudgetText(formatBudgetDigits(event.target.value))
+            setSaved(false)
+          }}
+          onBlur={() => { void savePlanPatch({ budget: parseBudgetDigits(budgetText) }) }}
+          slotProps={{
+            htmlInput: { inputMode: 'numeric' },
+            input: { startAdornment: <InputAdornment position="start">¥</InputAdornment> },
+          }}
+        />
+        <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap' }}>
+          {QUICK_BUDGETS.map(amount => (
+            <Button
+              key={amount}
+              size="small"
+              variant="text"
+              onClick={() => {
+                setBudgetText(amount.toLocaleString('en-US'))
+                void savePlanPatch({ budget: amount })
+              }}
+              sx={{
+                minWidth: 0,
+                px: 1,
+                py: 0.25,
+                fontSize: '0.75rem',
+                bgcolor: 'action.hover',
+                borderRadius: 1.5,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              ¥{amount.toLocaleString('en-US')}
+            </Button>
+          ))}
+        </Stack>
+      </Stack>
 
       <Stack spacing={0.5}>
         <Stack direction="row" sx={{ alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
@@ -214,10 +249,44 @@ export default function PlanItemEditor({ planId, item, anchor, onChange, onClose
             ? <CircularProgress size={16} aria-label="正在保存" />
             : <Typography variant="caption" color="text.secondary">{saved ? '已保存' : ''}</Typography>}
         </Box>
-        <Button size="small" disabled={pending > 0} onMouseDown={e => e.preventDefault()} onClick={() => { void flushAndClose() }}>
+        <Button
+          size="small"
+          variant={isMobile ? 'contained' : 'text'}
+          disabled={pending > 0}
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => { void flushAndClose() }}
+        >
           完成
         </Button>
       </Stack>
     </Stack>
-  </Popover>
+  )
+
+  if (isMobile) {
+    return (
+      <Drawer
+        anchor="bottom"
+        open
+        onClose={() => { void flushAndClose() }}
+        slotProps={{ paper: { sx: { borderRadius: '16px 16px 0 0' } } }}
+      >
+        <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1 }}>
+          <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: 'divider' }} />
+        </Box>
+        {content}
+      </Drawer>
+    )
+  }
+
+  return (
+    <Popover
+      open
+      anchorEl={anchor}
+      onClose={() => { void flushAndClose() }}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+    >
+      {content}
+    </Popover>
+  )
 }

@@ -8,7 +8,7 @@ import type { BoothQuery, HallGroup } from './catalog.js'
 import { colourOrdering } from './colourOrder.js'
 import { syncColourPriorities } from '../colours/repository.js'
 import { boothImageNames } from './images.js'
-import { genreKey } from './genres.js'
+import { genreKey, genrePaletteColor } from './genres.js'
 import { genreTableCandidates } from '../genreIcons/selection.js'
 import type { GenreIconEvent, IconBooth } from '../genreIcons/selection.js'
 
@@ -173,6 +173,94 @@ export class MysqlBoothRepository {
     return genreRows.map(row => row.genre)
   }
 
+  private async genreItems(eventId: string, orderedGenres: (string | null)[]) {
+    const [counts, mapRows] = await Promise.all([
+      this.database.select({
+        genre: circles.genre,
+        code: circles.genre_code,
+        weekday: booths.weekday,
+        total: sql<number>`count(*)`,
+      }).from(booths)
+        .innerJoin(circles, eq(circles.circle_id, booths.circle_id))
+        .where(eq(booths.event_id, eventId))
+        .groupBy(circles.genre, circles.genre_code, booths.weekday),
+      this.database.select({
+        key: mapGenres.genre_key,
+        genre: mapGenres.genre,
+        code: mapGenres.genre_code,
+        color: mapGenres.color,
+      }).from(mapGenres).where(eq(mapGenres.event_id, eventId)),
+    ])
+
+    const colorByKey = new Map<string, string>()
+    const colorByName = new Map<string, string>()
+    const mapCodeByName = new Map<string, string | null>()
+    for (const row of mapRows) {
+      colorByKey.set(row.key, row.color)
+      const nameKey = row.genre ?? ''
+      if (!colorByName.has(nameKey)) colorByName.set(nameKey, row.color)
+      if (!mapCodeByName.has(nameKey) && row.code) mapCodeByName.set(nameKey, row.code)
+    }
+
+    const grouped = new Map<string, {
+      name: string | null
+      dayCounts: Record<string, number>
+      codeCounts: Map<string | null, number>
+      totalCount: number
+    }>()
+
+    for (const row of counts) {
+      const nameKey = row.genre ?? ''
+      const entry = grouped.get(nameKey) ?? {
+        name: row.genre,
+        dayCounts: {},
+        codeCounts: new Map<string | null, number>(),
+        totalCount: 0,
+      }
+      const n = Number(row.total)
+      entry.dayCounts[row.weekday] = (entry.dayCounts[row.weekday] ?? 0) + n
+      entry.codeCounts.set(row.code, (entry.codeCounts.get(row.code) ?? 0) + n)
+      entry.totalCount += n
+      grouped.set(nameKey, entry)
+    }
+
+    const usedColors = new Set(colorByKey.values())
+    let paletteIndex = 0
+    const nextColor = () => {
+      let color: string
+      do { color = genrePaletteColor(paletteIndex++) } while (usedColors.has(color))
+      usedColors.add(color)
+      return color
+    }
+
+    return orderedGenres.map(genre => {
+      const nameKey = genre ?? ''
+      const entry = grouped.get(nameKey)
+      let primaryCode: string | null = mapCodeByName.get(nameKey) ?? null
+      if (!primaryCode && entry) {
+        let bestCount = -1
+        for (const [code, count] of entry.codeCounts.entries()) {
+          if (code && count > bestCount) {
+            bestCount = count
+            primaryCode = code
+          }
+        }
+      }
+      const key = genreKey(genre, primaryCode)
+      const color = colorByKey.get(key) ?? colorByName.get(nameKey) ?? nextColor()
+      const dayCounts = entry?.dayCounts ?? {}
+      return {
+        key,
+        name: genre,
+        code: primaryCode,
+        color,
+        days: Object.keys(dayCounts),
+        dayCounts,
+        totalCount: entry?.totalCount ?? 0,
+      }
+    })
+  }
+
   async options(eventId?: string, userId?: string) {
     const [groups, eventRows] = await Promise.all([
       this.loadGroups(),
@@ -186,7 +274,7 @@ export class MysqlBoothRepository {
     }))
     const event = eventId ? eventList.find(item => item.eventId === eventId || item.code === eventId) : eventList[0]
     if (eventId && !event) return null
-    if (!event) return { event: null, events: eventList, days: [], halls: [], genres: [], colours: [], warnings: [] }
+    if (!event) return { event: null, events: eventList, days: [], halls: [], genres: [], genreItems: [], colours: [], warnings: [] }
     const options = await this.locationOptions(event.eventId, groups)
     if (!options) return null
     const [genres, colours] = await Promise.all([
@@ -200,11 +288,13 @@ export class MysqlBoothRepository {
         .where(and(eq(users.id, userId), eq(booths.event_id, event.eventId)))
         .orderBy(...colourOrdering(sql`${userFavorites.colour}`, false, sql`${userColourPriorities.priority}`)) : [],
     ])
+    const genreItems = await this.genreItems(event.eventId, genres)
     return {
       ...options,
       event,
       events: eventList,
       genres,
+      genreItems,
       colours: colours.flatMap(row => row.colour ? [row.colour] : []),
     }
   }

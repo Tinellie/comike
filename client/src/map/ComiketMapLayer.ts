@@ -231,6 +231,18 @@ export class ComiketMapLayer {
     this.requestDraw()
   }
 
+  focusPlannedStop(stop: RouteListStop, visibleBottomRatio = 0) {
+    this.inspectedStop = this.plannedRoute?.visited.find(candidate => candidate === stop) ?? null
+    const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
+    if (point && this.view) {
+      this.map.centerOn(point)
+      if (visibleBottomRatio > 0) {
+        this.map.pan(0, -this.size.height * (visibleBottomRatio / 2))
+      }
+    }
+    this.requestDraw()
+  }
+
   plannedStopAnchor(): Point | null {
     const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
     if (!point || !this.view) return null

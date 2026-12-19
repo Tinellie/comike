@@ -1,6 +1,7 @@
 import { and, count, eq, gt, gte, lt, lte } from 'drizzle-orm'
 import { db } from '../db/index.js'
-import { registrationEvents, registrationGate, sessions, users } from '../db/schema.js'
+import { registrationEvents, registrationGate, sessions, userColourPriorities, users } from '../db/schema.js'
+import { DEFAULT_USER_COLOURS } from '../colours/defaults.js'
 
 export interface AuthUser {
   id: string
@@ -55,6 +56,15 @@ export class MysqlAuthStore implements AuthStore {
         id: user.id, username: user.username, password_hash: user.passwordHash,
         permission_level: 0, created_at: now,
       })
+      const [created] = await tx.select({ internal_id: users.internal_id }).from(users).where(eq(users.id, user.id)).limit(1)
+      if (created) {
+        await tx.insert(userColourPriorities).values(DEFAULT_USER_COLOURS.map((entry, priority) => ({
+          user_id: created.internal_id,
+          colour: entry.colour,
+          priority,
+          coefficient: entry.coefficient,
+        })))
+      }
       await tx.insert(registrationEvents).values({ ip_hash: ipHash, created_at: now })
       return 'created'
     })

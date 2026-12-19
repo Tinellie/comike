@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Request, RequestHandler } from 'express'
 import type { AuthUser } from './auth/repository.js'
@@ -39,10 +39,14 @@ interface ImageBatch {
 export interface ActivityLogOptions {
   imageBatchWindowMs?: number
   imageBatchMaxWaitMs?: number
+  idleDividerMs?: number
 }
 
 const DEFAULT_IMAGE_BATCH_WINDOW_MS = 1500
 const DEFAULT_IMAGE_BATCH_MAX_WAIT_MS = 5000
+const DEFAULT_IDLE_DIVIDER_MS = 10 * 60_000
+const IDLE_DIVIDER_LINE = '────────────────── IDLE ──────────────────'
+const PAGE_DIVIDER_LINE = '=========================================='
 const MAX_DISTINCT_ERRORS_PER_ENTRY = 3
 
 const context = new AsyncLocalStorage<Activity>()
@@ -87,20 +91,25 @@ function collectFormattedErrors(
 }
 
 export class ActivityLog {
-  private readonly file: string
+  private readonly usersDir: string
   private readonly setting: string
   private readonly settingsStore: GlobalSettingsStore | undefined
   private readonly imageBatchWindowMs: number
   private readonly imageBatchMaxWaitMs: number
+  private readonly idleDividerMs: number
   private readonly imageBatches = new Map<string, ImageBatch>()
+  private readonly idleStates = new Map<string, { timer: ReturnType<typeof setTimeout> | null; dividerWritten: boolean }>()
+  private lastUser: string | null = null
   enabled = false
 
   constructor(directory: string, settingsStore?: GlobalSettingsStore, options: ActivityLogOptions = {}) {
     this.settingsStore = settingsStore
     this.imageBatchWindowMs = options.imageBatchWindowMs ?? DEFAULT_IMAGE_BATCH_WINDOW_MS
     this.imageBatchMaxWaitMs = options.imageBatchMaxWaitMs ?? DEFAULT_IMAGE_BATCH_MAX_WAIT_MS
+    this.idleDividerMs = options.idleDividerMs ?? DEFAULT_IDLE_DIVIDER_MS
     mkdirSync(directory, { recursive: true, mode: 0o700 })
-    this.file = join(directory, 'activity.log')
+    this.usersDir = join(directory, 'users')
+    mkdirSync(this.usersDir, { recursive: true, mode: 0o700 })
     this.setting = join(directory, 'settings.json')
     if (existsSync(this.setting)) {
       const state: unknown = JSON.parse(readFileSync(this.setting, 'utf8'))
@@ -109,6 +118,30 @@ export class ActivityLog {
       }
       this.enabled = state.enabled
     }
+  }
+
+  private normalizeUser(username: string): string {
+    const cleaned = clean(username).trim()
+    return cleaned || '访客'
+  }
+
+  private userFile(username: string): string {
+    const normalized = this.normalizeUser(username)
+    return join(this.usersDir, `${encodeURIComponent(normalized)}.log`)
+  }
+
+  listUsers(): string[] {
+    if (!existsSync(this.usersDir)) return []
+    const users: string[] = []
+    for (const entry of readdirSync(this.usersDir)) {
+      if (!entry.endsWith('.log')) continue
+      try {
+        users.push(decodeURIComponent(entry.slice(0, -4)))
+      } catch {
+        // Ignore malformed filenames.
+      }
+    }
+    return users.sort((a, b) => a.localeCompare(b))
   }
 
   async syncFromStore() {
@@ -132,26 +165,85 @@ export class ActivityLog {
     })
   }
 
-  private writeLine(line: string, isError = false) {
-    appendFileSync(this.file, `${line}\n`, { mode: 0o600 })
+  private clearIdleTimer(username?: string) {
+    if (username !== undefined) {
+      const state = this.idleStates.get(username)
+      if (state?.timer) {
+        clearTimeout(state.timer)
+        state.timer = null
+      }
+      return
+    }
+    for (const state of this.idleStates.values()) {
+      if (state.timer) {
+        clearTimeout(state.timer)
+        state.timer = null
+      }
+    }
+  }
+
+  private scheduleIdleDivider(username: string) {
+    this.clearIdleTimer(username)
+    if (!this.enabled || this.idleDividerMs <= 0) return
+    let state = this.idleStates.get(username)
+    if (!state) {
+      state = { timer: null, dividerWritten: false }
+      this.idleStates.set(username, state)
+    }
+    const file = this.userFile(username)
+    state.timer = setTimeout(() => {
+      state.timer = null
+      if (!this.enabled || state.dividerWritten || !existsSync(file)) return
+      state.dividerWritten = true
+      this.writeLine(username, IDLE_DIVIDER_LINE, false, 'idle_divider')
+    }, this.idleDividerMs)
+    state.timer.unref?.()
+  }
+
+  private writeLine(
+    username: string,
+    line: string,
+    isError = false,
+    kind: 'normal' | 'idle_divider' | 'page_divider' = 'normal',
+  ) {
+    const normalized = this.normalizeUser(username)
+    const file = this.userFile(normalized)
+    appendFileSync(file, `${line}\n`, { mode: 0o600 })
+    this.lastUser = normalized
     if (isError) console.error(line)
     else console.info(line)
+    if (kind === 'idle_divider') {
+      this.clearIdleTimer(normalized)
+    } else {
+      const state = this.idleStates.get(normalized) ?? { timer: null, dividerWritten: false }
+      state.dividerWritten = false
+      this.idleStates.set(normalized, state)
+      this.scheduleIdleDivider(normalized)
+    }
   }
 
   write(username: string, marker: string, detail: string) {
     if (!this.enabled) return
+    const normalized = this.normalizeUser(username)
+    if (marker === '[切换页面]' || marker === '[访问网站]') {
+      const file = this.userFile(normalized)
+      if (existsSync(file) && statSync(file).size > 0) {
+        this.writeLine(normalized, PAGE_DIVIDER_LINE, false, 'page_divider')
+      }
+    }
     const timestamp = new Date().toLocaleString('sv-SE', { hour12: false })
-    const line = `${timestamp} ${clean(username)} ${marker} ${clean(detail)}`
-    this.writeLine(line)
+    const line = `${timestamp} ${normalized} ${marker} ${clean(detail)}`
+    this.writeLine(normalized, line)
   }
 
   writeFormattedError(username: string, headline: string, bodyLines: string[], repeatCount = 1) {
     if (!this.enabled) return
+    const normalized = this.normalizeUser(username)
     const timestamp = new Date().toLocaleString('sv-SE', { hour12: false })
     const suffix = repeatCount > 1 ? ` (× ${repeatCount})` : ''
-    this.writeLine(`${timestamp} ${clean(username)} [错误详情] ${clean(headline)}${suffix}`, true)
+    this.writeLine(normalized, `${timestamp} ${normalized} [错误详情] ${clean(headline)}${suffix}`, true)
     for (const bodyLine of bodyLines) {
-      this.writeLine(`  | ${bodyLine}`, true)
+      this.writeLine(normalized, `  | ${bodyLine}`, true)
     }
   }
 
@@ -244,23 +336,28 @@ export class ActivityLog {
   }
 
   flush() {
+    this.clearIdleTimer()
     for (const key of [...this.imageBatches.keys()]) {
       this.flushImageBatch(key)
     }
+    this.clearIdleTimer()
   }
 
-  read(before?: number, after?: number) {
-    if (!existsSync(this.file)) return { lines: [] as string[], start: 0, end: 0 }
-    const size = statSync(this.file).size
+  read(before?: number, after?: number, username?: string) {
+    const targetUser = username !== undefined ? this.normalizeUser(username) : (this.lastUser ?? this.listUsers()[0])
+    if (!targetUser) return { lines: [] as string[], start: 0, end: 0 }
+    const file = this.userFile(targetUser)
+    if (!existsSync(file)) return { lines: [] as string[], start: 0, end: 0 }
+    const size = statSync(file).size
     let end = after === undefined ? (before === undefined ? size : Math.min(before, size)) : Math.min(after + 128 * 1024, size)
     const offset = after === undefined ? Math.max(0, end - 128 * 1024) : Math.min(after, size)
     const buffer = Buffer.alloc(end - offset)
-    const fd = openSync(this.file, 'r')
+    const fd = openSync(file, 'r')
     try { readSync(fd, buffer, 0, buffer.length, offset) } finally { closeSync(fd) }
     let atBoundary = offset === 0 || after !== undefined
     if (!atBoundary) {
       const previous = Buffer.alloc(1)
-      const boundaryFd = openSync(this.file, 'r')
+      const boundaryFd = openSync(file, 'r')
       try { readSync(boundaryFd, previous, 0, 1, offset - 1) } finally { closeSync(boundaryFd) }
       atBoundary = previous[0] === 10
     }

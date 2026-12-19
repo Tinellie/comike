@@ -44,6 +44,6 @@ export default function ImageGallery({
           : <Box key={`empty-${index}`} sx={{ aspectRatio: '1' }} />
       })}
     </Box>
-    <ImagePreviewModal image={selected} label={label} previewBaseUrl={previewBaseUrl} onClose={() => setSelected(null)} />
+    <ImagePreviewModal image={selected} images={images} label={label} previewBaseUrl={previewBaseUrl} onSelect={setSelected} onClose={() => setSelected(null)} />
   </GallerySection>
 }

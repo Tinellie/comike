@@ -105,14 +105,22 @@ export function createApp({
       } catch (error) { next(error) }
     })
     app.get('/api/activity', auth.requireAdmin, (req, res) => {
-      const { before, after } = req.query
+      const { before, after, user } = req.query
       if ((before !== undefined && (typeof before !== 'string' || !/^\d{1,15}$/.test(before)))
         || (after !== undefined && (typeof after !== 'string' || !/^\d{1,15}$/.test(after)))
+        || (user !== undefined && (typeof user !== 'string' || !user.trim() || user.length > 64))
         || (before !== undefined && after !== undefined)) {
         res.status(400).json({ message: '日志位置无效' }); return
       }
+      const users = activity.listUsers()
+      const currentAdmin = auth.userFor(req).username
+      const selectedUser = user ?? (users.includes(currentAdmin) ? currentAdmin : (users[0] ?? currentAdmin))
+      const availableUsers = users.includes(selectedUser) ? users : [selectedUser, ...users].sort((a, b) => a.localeCompare(b))
       res.set('Cache-Control', 'private, no-store').json({
-        enabled: activity.enabled, ...activity.read(before === undefined ? undefined : Number(before), after === undefined ? undefined : Number(after)),
+        enabled: activity.enabled,
+        user: selectedUser,
+        users: availableUsers,
+        ...activity.read(before === undefined ? undefined : Number(before), after === undefined ? undefined : Number(after), selectedUser),
       })
     })
     app.put('/api/activity', auth.requireAdmin, originCheck, (req, res) => {

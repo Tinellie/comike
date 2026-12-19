@@ -1,16 +1,22 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
-import { Alert, Box, Button, Checkbox, LinearProgress, Slider, Typography } from '@mui/material'
+import { Box, Typography } from '@mui/material'
 import { dragRotation, projectCoordinate } from './viewport'
 import type { Point } from './viewport'
 import { worldImageryService } from './satelliteImagery'
 import { BasemapRenderer } from './BasemapRenderer'
 import type { BasemapData, BasemapLayer, BasemapStyle, MapPointer } from './BasemapRenderer'
 import { mapRotationFromOrientation, smoothMapRotation } from './deviceHeading'
-import MapSwitch from '../ui/MapSwitch'
+import MapNavControls, { BasemapSatelliteControl } from './MapNavControls'
 import { recordActivity } from '../../activity'
 
 const defaultRotation = 34
+
+export interface OsmBasemapRenderArgs {
+  navControls: ReactNode
+  satelliteControl: ReactNode
+  controls: ReactNode
+}
 
 interface Props {
   data: BasemapData
@@ -18,10 +24,12 @@ interface Props {
   attachLayer?: (map: BasemapRenderer) => BasemapLayer
   onError?: (message: string) => void
   onContextMenu?: MouseEventHandler<HTMLCanvasElement>
-  children?: (controls: ReactNode) => ReactNode
+  chromeHidden?: boolean
+  onDoubleClick?: () => void
+  children?: (controls: ReactNode, parts: OsmBasemapRenderArgs) => ReactNode
 }
 
-export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onContextMenu, children }: Props) {
+export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onContextMenu, chromeHidden = false, onDoubleClick, children }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mapRef = useRef<BasemapRenderer | null>(null)
   const [rotation, setRotation] = useState(defaultRotation)
@@ -44,6 +52,8 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     map.setUserLocation(locationPoint)
   })
   const reportError = useEffectEvent((message: string) => onError?.(message))
+  const isChromeHidden = useEffectEvent(() => chromeHidden)
+  const handleDoubleClick = useEffectEvent(() => onDoubleClick?.())
   const directionFollowing = useEffectEvent(() => directionState !== 'off')
   const stopDirectionFollowing = useEffectEvent(() => { void changeDirection(false) })
 
@@ -200,6 +210,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     mapRef.current = map
     let drag: { id: number; type: string; x: number; y: number; startX: number; startY: number; moved: boolean } | null = null
     let secondTouch: (Point & { id: number }) | null = null
+    let lastTap: { time: number; x: number; y: number } | null = null
     let touchRotation = 0
     let touchRotating = false
     const resize = () => {
@@ -223,6 +234,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
         event.preventDefault()
         canvas.setPointerCapture(event.pointerId)
         secondTouch = { id: event.pointerId, x: event.clientX, y: event.clientY }
+        lastTap = null
         touchRotation = 0
         touchRotating = false
         drag.moved = true
@@ -297,12 +309,28 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
       }
       if (!drag || drag.id !== event.pointerId) return
       const clicked = event.type === 'pointerup' && !drag.moved
+      if (drag.moved) lastTap = null
       drag = null
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
       canvas.style.cursor = 'grab'
       const point = event.type === 'pointerup' ? pointer(event) : null
       layer?.pointer?.(point)
-      if (point && clicked) layer?.click?.(point)
+      if (point && clicked) {
+        if (isChromeHidden()) {
+          const now = Date.now()
+          if (lastTap && now - lastTap.time < 320
+            && Math.hypot(point.client.x - lastTap.x, point.client.y - lastTap.y) < 28) {
+            lastTap = null
+            handleDoubleClick()
+          } else {
+            lastTap = { time: now, x: point.client.x, y: point.client.y }
+            layer?.click?.(point)
+          }
+        } else {
+          lastTap = null
+          layer?.click?.(point)
+        }
+      }
     }
     const leave = () => {
       if (!drag) canvas.style.cursor = 'grab'
@@ -360,51 +388,89 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     }
   }, [data, mapStyle, attachLayer])
 
-  const controls = <>
-    <MapSwitch label="卫星底图" checked={satelliteVisible}
-      onChange={checked => { setSatelliteVisible(checked); setSatelliteError(false); recordActivity('地图设置', `卫星底图 ${checked ? '开启' : '关闭'}`) }} />
-    {satelliteVisible && satelliteError && <Alert severity="warning">部分卫星瓦片加载失败
-      <Button size="small" onClick={() => mapRef.current?.retrySatellite()}>重试</Button>
-    </Alert>}
-    <MapSwitch label="定位" checked={locationEnabled}
-      onChange={checked => { setLocationPoint(null); setLocationError(null); setLocationEnabled(checked); recordActivity('地图设置', `定位 ${checked ? '开启' : '关闭'}`) }} />
-    {locationEnabled && !locationPoint && !locationWarning && <LinearProgress aria-label="正在定位" />}
-    {locationEnabled && locationWarning && <Alert severity="warning">
-      {locationWarning}
-      {!locationUnavailable && <Button size="small"
-        onClick={() => { setLocationError(null); setLocationAttempt(value => value + 1) }}>重试定位</Button>}
-    </Alert>}
-    <Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Typography variant="body2">rotation</Typography>
-        <Checkbox size="small" checked={directionState !== 'off'}
-          slotProps={{ input: { 'aria-label': '对齐设备方向' } }}
-          onChange={(_, checked) => { void changeDirection(checked); recordActivity('地图设置', `对齐设备方向 ${checked ? '开启' : '关闭'}`) }} />
-      </Box>
-      <Slider size="small" aria-label="rotation" value={rotation} min={-180} max={180}
-        disabled={directionState !== 'off'}
-        step={1} valueLabelDisplay="auto" valueLabelFormat={value => `${Math.round(value)}°`}
-        onChange={(_, value) => {
-          if (typeof value === 'number') setRotation(mapRef.current?.setRotation(value) ?? value)
-        }} onChangeCommitted={(_, value) => { if (typeof value === 'number') recordActivity('地图设置', `旋转 ${value} 度`) }} />
-      <Button size="small" onClick={() => {
+  const satelliteControl = (
+    <BasemapSatelliteControl
+      satelliteVisible={satelliteVisible}
+      satelliteError={satelliteError}
+      onSatelliteChange={checked => {
+        setSatelliteVisible(checked)
+        setSatelliteError(false)
+        recordActivity('地图设置', `卫星底图 ${checked ? '开启' : '关闭'}`)
+      }}
+      onRetrySatellite={() => mapRef.current?.retrySatellite()}
+    />
+  )
+
+  const navControls = (
+    <MapNavControls
+      locationEnabled={locationEnabled}
+      locationLoading={locationEnabled && !locationPoint && !locationWarning}
+      locationWarning={locationWarning}
+      canRetryLocation={!locationUnavailable}
+      onLocationChange={checked => {
+        setLocationPoint(null)
+        setLocationError(null)
+        setLocationEnabled(checked)
+        recordActivity('地图设置', `定位 ${checked ? '开启' : '关闭'}`)
+      }}
+      onRetryLocation={() => {
+        setLocationError(null)
+        setLocationAttempt(value => value + 1)
+      }}
+      rotation={rotation}
+      directionActive={directionState !== 'off'}
+      directionError={directionError}
+      onDirectionChange={checked => {
+        void changeDirection(checked)
+        recordActivity('地图设置', `对齐设备方向 ${checked ? '开启' : '关闭'}`)
+      }}
+      onRotationChange={value => {
+        setRotation(mapRef.current?.setRotation(value) ?? value)
+      }}
+      onRotationCommit={value => {
+        recordActivity('地图设置', `旋转 ${value} 度`)
+      }}
+      onResetRotation={() => {
         void changeDirection(false)
         setRotation(mapRef.current?.setRotation(defaultRotation) ?? defaultRotation)
         recordActivity('地图设置', '重置旋转')
-      }}>重置</Button>
-      {directionError && <Alert severity="warning">{directionError}</Alert>}
-    </Box>
-  </>
+      }}
+      onZoomIn={() => mapRef.current?.zoom(1.4)}
+      onZoomOut={() => mapRef.current?.zoom(1 / 1.4)}
+      onFit={() => mapRef.current?.fit()}
+    />
+  )
+
+  const controls = <>{satelliteControl}{navControls}</>
 
   return <Box sx={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
     <canvas ref={canvasRef} tabIndex={0} onContextMenu={onContextMenu}
       aria-label="OSM 地图，可拖动、滚轮或双指缩放、Alt 拖动或双指旋转，也可用方向键和加减键操作"
       style={{ display: 'block', width: '100%', height: '100%', cursor: 'grab', touchAction: 'none' }} />
-    {children ? children(controls) : <Box sx={{
+    {children ? children(controls, { navControls, satelliteControl, controls }) : <Box sx={{
       position: 'absolute', right: 16, top: 16, bgcolor: 'background.paper', width: 180, p: 1.5,
     }}>{controls}</Box>}
-    <Box sx={{ position: 'absolute', right: 16, bottom: 8, bgcolor: 'rgba(255,255,255,0.9)', px: 0.5 }}>
-      <Typography variant="caption">
+    <Box sx={{
+      position: 'absolute',
+      left: 12,
+      bottom: 6,
+      textShadow: '0 0 3px rgba(255, 255, 255, 0.9), 0 1px 2px rgba(255, 255, 255, 0.8)',
+      transition: 'bottom 220ms cubic-bezier(0.4, 0, 0.2, 1)',
+      '& a': { color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } },
+      '@media (max-width: 700px)': {
+        left: 8,
+        bottom: chromeHidden ? 4 : 'calc(60px + env(safe-area-inset-bottom))',
+        maxWidth: 'calc(100vw - 16px)',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
+    }}>
+      <Typography variant="caption" sx={{
+        fontSize: '0.7rem',
+        color: 'text.secondary',
+        '@media (max-width: 700px)': { fontSize: '0.625rem' },
+      }}>
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
         {satelliteVisible && <> · 影像：<a href={worldImageryService} target="_blank" rel="noreferrer">
           Esri</a>、Vantor、Earthstar Geographics、GIS User Community</>}

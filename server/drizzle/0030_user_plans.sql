@@ -1,4 +1,4 @@
-CREATE TABLE `user_plans` (
+CREATE TABLE IF NOT EXISTS `user_plans` (
 	`id` varchar(36) NOT NULL,
 	`user_id` int NOT NULL,
 	`event_id` varchar(32) NOT NULL,
@@ -12,7 +12,7 @@ CREATE TABLE `user_plans` (
 	CONSTRAINT `user_plans_user_id_users_internal_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`internal_id`) ON DELETE cascade ON UPDATE no action
 );
 --> statement-breakpoint
-CREATE TABLE `user_plan_items` (
+CREATE TABLE IF NOT EXISTS `user_plan_items` (
 	`plan_id` varchar(36) NOT NULL,
 	`booth_id` varchar(32) NOT NULL,
 	`sort_order` int NOT NULL,
@@ -25,7 +25,6 @@ CREATE TABLE `user_plan_items` (
 	`buy_other` boolean NOT NULL DEFAULT false,
 	`buy_other_text` varchar(255) NOT NULL DEFAULT '',
 	CONSTRAINT `user_plan_items_plan_id_booth_id_pk` PRIMARY KEY(`plan_id`,`booth_id`),
+	INDEX `user_plan_items_order_idx` (`plan_id`,`sort_order`),
 	CONSTRAINT `user_plan_items_plan_id_user_plans_id_fk` FOREIGN KEY (`plan_id`) REFERENCES `user_plans`(`id`) ON DELETE cascade ON UPDATE no action
 );
---> statement-breakpoint
-CREATE INDEX `user_plan_items_order_idx` ON `user_plan_items` (`plan_id`,`sort_order`);
