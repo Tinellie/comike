@@ -157,6 +157,8 @@ export default function PlanTableRow({
       {/* 列 4：社团 / 作者 */}
       <TableCell>
         <Typography variant="body2" sx={{
+          fontSize: '0.8125rem',
+          lineHeight: 1.25,
           fontWeight: 700,
           overflowWrap: 'anywhere',
           display: '-webkit-box',
@@ -166,7 +168,7 @@ export default function PlanTableRow({
         }}>
           {item.circle_name}
         </Typography>
-        <Typography variant="caption" color="text.secondary" noWrap>
+        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }} noWrap>
           {item.author_name || '—'}
         </Typography>
       </TableCell>
@@ -178,7 +180,7 @@ export default function PlanTableRow({
             {item.dayLabel}
           </Typography>
         )}
-        <Typography variant="body2" sx={{ fontWeight: 600, color: locationColor }}>
+        <Typography variant="body2" sx={{ fontSize: '0.8125rem', lineHeight: 1.25, fontWeight: 600, color: locationColor }}>
           <LocationText location={item} />
         </Typography>
       </TableCell>
@@ -210,6 +212,8 @@ export default function PlanTableRow({
           </Typography>
         )}
         <Typography variant="body2" sx={{
+          fontSize: '0.8125rem',
+          lineHeight: 1.25,
           whiteSpace: 'pre-wrap',
           overflowWrap: 'anywhere',
           display: '-webkit-box',
@@ -224,7 +228,7 @@ export default function PlanTableRow({
 
       {/* 列 8：Twitter 链接 */}
       <TableCell sx={{ alignItems: 'center' }}>
-        <BoothLinks booth={item} only={['twitter']} size={32} />
+        <BoothLinks booth={item} only={['twitter']} size={26} />
       </TableCell>
 
       {/* 列 9：状态操作图标组 */}
@@ -247,6 +251,7 @@ export default function PlanTableRow({
             aria-label={`编辑 ${item.circle_name}`}
             onClick={event => { event.stopPropagation(); onOpenEditor(item, event.currentTarget) }}
             onKeyDown={event => event.stopPropagation()}
+            sx={{ p: 0.25 }}
           >
             ⋯
           </IconButton>

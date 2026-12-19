@@ -54,7 +54,7 @@ export default function InlineBudgetCell({ budget, canEdit, align = 'right', onS
             startAdornment: <InputAdornment position="start" sx={{ mr: 0.25, '& .MuiTypography-root': { fontSize: '0.75rem' } }}>¥</InputAdornment>,
           },
         }}
-        sx={{ width: 88 }}
+        sx={{ width: 78 }}
       />
     )
   }
@@ -72,13 +72,13 @@ export default function InlineBudgetCell({ budget, canEdit, align = 'right', onS
         if (canEdit) event.stopPropagation()
       }}
       sx={{
-        p: canEdit ? '2px 4px' : 0,
+        p: canEdit ? '1px 3px' : 0,
         m: 0,
         border: 0,
         borderRadius: 1,
         bgcolor: 'transparent',
         fontFamily: 'inherit',
-        fontSize: '0.875rem',
+        fontSize: '0.8125rem',
         fontWeight: budget ? 700 : 400,
         fontVariantNumeric: 'tabular-nums',
         color: budgetTierColor(budget),

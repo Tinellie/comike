@@ -4,7 +4,7 @@ import BaseBoothTable from '../../booths/list/table/BaseBoothTable'
 import type { PlanBoothItem, PlanItemPatch } from '../api'
 import PlanTableRow from './PlanTableRow'
 
-const PLAN_GRID_COLUMNS = '24px 132px minmax(160px, 1.1fr) 108px 96px 152px minmax(156px, 1.15fr) 48px 92px 36px'
+const PLAN_GRID_COLUMNS = '20px 96px minmax(140px, 1.05fr) 92px 84px 128px minmax(140px, 1.1fr) 36px 84px 30px'
 
 export interface PlanTableProps {
   items: PlanBoothItem[]
@@ -49,15 +49,19 @@ export default function PlanTable({
     <BaseBoothTable
       ariaLabel="Plan 路线清单"
       gridColumns={PLAN_GRID_COLUMNS}
-      minWidth={996}
-      minRowHeight={72}
+      minWidth={850}
+      minRowHeight={54}
       compact
       stickyHeader
       empty={!items.length}
       emptyMessage="Plan 暂无摊位"
       tableSx={{
+        '& thead tr': { minHeight: 34 },
+        '& th': { py: 0.5, px: 0.5, fontSize: '0.75rem' },
+        '& td': { py: 0.25, px: 0.5 },
         '& td:nth-of-type(1)': { p: 0, flexDirection: 'row', alignItems: 'stretch', justifyContent: 'flex-start' },
-        '& td:nth-of-type(2)': { py: 0, px: 0.5 },
+        '& td:nth-of-type(2)': { py: 0, px: 0.375 },
+        '& td:nth-of-type(2) img': { maxHeight: 48 },
       }}
       head={
         <TableHead>

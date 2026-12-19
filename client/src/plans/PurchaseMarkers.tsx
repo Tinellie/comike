@@ -24,7 +24,7 @@ export default function PurchaseMarkers({ item, interactive = false, onToggle }:
   ]
 
   return (
-    <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', flexWrap: 'wrap' }}>
+    <Box sx={{ display: 'flex', gap: 0.375, alignItems: 'center', flexWrap: 'wrap' }}>
       {flags.map(flag => (
         <Box
           key={flag.key}
@@ -42,13 +42,13 @@ export default function PurchaseMarkers({ item, interactive = false, onToggle }:
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            minWidth: 24,
-            height: 20,
-            px: 0.5,
+            minWidth: 22,
+            height: 18,
+            px: 0.375,
             border: 0,
             borderRadius: 0.75,
             fontFamily: 'inherit',
-            fontSize: '0.72rem',
+            fontSize: '0.6875rem',
             fontWeight: flag.active ? 700 : 500,
             lineHeight: 1,
             fontVariantNumeric: 'tabular-nums',
