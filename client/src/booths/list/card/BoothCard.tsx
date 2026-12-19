@@ -1,6 +1,7 @@
-import { Box, IconButton, Paper, Stack, Typography } from '@mui/material'
+import { Box, IconButton, Stack, Typography } from '@mui/material'
 import type { BoothListItem } from '../../api'
-import { BoothImages, BoothLinks } from '../../BoothMedia'
+import { BoothLinks } from '../../BoothMedia'
+import { hallColor } from '../../../locations/hallColors'
 import LocationText from '../../../locations/LocationText'
 
 export interface BoothCardProps {
@@ -18,9 +19,11 @@ export default function BoothCard({
   onSelect,
   onOpenEditor,
 }: BoothCardProps) {
+  const locationColor = hallColor(booth.hall) ?? undefined
+  const memoText = booth.memo?.trim() ? booth.memo.trim() : null
+
   return (
-    <Paper
-      variant="outlined"
+    <Box
       role="button"
       tabIndex={0}
       aria-label={`查看 ${booth.circle_name} 详情`}
@@ -33,80 +36,118 @@ export default function BoothCard({
       }}
       sx={{
         display: 'flex',
+        alignItems: 'stretch',
+        borderBottom: '1px solid',
+        borderColor: 'divider',
+        bgcolor: 'background.paper',
         overflow: 'hidden',
         cursor: 'pointer',
-        borderRadius: 1.5,
         '&:active': { bgcolor: 'action.hover' },
         '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
       }}
     >
+      {/* 左侧加宽直边收藏色竖块 */}
       <Box
         aria-hidden="true"
         sx={{
-          width: 5,
+          width: 10,
           flexShrink: 0,
           bgcolor: booth.colour || 'transparent',
         }}
       />
 
-      <Box sx={{ display: 'flex', gap: 1.25, p: 1, flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
-        <Box sx={{ width: 72, flexShrink: 0 }}>
-          <BoothImages booth={booth} compact />
-        </Box>
+      {/* 贴边竖向社团图 */}
+      <Box sx={{
+        width: 68,
+        minHeight: 92,
+        flexShrink: 0,
+        alignSelf: 'stretch',
+        overflow: 'hidden',
+        bgcolor: 'action.hover',
+      }}>
+        {booth.imageUrls[0] && (
+          <Box
+            component="img"
+            src={booth.imageUrls[0]}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={event => { event.currentTarget.hidden = true }}
+            sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+        )}
+      </Box>
 
-        <Stack spacing={0.4} sx={{ flex: 1, minWidth: 0 }}>
-          <Stack direction="row" sx={{ alignItems: 'flex-start', justifyContent: 'space-between', gap: 0.5 }}>
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 700,
-                overflowWrap: 'anywhere',
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-                lineHeight: 1.3,
-              }}
-            >
-              {booth.circle_name}
-            </Typography>
-            {isLoggedIn && (
-              <IconButton
-                size="small"
-                aria-label={`${booth.circle_name} 操作`}
-                onClick={event => {
-                  event.stopPropagation()
-                  onOpenEditor(booth, event.currentTarget)
-                }}
-                onKeyDown={event => event.stopPropagation()}
-                sx={{ mt: -0.5, mr: -0.5, flexShrink: 0 }}
-              >
-                ⋯
-              </IconButton>
-            )}
-          </Stack>
-
-          <Typography variant="caption" color="text.secondary" noWrap>
-            {booth.author_name || '—'} · <LocationText location={booth} /> · {booth.dayLabel}
+      {/* 右侧信息区（保留位置/日期、社团+作者、类别、Links 图标、可选 Memo） */}
+      <Stack
+        spacing={0.375}
+        sx={{ flex: 1, minWidth: 0, px: 1.125, py: 0.875, justifyContent: 'center' }}
+      >
+        {/* 第 1 行：位置 · 日期 | 操作 */}
+        <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: 600, fontSize: '0.8rem', lineHeight: 1.2, color: locationColor }}
+            noWrap
+          >
+            <LocationText location={booth} />
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.75rem', lineHeight: 1.2 }} noWrap>
+            {booth.dayLabel}
           </Typography>
 
-          {booth.genre && (
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {genreText(booth.genre)}
+          {isLoggedIn && (
+            <IconButton
+              size="small"
+              aria-label={`${booth.circle_name} 操作`}
+              onClick={event => {
+                event.stopPropagation()
+                onOpenEditor(booth, event.currentTarget)
+              }}
+              onKeyDown={event => event.stopPropagation()}
+              sx={{ ml: 'auto', p: 0.125, lineHeight: 1, flexShrink: 0 }}
+            >
+              ⋯
+            </IconButton>
+          )}
+        </Stack>
+
+        {/* 第 2 行：社团名 + 作者 */}
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 700, fontSize: '0.9rem', lineHeight: 1.25 }}
+          noWrap
+        >
+          {booth.circle_name}
+          {booth.author_name && (
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+              sx={{ fontWeight: 400, ml: 0.625, fontSize: '0.75rem' }}
+            >
+              {booth.author_name}
             </Typography>
           )}
+        </Typography>
 
-          {booth.memo?.trim() && (
-            <Typography variant="caption" color="text.primary" noWrap>
-              {booth.memo.trim()}
-            </Typography>
-          )}
-
-          <Box sx={{ pt: 0.25 }}>
-            <BoothLinks booth={booth} size={30} />
+        {/* 第 3 行：类别 | 社交链接图标 */}
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.75 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 0, fontSize: '0.75rem' }} noWrap>
+            {booth.genre ? genreText(booth.genre) : '—'}
+          </Typography>
+          <Box sx={{ flexShrink: 0 }}>
+            <BoothLinks booth={booth} size={28} />
           </Box>
         </Stack>
-      </Box>
-    </Paper>
+
+        {/* 第 4 行（可选）：单行 Memo */}
+        {memoText && (
+          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.75rem', lineHeight: 1.25 }} noWrap>
+            {memoText}
+          </Typography>
+        )}
+      </Stack>
+    </Box>
   )
 }

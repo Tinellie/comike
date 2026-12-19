@@ -2,6 +2,7 @@ import { Box, IconButton, TableCell, TableRow, Tooltip, Typography } from '@mui/
 import type { BoothListItem } from '../../api'
 import { BoothImages, BoothLinks } from '../../BoothMedia'
 import BoothTags from '../../BoothTags'
+import { hallColor } from '../../../locations/hallColors'
 import LocationText from '../../../locations/LocationText'
 
 export interface BoothTableRowProps {
@@ -16,6 +17,8 @@ export interface BoothTableRowProps {
 export default function BoothTableRow({
   booth, isLoggedIn, genreText, onSelect, onOpenEditor, onOpenContextMenu,
 }: BoothTableRowProps) {
+  const locationColor = hallColor(booth.hall) ?? undefined
+
   return <TableRow
     hover
     tabIndex={0}
@@ -43,7 +46,7 @@ export default function BoothTableRow({
       />}
     </TableCell>
 
-    {/* 列 2：社团图片 */}
+    {/* 列 2：贴边社团图片 */}
     <TableCell>
       <BoothImages booth={booth} />
     </TableCell>
@@ -51,8 +54,12 @@ export default function BoothTableRow({
     {/* 列 3：社团 / 作者 */}
     <TableCell>
       <Typography sx={{
-        fontWeight: 700, overflowWrap: 'anywhere',
-        display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+        fontWeight: 700,
+        overflowWrap: 'anywhere',
+        display: '-webkit-box',
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: 'vertical',
+        overflow: 'hidden',
       }}>
         {booth.circle_name}
       </Typography>
@@ -63,17 +70,22 @@ export default function BoothTableRow({
       </Typography>
     </TableCell>
 
-    {/* 列 4：位置与参展日期 */}
+    {/* 列 4：位置与参展日期（按馆色着色） */}
     <TableCell>
-      <Typography><LocationText location={booth} /></Typography>
+      <Typography sx={{ fontWeight: 600, color: locationColor }}>
+        <LocationText location={booth} />
+      </Typography>
       <Typography variant="caption" color="text.secondary">{booth.dayLabel}</Typography>
     </TableCell>
 
     {/* 列 5：类别与标签 */}
     <TableCell>
       <Typography sx={{
-        display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
-        overflow: 'hidden', overflowWrap: 'anywhere',
+        display: '-webkit-box',
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: 'vertical',
+        overflow: 'hidden',
+        overflowWrap: 'anywhere',
       }}>
         {booth.genre ? genreText(booth.genre) : '—'}
       </Typography>
@@ -101,7 +113,7 @@ export default function BoothTableRow({
     </TableCell>
 
     {/* 列 8：操作菜单 */}
-    <TableCell>
+    <TableCell sx={{ alignItems: 'center' }}>
       <Tooltip title={isLoggedIn ? '编辑收藏和备注' : '请先登录'}>
         <span>
           <IconButton

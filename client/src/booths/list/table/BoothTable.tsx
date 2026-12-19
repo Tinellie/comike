@@ -4,7 +4,7 @@ import BaseBoothTable from './BaseBoothTable'
 import BoothTableHead from './BoothTableHead'
 import BoothTableRow from './BoothTableRow'
 
-const TABLE_GRID_COLUMNS = '52px 216px minmax(180px, 1.15fr) 132px minmax(190px, 1fr) minmax(180px, 1.2fr) 136px 44px'
+const TABLE_GRID_COLUMNS = '48px 220px minmax(180px, 1.15fr) 132px minmax(185px, 1fr) minmax(180px, 1.2fr) 136px 44px'
 
 export interface BoothTableProps {
   items: BoothListItem[]
@@ -32,10 +32,12 @@ export default function BoothTable({
   return <BaseBoothTable
     ariaLabel="Booth 社团列表"
     gridColumns={TABLE_GRID_COLUMNS}
-    minWidth={1130}
+    minWidth={1120}
     minRowHeight={112}
     stickyHeader
-    tableSx={{ '& td:nth-of-type(2)': { py: 0, px: 0.75 } }}
+    tableSx={{
+      '& td:nth-of-type(2)': { p: 0 },
+    }}
     empty={!loading && !error && !items.length}
     head={<BoothTableHead
       isLoggedIn={isLoggedIn}

@@ -30,7 +30,7 @@ export default function BoothCardList({
   }
 
   return (
-    <Stack spacing={1}>
+    <Stack spacing={0} sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
       {items.map(booth => (
         <BoothCard
           key={booth.id}
