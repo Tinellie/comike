@@ -3,12 +3,26 @@ import type { ErrorRequestHandler, Request, RequestHandler } from 'express'
 import type { AuthUser } from '../auth/repository.js'
 import { PlanError } from './repository.js'
 import type { PlanItemPatch, PlanStore } from './repository.js'
+import type { PlanSharePermission } from '../db/schema.js'
 
 const VALID_EVENT_ID = /^\d{1,32}$/
 const VALID_WEEKDAY = /^[月火水木金土日]$/
 const VALID_SHARE_TOKEN = /^[0-9a-f]{16,32}$/
 const VALID_USERNAME = /^[a-zA-Z0-9_.-]{1,32}$/
 const VALID_ID = /^[a-zA-Z0-9_-]{1,36}$/
+const VALID_PERMISSIONS = new Set<PlanSharePermission>(['read', 'progress', 'edit'])
+
+function parseSharePermission(value: unknown): PlanSharePermission | null {
+  if (typeof value !== 'string') return null
+  return VALID_PERMISSIONS.has(value as PlanSharePermission) ? (value as PlanSharePermission) : null
+}
+
+function parseShareName(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 80) return null
+  return trimmed
+}
 
 function parsePlanItemPatch(body: unknown): PlanItemPatch | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
@@ -88,6 +102,116 @@ export function planRouter(
     } catch (error) { next(error) }
   })
 
+  router.patch('/share/:token/items/:boothId', originCheck, async (req, res, next) => {
+    try {
+      const token = String(req.params.token ?? '')
+      const boothId = String(req.params.boothId ?? '')
+      if (!VALID_SHARE_TOKEN.test(token) || !VALID_ID.test(boothId)) {
+        res.status(400).json({ message: '参数无效' }); return
+      }
+      const patch = parsePlanItemPatch(req.body)
+      if (!patch) {
+        res.status(400).json({ message: 'Plan 条目更新参数无效' }); return
+      }
+      const viewer = await auth.currentUser(req)
+      const updated = await store.updateSharedItem(token, boothId, patch, viewer?.id)
+      if (!updated) {
+        res.status(404).json({ message: '未找到对应的 Plan 摊位' }); return
+      }
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
+  router.post('/share/:token/progress', originCheck, async (req, res, next) => {
+    try {
+      const token = String(req.params.token ?? '')
+      if (!VALID_SHARE_TOKEN.test(token)) {
+        res.status(400).json({ message: '分享链接无效' }); return
+      }
+      const body = req.body as { boothIds?: unknown; purchased?: unknown } | null
+      if (!body || typeof body.purchased !== 'boolean'
+        || !Array.isArray(body.boothIds) || !body.boothIds.every(id => typeof id === 'string' && VALID_ID.test(id))) {
+        res.status(400).json({ message: '进度更新参数无效' }); return
+      }
+      const viewer = await auth.currentUser(req)
+      await store.bulkSetSharedPurchased(token, body.boothIds, body.purchased, viewer?.id)
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
+  // Hub endpoints (placed before /:planId dynamic routes).
+  router.get('/hub', auth.requireUser, async (req, res, next) => {
+    try {
+      const user = auth.userFor(req)
+      const hub = await store.getHub(user.id)
+      res.json(hub)
+    } catch (error) { next(error) }
+  })
+
+  router.delete('/hub/received/:shareToken', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const shareToken = String(req.params.shareToken ?? '')
+      if (!VALID_SHARE_TOKEN.test(shareToken)) {
+        res.status(400).json({ message: '分享链接无效' }); return
+      }
+      const user = auth.userFor(req)
+      await store.removeReceivedShare(user.id, shareToken)
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
+  router.patch('/shares/:shareId', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const shareId = String(req.params.shareId ?? '')
+      if (!VALID_ID.test(shareId)) {
+        res.status(400).json({ message: '分享 ID 无效' }); return
+      }
+      const body = req.body as Record<string, unknown> | null
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.status(400).json({ message: '参数无效' }); return
+      }
+      const patch: { name?: string; permission?: PlanSharePermission; active?: boolean } = {}
+      if ('name' in body) {
+        const name = parseShareName(body.name)
+        if (!name) { res.status(400).json({ message: '分享名称需为 1–80 个字符' }); return }
+        patch.name = name
+      }
+      if ('permission' in body) {
+        const permission = parseSharePermission(body.permission)
+        if (!permission) { res.status(400).json({ message: '分享权限无效' }); return }
+        patch.permission = permission
+      }
+      if ('active' in body) {
+        if (typeof body.active !== 'boolean') { res.status(400).json({ message: '状态参数无效' }); return }
+        patch.active = body.active
+      }
+      if (!Object.keys(patch).length) {
+        res.status(400).json({ message: '没有需要更新的字段' }); return
+      }
+      const user = auth.userFor(req)
+      const share = await store.updateShare(user.id, shareId, patch)
+      if (!share) {
+        res.status(404).json({ message: '未找到对应的分享记录' }); return
+      }
+      res.json({ share })
+    } catch (error) { next(error) }
+  })
+
+  router.delete('/shares/:shareId', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const shareId = String(req.params.shareId ?? '')
+      if (!VALID_ID.test(shareId)) {
+        res.status(400).json({ message: '分享 ID 无效' }); return
+      }
+      const user = auth.userFor(req)
+      const deleted = await store.deleteShare(user.id, shareId)
+      if (!deleted) {
+        res.status(404).json({ message: '未找到对应的分享记录' }); return
+      }
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
   // Reserved interface for accessing another user's plan by username + eventId.
   router.get('/users/:username', async (req, res, next) => {
     try {
@@ -140,6 +264,24 @@ export function planRouter(
       const user = auth.userFor(req)
       const plan = await store.generateFromRoute(user.id, eventId)
       res.json({ plan })
+    } catch (error) { next(error) }
+  })
+
+  router.post('/:planId/shares', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const planId = String(req.params.planId ?? '')
+      if (!VALID_ID.test(planId)) {
+        res.status(400).json({ message: 'Plan ID 无效' }); return
+      }
+      const body = req.body as Record<string, unknown> | null
+      const name = parseShareName(body?.name)
+      const permission = parseSharePermission(body?.permission)
+      if (!name || !permission) {
+        res.status(400).json({ message: '分享名称或权限无效' }); return
+      }
+      const user = auth.userFor(req)
+      const share = await store.createShare(user.id, planId, name, permission)
+      res.status(201).json({ share })
     } catch (error) { next(error) }
   })
 

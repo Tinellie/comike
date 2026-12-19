@@ -5,8 +5,10 @@ import { readBoothApi } from '../booths/api'
 import type { BoothOptions } from '../booths/api'
 import { useShinagaki } from '../social/shinagakiContext'
 import {
-  bulkUpdatePlanPurchased, fetchCurrentPlan, fetchSharedPlan, fetchUserPlan,
-  generatePlanFromRoute, reorderPlanItems, updatePlanItem,
+  bulkUpdatePlanPurchased, bulkUpdateSharedPlanPurchased,
+  fetchCurrentPlan, fetchSharedPlan, fetchUserPlan,
+  generatePlanFromRoute, reorderPlanItems,
+  updatePlanItem, updateSharedPlanItem,
 } from './api'
 import type { PlanBoothItem, PlanData, PlanItemPatch } from './api'
 
@@ -59,11 +61,18 @@ export function usePlanData() {
   const error = syncError ?? currentLoaded?.error ?? null
 
   const days = isShareMode ? (plan?.days ?? []) : (daysInfo?.days ?? plan?.days ?? [])
-  const activeWeekday = weekday && days.some(d => d.weekday === weekday) ? weekday : ''
+  const activeWeekday = weekday && days.some(d => d.weekday === weekday)
+    ? weekday
+    : (plan?.defaultWeekday && days.some(d => d.weekday === plan.defaultWeekday)
+      ? plan.defaultWeekday
+      : (days[0]?.weekday ?? ''))
   const visibleItems = plan
     ? (activeWeekday ? plan.items.filter(item => item.weekday === activeWeekday) : plan.items)
     : []
-  const canReorder = Boolean(plan?.isOwner) && (Boolean(activeWeekday) || days.length <= 1)
+  const canEditProgress = Boolean(plan?.canEditProgress)
+  const canEditItems = Boolean(plan?.canEditItems)
+  const canReorder = Boolean(plan?.isOwner)
+  const eventLabel = daysInfo?.event?.shortName ?? daysInfo?.event?.code ?? (eventId ? `活动 ${eventId}` : 'Plan')
 
   useEffect(() => {
     const activeEvent = daysInfo?.event?.code ?? plan?.eventId ?? eventId
@@ -136,14 +145,25 @@ export function usePlanData() {
 
   async function updateItem(item: PlanBoothItem, patch: PlanItemPatch) {
     if (!plan) return
-    const rollback: PlanItemPatch = {}
+    const rollback: Partial<PlanBoothItem> = {}
     for (const key of Object.keys(patch) as (keyof PlanItemPatch)[]) {
       rollback[key] = item[key] as never
     }
+    const optimistic: Partial<PlanBoothItem> = { ...patch }
+    if ('purchased' in patch) {
+      rollback.purchasedByMe = item.purchasedByMe
+      rollback.purchasedByUsername = item.purchasedByUsername
+      optimistic.purchasedByMe = patch.purchased ? Boolean(user) : false
+      optimistic.purchasedByUsername = patch.purchased ? (user?.username ?? null) : null
+    }
     setActionError(null)
-    patchItem(item.id, patch)
+    patchItem(item.id, optimistic)
     try {
-      await updatePlanItem(plan.id, item.id, patch)
+      if (isShareMode && !plan.isOwner && shareToken) {
+        await updateSharedPlanItem(shareToken, item.id, patch)
+      } else {
+        await updatePlanItem(plan.id, item.id, patch)
+      }
     } catch (reason) {
       patchItem(item.id, rollback)
       setActionError(reason instanceof Error ? reason.message : '更新失败')
@@ -180,11 +200,22 @@ export function usePlanData() {
       ...previous,
       plan: {
         ...previous.plan,
-        items: previous.plan.items.map(entry => targetSet.has(entry.id) ? { ...entry, purchased: true } : entry),
+        items: previous.plan.items.map(entry => targetSet.has(entry.id)
+          ? {
+            ...entry,
+            purchased: true,
+            purchasedByMe: Boolean(user),
+            purchasedByUsername: user?.username ?? null,
+          }
+          : entry),
       },
     } : previous)
     try {
-      await bulkUpdatePlanPurchased(plan.id, targetIds, true)
+      if (isShareMode && !plan.isOwner && shareToken) {
+        await bulkUpdateSharedPlanPurchased(shareToken, targetIds, true)
+      } else {
+        await bulkUpdatePlanPurchased(plan.id, targetIds, true)
+      }
     } catch (reason) {
       setLoaded(previous => previous?.plan ? { ...previous, plan: { ...previous.plan, items: previousItems } } : previous)
       setActionError(reason instanceof Error ? reason.message : '进度保存失败')
@@ -225,7 +256,7 @@ export function usePlanData() {
 
   async function copyShareLink() {
     if (!plan) return
-    const shareUrl = `${window.location.origin}/plan/share/${plan.shareToken}`
+    const shareUrl = window.location.href
     try {
       await navigator.clipboard.writeText(shareUrl)
       setCopied(true)
@@ -240,14 +271,18 @@ export function usePlanData() {
     authLoading,
     isShareMode,
     isUserMode,
+    shareToken,
     username,
     events: daysInfo?.events ?? [],
     days,
     eventId,
+    eventLabel,
     weekday: activeWeekday,
     daysError,
     plan,
     visibleItems,
+    canEditProgress,
+    canEditItems,
     canReorder,
     loading,
     error,

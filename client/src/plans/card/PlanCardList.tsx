@@ -4,7 +4,8 @@ import PlanCard from './PlanCard'
 
 export interface PlanCardListProps {
   items: PlanBoothItem[]
-  canEdit: boolean
+  canEditProgress: boolean
+  canEditItems: boolean
   canReorder?: boolean
   showDay?: boolean
   onSelectBooth: (item: PlanBoothItem) => void
@@ -19,8 +20,9 @@ export interface PlanCardListProps {
 
 export default function PlanCardList({
   items,
-  canEdit,
-  canReorder = canEdit,
+  canEditProgress,
+  canEditItems,
+  canReorder = canEditItems,
   showDay = false,
   onSelectBooth,
   onUpdateItem,
@@ -47,7 +49,8 @@ export default function PlanCardList({
           item={item}
           index={index}
           total={items.length}
-          canEdit={canEdit}
+          canEditProgress={canEditProgress}
+          canEditItems={canEditItems}
           canReorder={canReorder}
           showDay={showDay}
           onSelectBooth={onSelectBooth}

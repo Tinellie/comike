@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import AppLayout from './layout/AppLayout'
 import Home from './pages/Home'
+import Hub from './pages/Hub'
 import Map from './pages/Map'
 import Plan from './pages/Plan'
 import Preview from './pages/Preview'
@@ -20,6 +21,7 @@ export default function App() {
         <Route path="plan" element={<Plan />} />
         <Route path="plan/share/:shareToken" element={<Plan />} />
         <Route path="plan/user/:username" element={<Plan />} />
+        <Route path="hub" element={<Hub />} />
         <Route element={<AdminRoute adminOnly={false} />}>
           <Route path="import" element={<Import />} />
         </Route>

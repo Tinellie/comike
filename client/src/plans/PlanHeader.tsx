@@ -53,7 +53,7 @@ export default function PlanHeader({
   onShare,
 }: PlanHeaderProps) {
   const canSync = !isShareMode && !isUserMode && isLoggedIn && Boolean(eventId)
-  const dayOptions = days.length > 1 ? [{ weekday: '', label: '全部' }, ...days] : []
+  const dayOptions = days
 
   return (
     <Stack
@@ -151,7 +151,7 @@ export default function PlanHeader({
                 '&:hover': { bgcolor: 'action.selected' },
               }}
             >
-              {copied ? '已复制' : '分享链接'}
+              {copied ? '已复制' : (isShareMode ? '复制链接' : '分享')}
             </Button>
           )}
         </Stack>

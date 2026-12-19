@@ -105,12 +105,6 @@ export default function PlanSummaryBar({ plan, items }: PlanSummaryBarProps) {
           {buySummary.join(' · ')}
         </Typography>
       </>}
-
-      {!plan.isOwner && (
-        <Typography variant="caption" color="text.secondary" sx={{ ml: { xs: 0, sm: 'auto' } }}>
-          来自 {plan.ownerUsername}
-        </Typography>
-      )}
     </Box>
   )
 }

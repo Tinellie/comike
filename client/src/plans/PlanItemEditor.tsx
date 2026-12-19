@@ -4,7 +4,7 @@ import {
   InputAdornment, Popover, Stack, TextField, Typography, useMediaQuery, useTheme,
 } from '@mui/material'
 import { saveBoothFavorite } from '../booths/api'
-import { updatePlanItem } from './api'
+import { updatePlanItem, updateSharedPlanItem } from './api'
 import type { PlanBoothItem, PlanItemPatch } from './api'
 import { formatBudgetDigits, parseBudgetDigits } from './budget'
 
@@ -12,13 +12,23 @@ const QUICK_BUDGETS = [1000, 2000, 3000, 5000] as const
 
 export interface PlanItemEditorProps {
   planId: string
+  shareToken?: string
+  canEditMemo?: boolean
   item: PlanBoothItem
   anchor: HTMLElement
   onChange: (patch: Partial<PlanBoothItem>) => void
   onClose: () => void
 }
 
-export default function PlanItemEditor({ planId, item, anchor, onChange, onClose }: PlanItemEditorProps) {
+export default function PlanItemEditor({
+  planId,
+  shareToken,
+  canEditMemo = true,
+  item,
+  anchor,
+  onChange,
+  onClose,
+}: PlanItemEditorProps) {
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const [budgetText, setBudgetText] = useState(item.budget ? item.budget.toLocaleString('en-US') : '')
@@ -75,11 +85,11 @@ export default function PlanItemEditor({ planId, item, anchor, onChange, onClose
     const diff = Object.fromEntries(entries) as PlanItemPatch
     lastPlanState.current = { ...lastPlanState.current, ...diff }
     onChange(diff)
-    return enqueue(() => updatePlanItem(planId, item.id, diff))
+    return enqueue(() => shareToken ? updateSharedPlanItem(shareToken, item.id, diff) : updatePlanItem(planId, item.id, diff))
   }
 
   function saveMemo(): Promise<boolean> {
-    if (memo === lastMemo.current) return queue.current
+    if (!canEditMemo || memo === lastMemo.current) return queue.current
     lastMemo.current = memo
     onChange({ memo })
     return enqueue(async () => { await saveBoothFavorite(item.id, { memo }) })
@@ -230,16 +240,18 @@ export default function PlanItemEditor({ planId, item, anchor, onChange, onClose
         </Stack>
       </Stack>
 
-      <TextField
-        label="Memo"
-        size="small"
-        multiline
-        minRows={3}
-        maxRows={8}
-        value={memo}
-        onChange={event => { setMemo(event.target.value); setSaved(false) }}
-        onBlur={() => { void saveMemo() }}
-      />
+      {canEditMemo && (
+        <TextField
+          label="Memo"
+          size="small"
+          multiline
+          minRows={3}
+          maxRows={8}
+          value={memo}
+          onChange={event => { setMemo(event.target.value); setSaved(false) }}
+          onBlur={() => { void saveMemo() }}
+        />
+      )}
 
       {error && <Alert severity="error">{error}</Alert>}
 

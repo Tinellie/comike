@@ -11,7 +11,8 @@ export interface PlanTableRowProps {
   item: PlanBoothItem
   index: number
   total: number
-  canEdit: boolean
+  canEditProgress: boolean
+  canEditItems: boolean
   canReorder?: boolean
   showDay?: boolean
   isDragging: boolean
@@ -35,8 +36,9 @@ export default function PlanTableRow({
   item,
   index,
   total,
-  canEdit,
-  canReorder = canEdit,
+  canEditProgress,
+  canEditItems,
+  canReorder = canEditItems,
   showDay = false,
   isDragging,
   isDropTarget,
@@ -85,7 +87,9 @@ export default function PlanTableRow({
         position: 'relative',
         cursor: 'pointer',
         opacity: isDragging ? 0.35 : (!item.enabled || item.purchased) ? 0.48 : 1,
-        bgcolor: item.enabled && item.purchased ? alpha(theme.palette.success.main, 0.2) : undefined,
+        bgcolor: item.enabled && item.purchased
+          ? alpha(item.purchasedByMe ? theme.palette.success.main : theme.palette.info.main, 0.2)
+          : undefined,
         transition: 'opacity 120ms ease, background-color 120ms ease',
         '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
         ...(isDropTarget && {
@@ -183,7 +187,7 @@ export default function PlanTableRow({
       <TableCell sx={{ alignItems: 'flex-end' }}>
         <InlineBudgetCell
           budget={item.budget}
-          canEdit={canEdit}
+          canEdit={canEditItems}
           align="right"
           onSave={budget => onUpdateItem(item, { budget })}
         />
@@ -193,7 +197,7 @@ export default function PlanTableRow({
       <TableCell>
         <PurchaseMarkers
           item={item}
-          interactive={canEdit}
+          interactive={canEditItems}
           onToggle={field => onUpdateItem(item, { [field]: !item[field] })}
         />
       </TableCell>
@@ -227,7 +231,7 @@ export default function PlanTableRow({
       <TableCell sx={{ alignItems: 'center', px: 0.25 }}>
         <PlanStatusActions
           item={item}
-          canEdit={canEdit}
+          canEdit={canEditProgress}
           onToggleSkip={() => onToggleSkip(item)}
           onTogglePurchased={() => onTogglePurchased(item)}
           onMarkPurchasedUpTo={() => onMarkPurchasedUpTo(index)}
@@ -237,7 +241,7 @@ export default function PlanTableRow({
 
       {/* 列 10：编辑按钮 */}
       <TableCell sx={{ alignItems: 'center', px: 0.25 }}>
-        {canEdit && (
+        {canEditItems && (
           <IconButton
             size="small"
             aria-label={`编辑 ${item.circle_name}`}

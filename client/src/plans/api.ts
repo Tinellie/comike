@@ -1,9 +1,12 @@
 import type { BoothListItem } from '../booths/api'
+import type { PlanSharePermission } from '../hub/api'
 
 export interface PlanBoothItem extends BoothListItem {
   sort_order: number
   enabled: boolean
   purchased: boolean
+  purchasedByUsername: string | null
+  purchasedByMe: boolean
   budget: number | null
   buy_new: boolean
   buy_old: boolean
@@ -24,9 +27,14 @@ export interface PlanData {
   id: string
   eventId: string
   shareToken: string
+  sharePermission: PlanSharePermission | null
+  shareName: string | null
+  canEditProgress: boolean
+  canEditItems: boolean
   ownerUsername: string
   isOwner: boolean
   updatedAt: string
+  defaultWeekday: string
   days: PlanDayOption[]
   items: PlanBoothItem[]
 }
@@ -118,6 +126,32 @@ export async function reorderPlanItems(planId: string, boothIds: string[]): Prom
 
 export async function bulkUpdatePlanPurchased(planId: string, boothIds: string[], purchased: boolean): Promise<void> {
   const response = await fetch(`/api/plans/${encodeURIComponent(planId)}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ boothIds, purchased }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(body?.message ?? `进度保存失败（HTTP ${response.status}）`)
+  }
+}
+
+export async function updateSharedPlanItem(shareToken: string, boothId: string, patch: PlanItemPatch): Promise<void> {
+  const response = await fetch(`/api/plans/share/${encodeURIComponent(shareToken)}/items/${encodeURIComponent(boothId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(body?.message ?? `保存失败（HTTP ${response.status}）`)
+  }
+}
+
+export async function bulkUpdateSharedPlanPurchased(shareToken: string, boothIds: string[], purchased: boolean): Promise<void> {
+  const response = await fetch(`/api/plans/share/${encodeURIComponent(shareToken)}/progress`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ boothIds, purchased }),

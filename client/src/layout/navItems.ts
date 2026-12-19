@@ -1,7 +1,7 @@
 import type { AuthUser } from '../auth/context'
 
 export type NavGroup = 'primary' | 'tools' | 'admin'
-export type NavIconKey = 'home' | 'map' | 'plan'
+export type NavIconKey = 'home' | 'map' | 'plan' | 'hub'
 
 export interface NavItem {
   to: string
@@ -16,6 +16,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/', label: 'Home', access: 'public', group: 'primary', icon: 'home', end: true },
   { to: '/map', label: 'Map', access: 'public', group: 'primary', icon: 'map', end: true },
   { to: '/plan', label: 'Plan', access: 'user', group: 'primary', icon: 'plan', end: false },
+  { to: '/hub', label: 'Hub', access: 'user', group: 'primary', icon: 'hub', end: true },
   { to: '/import', label: 'Import', access: 'user', group: 'tools', end: true },
   { to: '/dashboard', label: 'Dashboard', access: 'admin', group: 'admin', end: true },
   { to: '/crawler', label: 'Crawler', access: 'admin', group: 'admin', end: true },

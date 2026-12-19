@@ -27,7 +27,8 @@ export interface PlanCardProps {
   item: PlanBoothItem
   index: number
   total: number
-  canEdit: boolean
+  canEditProgress: boolean
+  canEditItems: boolean
   canReorder?: boolean
   showDay?: boolean
   onSelectBooth: (item: PlanBoothItem) => void
@@ -44,8 +45,9 @@ export default function PlanCard({
   item,
   index,
   total,
-  canEdit,
-  canReorder = canEdit,
+  canEditProgress,
+  canEditItems,
+  canReorder = canEditItems,
   showDay = false,
   onSelectBooth,
   onUpdateItem,
@@ -72,7 +74,7 @@ export default function PlanCard({
         borderColor: 'divider',
         overflow: 'hidden',
         bgcolor: item.enabled && item.purchased
-          ? alpha(theme.palette.success.main, 0.2)
+          ? alpha(item.purchasedByMe ? theme.palette.success.main : theme.palette.info.main, 0.2)
           : 'background.paper',
         opacity: !item.enabled || item.purchased ? 0.48 : 1,
         cursor: 'pointer',
@@ -115,11 +117,11 @@ export default function PlanCard({
           <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <InlineBudgetCell
               budget={item.budget}
-              canEdit={canEdit}
+              canEdit={canEditItems}
               align="right"
               onSave={budget => onUpdateItem(item, { budget })}
             />
-            {canEdit && (
+            {canEditItems && (
               <IconButton
                 size="small"
                 aria-label={`编辑 ${item.circle_name}`}
@@ -174,7 +176,7 @@ export default function PlanCard({
             <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.75, mt: 0.25 }}>
               <PurchaseMarkers
                 item={item}
-                interactive={canEdit}
+                interactive={canEditItems}
                 onToggle={field => onUpdateItem(item, { [field]: !item[field] })}
               />
               <BoothLinks booth={item} only={['twitter']} size={28} />
@@ -242,7 +244,7 @@ export default function PlanCard({
 
           <PlanStatusActions
             item={item}
-            canEdit={canEdit}
+            canEdit={canEditProgress}
             spacing={0.75}
             onToggleSkip={() => onToggleSkip(item)}
             onTogglePurchased={() => onTogglePurchased(item)}
