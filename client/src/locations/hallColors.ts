@@ -20,3 +20,17 @@ export function hallColor(hallName: string): string | null {
   }
   return null
 }
+
+function hallDirectionRank(hallName: string): number {
+  const trimmed = hallName.trim()
+  const index = HALL_DIRECTION_COLORS.findIndex(
+    entry => trimmed.startsWith(entry.prefix) || trimmed.startsWith(entry.code),
+  )
+  return index === -1 ? HALL_DIRECTION_COLORS.length : index
+}
+
+export function compareHallNames(a: string, b: string): number {
+  const rankDiff = hallDirectionRank(a) - hallDirectionRank(b)
+  if (rankDiff !== 0) return rankDiff
+  return a.localeCompare(b, 'ja', { numeric: true })
+}

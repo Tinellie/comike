@@ -1,7 +1,7 @@
 import { alpha, Box, Button, Stack, Typography } from '@mui/material'
 import DaySlider from '../../../locations/DaySlider'
 import type { DayOption } from '../../../locations/DaySlider'
-import { hallColor } from '../../../locations/hallColors'
+import { compareHallNames, hallColor } from '../../../locations/hallColors'
 
 export interface LocationFilterPanelProps {
   daysOptions: readonly DayOption[]
@@ -53,7 +53,7 @@ export default function LocationFilterPanel({
         </Stack>
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-          {hallOptions.map(hall => {
+          {[...hallOptions].sort(compareHallNames).map(hall => {
             const active = allHallsSelected || halls.includes(hall)
             const tint = hallColor(hall)
             return (

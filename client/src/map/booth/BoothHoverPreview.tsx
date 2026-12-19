@@ -7,6 +7,7 @@ import LocationText from '../../locations/LocationText'
 import { useLocationSettings } from '../../locations/context'
 import type { MapBoothLocation } from '../../booths/api'
 import type { MapBoothHit } from '../ComiketMapLayer'
+import { mapSurfaceSx } from '../ui/tokens'
 
 export interface BoothHoverHandle {
   move: (x: number, y: number) => void
@@ -55,15 +56,31 @@ export default function BoothHoverPreview({ hit, colour, load, ref }: Props) {
       { name: 'flip', enabled: false },
       { name: 'preventOverflow', enabled: false },
     ]} sx={{ zIndex: theme => theme.zIndex.tooltip, pointerEvents: 'none' }}>
-    <Paper elevation={6} sx={{
-      position: 'relative', width: 168, maxWidth: 'calc(100vw - 16px)', boxSizing: 'border-box',
-      p: 0.5, borderRadius: 2, textAlign: 'center',
-      ...(colour && { borderTop: `4px solid ${colour}` }),
+    <Paper elevation={0} sx={theme => ({
+      ...mapSurfaceSx(theme),
+      position: 'relative',
+      width: 176,
+      maxWidth: 'calc(100vw - 16px)',
+      boxSizing: 'border-box',
+      p: 1,
+      borderRadius: 2.5,
+      textAlign: 'center',
+      ...(colour && { borderTop: `3px solid ${colour}` }),
       '&::after': {
-        content: '""', position: 'absolute', bottom: -7, left: '50%', ml: '-7px',
-        width: 14, height: 14, bgcolor: 'background.paper', transform: 'rotate(45deg)',
+        content: '""',
+        position: 'absolute',
+        bottom: -6,
+        left: '50%',
+        ml: '-6px',
+        width: 12,
+        height: 12,
+        bgcolor: 'background.paper',
+        borderRight: '1px solid',
+        borderBottom: '1px solid',
+        borderColor: 'divider',
+        transform: 'rotate(45deg)',
       },
-    }}>
+    })}>
       {current?.error && <>
         <Typography variant="body2" color="error">{current.error}</Typography>
         <Typography variant="caption" color="text.secondary">移开鼠标后重新悬浮可重试</Typography>

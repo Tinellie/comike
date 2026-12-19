@@ -1,16 +1,24 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
-import { Alert, Box, Button, Checkbox, LinearProgress, Slider, Typography } from '@mui/material'
+import { Box, Typography } from '@mui/material'
 import { dragRotation, projectCoordinate } from './viewport'
 import type { Point } from './viewport'
 import { worldImageryService } from './satelliteImagery'
 import { BasemapRenderer } from './BasemapRenderer'
 import type { BasemapData, BasemapLayer, BasemapStyle, MapPointer } from './BasemapRenderer'
 import { mapRotationFromOrientation, smoothMapRotation } from './deviceHeading'
-import MapSwitch from '../ui/MapSwitch'
+import { BasemapQuickTools, BasemapSatelliteControl } from './BasemapControls'
+import type { BasemapControlsProps } from './BasemapControls'
+import { mapPillSx } from '../ui/tokens'
 import { recordActivity } from '../../activity'
 
 const defaultRotation = 34
+
+export interface OsmBasemapRenderArgs {
+  quickTools: ReactNode
+  satelliteControl: ReactNode
+  controls: ReactNode
+}
 
 interface Props {
   data: BasemapData
@@ -18,7 +26,7 @@ interface Props {
   attachLayer?: (map: BasemapRenderer) => BasemapLayer
   onError?: (message: string) => void
   onContextMenu?: MouseEventHandler<HTMLCanvasElement>
-  children?: (controls: ReactNode) => ReactNode
+  children?: (controls: ReactNode, parts: OsmBasemapRenderArgs) => ReactNode
 }
 
 export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onContextMenu, children }: Props) {
@@ -360,51 +368,96 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
     }
   }, [data, mapStyle, attachLayer])
 
-  const controls = <>
-    <MapSwitch label="卫星底图" checked={satelliteVisible}
-      onChange={checked => { setSatelliteVisible(checked); setSatelliteError(false); recordActivity('地图设置', `卫星底图 ${checked ? '开启' : '关闭'}`) }} />
-    {satelliteVisible && satelliteError && <Alert severity="warning">部分卫星瓦片加载失败
-      <Button size="small" onClick={() => mapRef.current?.retrySatellite()}>重试</Button>
-    </Alert>}
-    <MapSwitch label="定位" checked={locationEnabled}
-      onChange={checked => { setLocationPoint(null); setLocationError(null); setLocationEnabled(checked); recordActivity('地图设置', `定位 ${checked ? '开启' : '关闭'}`) }} />
-    {locationEnabled && !locationPoint && !locationWarning && <LinearProgress aria-label="正在定位" />}
-    {locationEnabled && locationWarning && <Alert severity="warning">
-      {locationWarning}
-      {!locationUnavailable && <Button size="small"
-        onClick={() => { setLocationError(null); setLocationAttempt(value => value + 1) }}>重试定位</Button>}
-    </Alert>}
-    <Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Typography variant="body2">rotation</Typography>
-        <Checkbox size="small" checked={directionState !== 'off'}
-          slotProps={{ input: { 'aria-label': '对齐设备方向' } }}
-          onChange={(_, checked) => { void changeDirection(checked); recordActivity('地图设置', `对齐设备方向 ${checked ? '开启' : '关闭'}`) }} />
-      </Box>
-      <Slider size="small" aria-label="rotation" value={rotation} min={-180} max={180}
-        disabled={directionState !== 'off'}
-        step={1} valueLabelDisplay="auto" valueLabelFormat={value => `${Math.round(value)}°`}
-        onChange={(_, value) => {
-          if (typeof value === 'number') setRotation(mapRef.current?.setRotation(value) ?? value)
-        }} onChangeCommitted={(_, value) => { if (typeof value === 'number') recordActivity('地图设置', `旋转 ${value} 度`) }} />
-      <Button size="small" onClick={() => {
-        void changeDirection(false)
-        setRotation(mapRef.current?.setRotation(defaultRotation) ?? defaultRotation)
-        recordActivity('地图设置', '重置旋转')
-      }}>重置</Button>
-      {directionError && <Alert severity="warning">{directionError}</Alert>}
-    </Box>
-  </>
+  const basemapProps: BasemapControlsProps = {
+    satelliteVisible,
+    satelliteError,
+    onSatelliteChange: checked => {
+      setSatelliteVisible(checked)
+      setSatelliteError(false)
+      recordActivity('地图设置', `卫星底图 ${checked ? '开启' : '关闭'}`)
+    },
+    onRetrySatellite: () => mapRef.current?.retrySatellite(),
+    locationEnabled,
+    locationLoading: locationEnabled && !locationPoint && !locationWarning,
+    locationWarning,
+    canRetryLocation: !locationUnavailable,
+    onLocationChange: checked => {
+      setLocationPoint(null)
+      setLocationError(null)
+      setLocationEnabled(checked)
+      recordActivity('地图设置', `定位 ${checked ? '开启' : '关闭'}`)
+    },
+    onRetryLocation: () => {
+      setLocationError(null)
+      setLocationAttempt(value => value + 1)
+    },
+    rotation,
+    directionActive: directionState !== 'off',
+    directionError,
+    onDirectionChange: checked => {
+      void changeDirection(checked)
+      recordActivity('地图设置', `对齐设备方向 ${checked ? '开启' : '关闭'}`)
+    },
+    onRotationChange: value => {
+      setRotation(mapRef.current?.setRotation(value) ?? value)
+    },
+    onRotationCommit: value => {
+      recordActivity('地图设置', `旋转 ${value} 度`)
+    },
+    onResetRotation: () => {
+      void changeDirection(false)
+      setRotation(mapRef.current?.setRotation(defaultRotation) ?? defaultRotation)
+      recordActivity('地图设置', '重置旋转')
+    },
+  }
+
+  const satelliteControl = (
+    <BasemapSatelliteControl
+      satelliteVisible={basemapProps.satelliteVisible}
+      satelliteError={basemapProps.satelliteError}
+      onSatelliteChange={basemapProps.onSatelliteChange}
+      onRetrySatellite={basemapProps.onRetrySatellite}
+    />
+  )
+
+  const quickTools = (
+    <BasemapQuickTools
+      locationEnabled={basemapProps.locationEnabled}
+      locationLoading={basemapProps.locationLoading}
+      locationWarning={basemapProps.locationWarning}
+      canRetryLocation={basemapProps.canRetryLocation}
+      onLocationChange={basemapProps.onLocationChange}
+      onRetryLocation={basemapProps.onRetryLocation}
+      rotation={basemapProps.rotation}
+      directionActive={basemapProps.directionActive}
+      directionError={basemapProps.directionError}
+      onDirectionChange={basemapProps.onDirectionChange}
+      onRotationChange={basemapProps.onRotationChange}
+      onRotationCommit={basemapProps.onRotationCommit}
+      onResetRotation={basemapProps.onResetRotation}
+    />
+  )
+
+  const controls = <>{satelliteControl}{quickTools}</>
 
   return <Box sx={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
     <canvas ref={canvasRef} tabIndex={0} onContextMenu={onContextMenu}
       aria-label="OSM 地图，可拖动、滚轮或双指缩放、Alt 拖动或双指旋转，也可用方向键和加减键操作"
       style={{ display: 'block', width: '100%', height: '100%', cursor: 'grab', touchAction: 'none' }} />
-    {children ? children(controls) : <Box sx={{
+    {children ? children(controls, { quickTools, satelliteControl, controls }) : <Box sx={{
       position: 'absolute', right: 16, top: 16, bgcolor: 'background.paper', width: 180, p: 1.5,
     }}>{controls}</Box>}
-    <Box sx={{ position: 'absolute', right: 16, bottom: 8, bgcolor: 'rgba(255,255,255,0.9)', px: 0.5 }}>
-      <Typography variant="caption">
+    <Box sx={theme => ({
+      position: 'absolute',
+      right: 16,
+      bottom: 8,
+      ...mapPillSx(theme),
+      borderRadius: 1.5,
+      px: 1,
+      py: 0.25,
+      '& a': { color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } },
+    })}>
+      <Typography variant="caption" sx={{ fontSize: '0.7rem', color: 'text.secondary' }}>
         © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>
         {satelliteVisible && <> · 影像：<a href={worldImageryService} target="_blank" rel="noreferrer">
           Esri</a>、Vantor、Earthstar Geographics、GIS User Community</>}
