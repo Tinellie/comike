@@ -7,6 +7,7 @@ import { recordActivity } from '../activity'
 import ActivityWidget from './ActivityWidget'
 import MobileBottomNav from './MobileBottomNav'
 import { visibleNavItems } from './navItems'
+import ScrollToTopButton from './ScrollToTopButton'
 import TopNavBar from './TopNavBar'
 
 const TwitterWarning = lazy(() => import('../social/TwitterWarning'))
@@ -25,16 +26,52 @@ export default function AppLayout() {
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
   const [mapChromeHidden, setMapChromeHidden] = useState(false)
+  const [scrollState, setScrollState] = useState<{ pathname: string; navHidden: boolean; showTop: boolean }>({
+    pathname,
+    navHidden: false,
+    showTop: false,
+  })
 
   const { primary, tools, admin } = useMemo(() => visibleNavItems(user), [user])
   const isMapPage = pathname === '/map'
   const chromeHidden = isMapPage && mapChromeHidden
+  const scrollNavHidden = !isMapPage && scrollState.pathname === pathname && scrollState.navHidden
+  const showScrollTop = !isMapPage && scrollState.pathname === pathname && scrollState.showTop
   const hideChrome = useCallback(() => setMapChromeHidden(true), [])
   const showChrome = useCallback(() => setMapChromeHidden(false), [])
   const outletContext = useMemo<AppLayoutOutletContext>(
     () => ({ chromeHidden, hideChrome, showChrome }),
     [chromeHidden, hideChrome, showChrome],
   )
+
+  useEffect(() => {
+    if (isMapPage) return
+    let lastY = window.scrollY
+    function onScroll() {
+      const y = window.scrollY
+      const showTop = y > 280
+      const delta = y - lastY
+      setScrollState(previous => {
+        let navHidden = previous.pathname === pathname ? previous.navHidden : false
+        if (y <= 56) {
+          navHidden = false
+        } else if (delta > 10 && y > 80) {
+          navHidden = true
+        } else if (delta < -10) {
+          navHidden = false
+        }
+        if (previous.pathname === pathname && previous.navHidden === navHidden && previous.showTop === showTop) {
+          return previous
+        }
+        return { pathname, navHidden, showTop }
+      })
+      if (Math.abs(delta) > 10 || y <= 56) {
+        lastY = y
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [isMapPage, pathname])
 
   useEffect(() => {
     if (loading || previous.current === pathname) return
@@ -66,7 +103,7 @@ export default function AppLayout() {
         adminItems={admin}
         onSignOut={() => { void signOut() }}
         floating={isMapPage}
-        hidden={chromeHidden}
+        hidden={isMapPage ? chromeHidden : scrollNavHidden}
       />
 
       {error && (
@@ -95,6 +132,7 @@ export default function AppLayout() {
       </Box>
 
       <MobileBottomNav items={primary} hidden={chromeHidden} />
+      <ScrollToTopButton visible={showScrollTop} />
 
       {user?.isAdmin && (
         <Suspense fallback={null}>
