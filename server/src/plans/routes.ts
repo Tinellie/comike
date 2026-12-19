@@ -13,7 +13,7 @@ const VALID_ID = /^[a-zA-Z0-9_-]{1,36}$/
 function parsePlanItemPatch(body: unknown): PlanItemPatch | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
   const rec = body as Record<string, unknown>
-  const allowed = new Set(['enabled', 'budget', 'buy_new', 'buy_old', 'buy_old_count', 'buy_set', 'buy_other', 'buy_other_text'])
+  const allowed = new Set(['enabled', 'purchased', 'budget', 'buy_new', 'buy_old', 'buy_old_count', 'buy_set', 'buy_other', 'buy_other_text'])
   const keys = Object.keys(rec)
   if (!keys.length || keys.some(k => !allowed.has(k))) return null
 
@@ -21,6 +21,10 @@ function parsePlanItemPatch(body: unknown): PlanItemPatch | null {
   if ('enabled' in rec) {
     if (typeof rec.enabled !== 'boolean') return null
     patch.enabled = rec.enabled
+  }
+  if ('purchased' in rec) {
+    if (typeof rec.purchased !== 'boolean') return null
+    patch.purchased = rec.purchased
   }
   if ('budget' in rec) {
     if (rec.budget !== null && (typeof rec.budget !== 'number' || !Number.isInteger(rec.budget) || rec.budget < 0 || rec.budget > 10_000_000)) return null
@@ -157,6 +161,26 @@ export function planRouter(
       const updated = await store.updateItem(user.id, planId, boothId, patch)
       if (!updated) {
         res.status(404).json({ message: '未找到对应的 Plan 摊位' }); return
+      }
+      res.status(204).end()
+    } catch (error) { next(error) }
+  })
+
+  router.post('/:planId/progress', auth.requireUser, originCheck, async (req, res, next) => {
+    try {
+      const planId = String(req.params.planId ?? '')
+      if (!VALID_ID.test(planId)) {
+        res.status(400).json({ message: 'Plan ID 无效' }); return
+      }
+      const body = req.body as { boothIds?: unknown; purchased?: unknown } | null
+      if (!body || typeof body.purchased !== 'boolean'
+        || !Array.isArray(body.boothIds) || !body.boothIds.every(id => typeof id === 'string' && VALID_ID.test(id))) {
+        res.status(400).json({ message: '进度更新参数无效' }); return
+      }
+      const user = auth.userFor(req)
+      const updated = await store.bulkSetPurchased(user.id, planId, body.boothIds, body.purchased)
+      if (!updated) {
+        res.status(404).json({ message: '未找到对应的 Plan' }); return
       }
       res.status(204).end()
     } catch (error) { next(error) }
