@@ -449,6 +449,8 @@ export class TwitterToolkit {
         : response.status === 403 ? new TwitterAccessError('TwitterAPI.io 访问被拒绝（HTTP 403），请检查账号权限')
         : response.status === 429 ? new TwitterAccessError('TwitterAPI.io 请求受限流（HTTP 429），请稍后重试')
         : response.status === 404 ? new TwitterAccessError('TwitterAPI.io 搜索接口不可用（HTTP 404），本轮检测已停止，请稍后重试')
+        : response.status === 410 && errorRecord(errorBody)?.code === 'service_discontinued'
+          ? new TwitterAccessError('TwitterAPI.io 已永久停服（HTTP 410），请检查数据源配置')
         : new Error(`TwitterAPI.io 请求失败（HTTP ${response.status}）`)
       recordActivityError(err, {
         status: response.status,

@@ -275,6 +275,12 @@ test('品書 search failures, invalid pages and safety limits never become empty
   })
   const signal = new AbortController().signal
   await assert.rejects(source.shinagaki('artist', '11', signal), /ECONNRESET/)
+  handler = () => Response.json({ code: 'service_discontinued' }, { status: 410 })
+  await assert.rejects(source.shinagaki('artist', '11', signal),
+    error => error instanceof TwitterAccessError && /410/.test(error.message) && /停服/.test(error.message))
+  handler = () => Response.json({ code: 'resource_gone' }, { status: 410 })
+  await assert.rejects(source.shinagaki('artist', '11', signal),
+    error => error instanceof Error && !(error instanceof TwitterAccessError) && /410/.test(error.message))
   const controller = new AbortController()
   controller.abort()
   await assert.rejects(source.shinagaki('artist', '11', controller.signal), { name: 'AbortError' })
