@@ -488,6 +488,7 @@ test('batch and detail share in-flight shinagaki checks and batch counts skipped
   for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(service.status('owner').status, 'succeeded')
   assert.equal(service.status('owner').skipped, 0)
+  assert.deepEqual(service.status('owner').items, [{ boothId: '1', username: 'artist', status: 'succeeded', message: null }])
   assert.deepEqual(periods, ['latest', 'c108'])
 
   // Running batch again immediately skips the booth without upstream calls
@@ -496,7 +497,71 @@ test('batch and detail share in-flight shinagaki checks and batch counts skipped
   for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(service.status('owner').status, 'succeeded')
   assert.equal(service.status('owner').skipped, 1)
+  assert.equal(service.status('owner').items[0]?.status, 'skipped')
   assert.deepEqual(periods, [])
+})
+
+test('cancelling a shinagaki batch aborts its work and leaves later booths unstarted', async t => {
+  const { root, store, source, listStore } = await fixture(t)
+  store.row.numberId = '11'
+  store.shinagakiFavorites = async () => ['1', '2']
+  let entered!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  let aborted = false
+  source.large = async () => ({ body: png, extension: 'png' })
+  source.shinagaki = async (_username, _id, signal) => {
+    entered()
+    await new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { aborted = true; reject(signal.reason) }, { once: true })
+    })
+    return []
+  }
+  const service = new ShinagakiService(store, source, new PixivStorage(root, 'shinagaki'), listStore)
+  t.after(() => service.close())
+  service.start('owner')
+  await started
+  assert.equal(service.status('owner').items[0]?.status, 'running')
+  assert.throws(() => service.cancel('other'), /没有正在执行/)
+  service.cancel('owner')
+  for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  const result = service.status('owner')
+  assert.equal(result.status, 'cancelled')
+  assert.equal(result.completed, 0)
+  assert.deepEqual(result.items.map(item => item.status), ['cancelled', 'cancelled'])
+  assert.equal(aborted, true)
+  assert.equal(await listStore.read('shinagaki-new', '11'), null)
+  assert.throws(() => service.cancel('owner'), /没有正在执行/)
+  source.shinagaki = async () => []
+  service.start('owner')
+  for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(service.status('owner').status, 'succeeded')
+})
+
+test('cancelling a batch does not abort a shared detail refresh', async t => {
+  const { root, store, source, listStore } = await fixture(t)
+  store.row.numberId = '11'
+  let release!: () => void, entered!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const started = new Promise<void>(resolve => { entered = resolve })
+  let signal!: AbortSignal
+  source.large = async () => ({ body: png, extension: 'png' })
+  source.shinagaki = async (_username, _id, current, period) => {
+    if (period === 'latest') { signal = current; entered(); await gate; current.throwIfAborted() }
+    return []
+  }
+  const service = new ShinagakiService(store, source, new PixivStorage(root, 'shinagaki'), listStore)
+  t.after(() => { release(); return service.close() })
+  service.start('owner')
+  await started
+  const detail = service.gallery('owner', '1', true)
+  // Give the detail request time to join the existing refresh.
+  await new Promise(resolve => setTimeout(resolve, 20))
+  service.cancel('owner')
+  for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(service.status('owner').status, 'cancelled')
+  assert.equal(signal.aborted, false)
+  release()
+  assert.ok(await detail)
 })
 
 test('品書 batch deduplicates accounts by username and numeric ID', () => {
@@ -557,6 +622,9 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(failed.status, 'failed')
   assert.equal(failed.completed, 1)
   assert.equal(failed.failed, 1)
+  assert.equal(failed.items[0]?.status, 'failed')
+  assert.match(failed.items[0]?.message ?? '', /429/)
+  assert.equal(failed.items[1]?.status, 'pending')
   assert.match(failed.message!, /429/)
   assert.equal(calls, 1)
   assert.deepEqual(warnings, [['Shinagaki batch failed:', 'Twitter HTTP 429']])
@@ -595,10 +663,12 @@ test('品書 routes require authentication and a favorite and enforce same-origi
   assert.equal((await fetch(`${base}/shinagaki/booths/1`)).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/indicators`)).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST' })).status, 401)
+  assert.equal((await fetch(`${base}/shinagaki/cancel`, { method: 'POST' })).status, 401)
   assert.equal((await fetch(`${base}/shinagaki/history/clear`, { method: 'POST' })).status, 401)
   store.shinagakiIndicators = async userId => userId === 'owner' ? { '1': { status: 'latest', count: 2 } } : {}
   assert.deepEqual(await (await fetch(`${base}/shinagaki/indicators`, { headers })).json(), { '1': { status: 'latest', count: 2 } })
   assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
+  assert.equal((await fetch(`${base}/shinagaki/cancel`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
   assert.equal((await fetch(`${base}/shinagaki/history/clear`, { method: 'POST', headers: { ...headers, Origin: 'https://other.invalid' } })).status, 403)
   assert.equal((await fetch(`${base}/shinagaki/history/clear`, {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ all: true }),
@@ -635,6 +705,22 @@ test('品書 routes require authentication and a favorite and enforce same-origi
   assert.match((await unavailable.json()).message, /搜索暂不可用.*HTTP 404/)
   assert.deepEqual(warnings, [['Twitter image request failed:', 'Twitter 搜索暂不可用（HTTP 404）']])
   assert.deepEqual(errors, [])
+  let entered!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  source.shinagaki = async (_username, _id, signal) => {
+    entered()
+    await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    return []
+  }
+  assert.equal((await fetch(`${base}/shinagaki/start`, { method: 'POST', headers })).status, 202)
+  await started
+  assert.equal((await fetch(`${base}/shinagaki/cancel`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: 'other' }),
+  })).status, 400)
+  const cancelled = await fetch(`${base}/shinagaki/cancel`, { method: 'POST', headers })
+  assert.equal(cancelled.status, 202)
+  for (let i = 0; i < 100 && shinagaki.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(shinagaki.status('owner').status, 'cancelled')
 })
 
 test('Twitter previews request large photos and video covers without changing thumbnail downloads', async () => {

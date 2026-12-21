@@ -56,6 +56,15 @@ export function twitterRouter(service: TwitterService, userFor: (request: Reques
     service.shinagaki.start(userFor(req).id)
     res.status(202).json(service.shinagaki.status(userFor(req).id))
   })
+  router.post('/shinagaki/cancel', (req, res) => {
+    if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
+    const body: unknown = req.body
+    if (Object.keys(req.query).length || (body !== undefined
+      && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length))) {
+      res.status(400).json({ message: '品书取消参数无效' }); return
+    }
+    res.status(202).json(service.shinagaki.cancel(userFor(req).id))
+  })
   router.post('/shinagaki/history/clear', async (req, res) => {
     if (!service.shinagaki) { res.status(503).json({ message: '品书服务不可用' }); return }
     const body: unknown = req.body

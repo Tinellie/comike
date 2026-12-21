@@ -16,10 +16,17 @@ const IMAGE_DOWNLOAD_CONCURRENCY = 4
 
 const providers = { c108: 'shinagaki-v2', latest: 'shinagaki-new' } as const
 
+interface PendingRefresh {
+  task: Promise<boolean>
+  controller: AbortController
+  waiters: number
+}
+
 export class ShinagakiService {
   private readonly controller = new AbortController()
-  private readonly pending = new Map<string, Promise<boolean>>()
-  private readonly jobs = new Map<string, { state: ShinagakiJobStatus; task: Promise<void> }>()
+  private readonly pending = new Map<string, PendingRefresh>()
+  private readonly refreshTasks = new Set<Promise<boolean>>()
+  private readonly jobs = new Map<string, { state: ShinagakiJobStatus; task: Promise<void>; controller: AbortController }>()
   private active = false
   private readonly store: TwitterStore
   private readonly source: TwitterSource
@@ -108,14 +115,17 @@ export class ShinagakiService {
     return this.manifest(numberId, username, { c108, latest })
   }
 
-  private async crawlBooth(userId: string, boothId: string, periods: readonly ShinagakiPeriod[]): Promise<boolean> {
+  private async crawlBooth(userId: string, boothId: string, periods: readonly ShinagakiPeriod[], signal: AbortSignal, item: ShinagakiJobItem): Promise<boolean> {
     let booth = await this.booth(userId, boothId)
+    signal.throwIfAborted()
     if (!booth?.username) return false
     const username = booth.username
+    item.username = username
     if (!/^[a-zA-Z0-9_]{1,15}$/.test(username)) throw new Error('Twitter 用户名无效')
     let numberId = booth.numberId
     if (!numberId) {
-      numberId = await this.source.resolve(username, this.controller.signal)
+      numberId = await this.source.resolve(username, signal)
+      signal.throwIfAborted()
       await this.store.resolve(username, numberId)
       booth = await this.booth(userId, boothId)
       if (booth?.numberId !== numberId || booth.username?.toLowerCase() !== username.toLowerCase()) {
@@ -123,11 +133,31 @@ export class ShinagakiService {
       }
     }
     if (!validPixivId(numberId)) throw new Error('Twitter 数字 ID 无效')
-    return this.refresh(boothId, username, numberId, periods, booth.shinagakiUpdatedAt)
+    return this.refresh(boothId, username, numberId, periods, booth.shinagakiUpdatedAt, signal)
+  }
+
+  private async waitForRefresh(entry: PendingRefresh, signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted()
+    entry.waiters++
+    let onAbort: (() => void) | undefined
+    try {
+      return await Promise.race([
+        entry.task,
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(signal.reason)
+          signal.addEventListener('abort', onAbort, { once: true })
+          if (signal.aborted) onAbort()
+        }),
+      ])
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort)
+      if (--entry.waiters === 0) entry.controller.abort()
+    }
   }
 
   private async refresh(
     boothId: string, username: string, numberId: string, periods: readonly ShinagakiPeriod[], latestUpdatedAt: Date | null,
+    signal: AbortSignal = this.controller.signal,
   ): Promise<boolean> {
     const activePeriods: readonly ShinagakiPeriod[] = this.classifier && this.source.shinagakiCandidates
       ? ['latest']
@@ -136,17 +166,28 @@ export class ShinagakiService {
     let checked = false
     for (const period of activePeriods) {
       try {
+        signal.throwIfAborted()
         const key = `${numberId}:${period}`
-        const existing = this.pending.get(key)
-        if (existing) {
-          if (await existing) checked = true
-        } else {
-          const task = this.refreshPeriod(boothId, username, numberId, period, latestUpdatedAt)
-          this.pending.set(key, task)
-          try { if (await task) checked = true } finally { this.pending.delete(key) }
+        let entry = this.pending.get(key)
+        if (!entry || entry.controller.signal.aborted) {
+          const controller = new AbortController()
+          const task = this.refreshPeriod(boothId, username, numberId, period, latestUpdatedAt,
+            AbortSignal.any([this.controller.signal, controller.signal]))
+          this.refreshTasks.add(task)
+          entry = { task, controller, waiters: 0 }
+          this.pending.set(key, entry)
+          const current = entry
+          void task.then(() => {
+            this.refreshTasks.delete(task)
+            if (this.pending.get(key) === current) this.pending.delete(key)
+          }, () => {
+            this.refreshTasks.delete(task)
+            if (this.pending.get(key) === current) this.pending.delete(key)
+          })
         }
+        if (await this.waitForRefresh(entry, signal)) checked = true
       } catch (error) {
-        if (error instanceof TwitterAccessError || this.controller.signal.aborted) throw error
+        if (error instanceof TwitterAccessError || signal.aborted) throw error
         failures.push(error)
       }
     }
@@ -157,6 +198,7 @@ export class ShinagakiService {
 
   private async refreshPeriod(
     boothId: string, username: string, numberId: string, period: ShinagakiPeriod, latestUpdatedAt: Date | null,
+    signal: AbortSignal,
   ): Promise<boolean> {
     const provider = providers[period]
     const currentCache = await this.lists.read(provider, numberId)
@@ -172,6 +214,7 @@ export class ShinagakiService {
         ? latestUpdatedAt !== null && now - latestUpdatedAt.getTime() <= SHINAGAKI_LATEST_INTERVAL
         : await this.store.hasShinagakiHistoryCheck(numberId, period))
     const files = await this.storage.list(numberId)
+    signal.throwIfAborted()
     const missingFiles = (cached?.images ?? []).some(image => !files.some(file => file.id === image.id))
     if (skipSearch && !missingFiles) {
       if (period === 'c108' && !currentCache && cached && hasImages) {
@@ -189,7 +232,7 @@ export class ShinagakiService {
     let fetchedList: ListImage[] = []
     if (!skipSearch) {
       if (useFiveYearAi && this.classifier && this.source.shinagakiCandidates) {
-        const candidates = await this.source.shinagakiCandidates(username, numberId, this.controller.signal, summary, nowDate, sinceDate)
+        const candidates = await this.source.shinagakiCandidates(username, numberId, signal, summary, nowDate, sinceDate)
         const existingTweetIds = new Set(
           (currentCache?.images ?? []).flatMap(img => img.tweetId ? [img.tweetId] : []),
         )
@@ -197,7 +240,7 @@ export class ShinagakiService {
           ? candidates.filter(candidate => !existingTweetIds.has(candidate.tweetId))
           : candidates
         const classified = freshCandidates.length
-          ? await this.classifier.classify(username, freshCandidates, this.controller.signal)
+          ? await this.classifier.classify(username, freshCandidates, signal)
           : []
         const seenImageIds = new Set<string>()
         for (const item of classified) {
@@ -219,7 +262,7 @@ export class ShinagakiService {
           if (fetchedList.length >= 80) break
         }
       } else {
-        const fetched = await this.source.shinagaki(username, numberId, this.controller.signal, period, summary)
+        const fetched = await this.source.shinagaki(username, numberId, signal, period, summary)
         fetchedList = fetched.map(image => ({
           id: image.id,
           url: image.url,
@@ -256,15 +299,18 @@ export class ShinagakiService {
     try {
       const missingImages = images.filter(image => !files.some(file => file.id === image.id))
       let downloadCursor = 0
-      await Promise.all(Array.from({ length: Math.min(IMAGE_DOWNLOAD_CONCURRENCY, missingImages.length) }, async () => {
+      const downloads = await Promise.allSettled(Array.from({ length: Math.min(IMAGE_DOWNLOAD_CONCURRENCY, missingImages.length) }, async () => {
         while (downloadCursor < missingImages.length) {
-          this.controller.signal.throwIfAborted()
+          signal.throwIfAborted()
           const image = missingImages[downloadCursor++]!
-          const data = await fetchLarge(image.url, this.controller.signal)
+          const data = await fetchLarge(image.url, signal)
           staged.push(await this.storage.stage(numberId, image.id, data.body, data.extension))
         }
       }))
+      const failedDownload = downloads.find(result => result.status === 'rejected')
+      if (failedDownload?.status === 'rejected') throw failedDownload.reason
       const current = await this.store.booth(boothId)
+      signal.throwIfAborted()
       if (!current || current.numberId !== numberId || current.username?.toLowerCase() !== username.toLowerCase()) {
         throw new Error('社团 Twitter 账号已变更，请重试')
       }
@@ -287,30 +333,39 @@ export class ShinagakiService {
   indicators(userId: string, eventId?: string) { return this.store.shinagakiIndicators(userId, eventId) }
 
   status(userId: string) {
-    return { ...(this.jobs.get(userId)?.state ?? idle()), busy: this.active }
+    const job = this.jobs.get(userId)
+    return { ...(job?.state ?? idle()), busy: this.active, cancelling: Boolean(job?.state.status === 'running' && job.controller.signal.aborted) }
   }
 
   start(userId: string) {
     if (this.active || this.controller.signal.aborted) throw new PixivConflictError('品书爬取正在执行或服务正在关闭')
-    const job: { state: ShinagakiJobStatus; task: Promise<void> } = { state: { ...idle(), status: 'running' }, task: Promise.resolve() }
+    const job = { state: { ...idle(), status: 'running' } as ShinagakiJobStatus, task: Promise.resolve(), controller: new AbortController() }
+    const signal = AbortSignal.any([this.controller.signal, job.controller.signal])
     this.jobs.set(userId, job)
     this.active = true
     job.task = trackActivityTask((async () => {
       try {
         const ids = await this.store.shinagakiFavorites(userId)
         job.state.total = ids.length
+        job.state.items = ids.map(boothId => ({ boothId, username: null, status: 'pending', message: null }))
+        signal.throwIfAborted()
         const batchConcurrency = this.classifier && this.source.shinagakiCandidates ? SHINAGAKI_BATCH_CONCURRENCY : 1
         let cursor = 0
         let fatalError: unknown = null
         await Promise.all(Array.from({ length: Math.min(batchConcurrency, ids.length) }, async () => {
-          while (cursor < ids.length && !fatalError) {
-            this.controller.signal.throwIfAborted()
+          while (cursor < ids.length && !fatalError && !signal.aborted) {
             const id = ids[cursor++]!
+            const item = job.state.items[cursor - 1]!
+            item.status = 'running'
             try {
-              if (!await this.crawlBooth(userId, id, ['latest', 'c108'])) job.state.skipped++
+              if (await this.crawlBooth(userId, id, ['latest', 'c108'], signal, item)) item.status = 'succeeded'
+              else { item.status = 'skipped'; job.state.skipped++ }
             } catch (error) {
-              if (error instanceof ShinagakiForbiddenError) job.state.skipped++
+              if (signal.aborted) item.status = 'cancelled'
+              else if (error instanceof ShinagakiForbiddenError) { item.status = 'skipped'; job.state.skipped++ }
               else {
+                item.status = 'failed'
+                item.message = error instanceof Error ? error.message : '品书爬取失败'
                 job.state.failed++
                 if (error instanceof TwitterAccessError || this.controller.signal.aborted) {
                   fatalError = error
@@ -320,12 +375,18 @@ export class ShinagakiService {
                 recordActivityError(error)
                 job.state.message = error instanceof Error ? error.message : '品书爬取失败'
               }
-            } finally { job.state.completed++ }
+            } finally { if (item.status !== 'cancelled') job.state.completed++ }
           }
         }))
+        signal.throwIfAborted()
         if (fatalError) throw fatalError
         job.state.status = job.state.failed ? 'failed' : 'succeeded'
       } catch (error) {
+        if (job.controller.signal.aborted && !this.controller.signal.aborted) {
+          job.state.status = 'cancelled'
+          for (const item of job.state.items) if (item.status === 'pending') item.status = 'cancelled'
+          return
+        }
         if (error instanceof TwitterAccessError) console.warn('Shinagaki batch failed:', error.message)
         else console.error('Shinagaki batch failed:', error)
         recordActivityError(error)
@@ -335,19 +396,33 @@ export class ShinagakiService {
     })())
   }
 
+  cancel(userId: string) {
+    const job = this.jobs.get(userId)
+    if (!job || job.state.status !== 'running' || !this.active) throw new PixivConflictError('没有正在执行的品书爬取')
+    job.controller.abort()
+    return this.status(userId)
+  }
+
   async close() {
     this.controller.abort()
     await Promise.allSettled([...this.jobs.values()].map(job => job.task))
-    await Promise.allSettled(this.pending.values())
+    await Promise.allSettled(this.refreshTasks)
   }
 }
 
 interface ShinagakiJobStatus {
-  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  status: 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   total: number
   completed: number
   skipped: number
   failed: number
   message: string | null
+  items: ShinagakiJobItem[]
 }
-const idle = (): ShinagakiJobStatus => ({ status: 'idle', total: 0, completed: 0, skipped: 0, failed: 0, message: null })
+interface ShinagakiJobItem {
+  boothId: string
+  username: string | null
+  status: 'pending' | 'running' | 'succeeded' | 'skipped' | 'failed' | 'cancelled'
+  message: string | null
+}
+const idle = (): ShinagakiJobStatus => ({ status: 'idle', total: 0, completed: 0, skipped: 0, failed: 0, message: null, items: [] })

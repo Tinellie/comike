@@ -6,13 +6,20 @@ export interface ShinagakiIndicator {
   count: number
 }
 export interface ShinagakiJobStatus {
-  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  status: 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   total: number
   completed: number
   skipped: number
   failed: number
   message: string | null
   busy: boolean
+  cancelling: boolean
+  items: {
+    boothId: string
+    username: string | null
+    status: 'pending' | 'running' | 'succeeded' | 'skipped' | 'failed' | 'cancelled'
+    message: string | null
+  }[]
 }
 export interface ShinagakiState {
   indicators: Record<string, ShinagakiIndicator>
