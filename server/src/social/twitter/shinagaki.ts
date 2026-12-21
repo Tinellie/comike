@@ -9,6 +9,7 @@ import { PixivConflictError } from '../pixiv/service.js'
 import type { EventStore } from '../../events/repository.js'
 import type { ShinagakiClassifier } from './shinagakiClassifier.js'
 import { formatErrorForLog } from '../../errorFormat.js'
+import { TwitterTargetAccountError } from './errors.js'
 
 export class ShinagakiForbiddenError extends Error {}
 export const SHINAGAKI_LATEST_INTERVAL = 60 * 60_000
@@ -379,7 +380,7 @@ export class ShinagakiService {
                 item.status = 'failed'
                 item.message = errorSummary(error)
                 job.state.failed++
-                if (error instanceof TwitterAccessError || this.controller.signal.aborted) {
+                if ((error instanceof TwitterAccessError && !(error instanceof TwitterTargetAccountError)) || this.controller.signal.aborted) {
                   fatalError = error
                   return
                 }

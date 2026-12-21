@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { UserMediaCrawler } from '../src/social/twitter/mediaCrawler.js'
+import { TwitterTargetAccountError } from '../src/social/twitter/errors.js'
 import { DeepSeekShinagakiClassifier } from '../src/social/twitter/shinagakiClassifier.js'
 import { isPotentialShinagakiTweet, matchShinagakiKeywords } from '../src/social/twitter/shinagakiKeywords.js'
 import { ShinagakiService } from '../src/social/twitter/shinagaki.js'
@@ -56,36 +57,6 @@ test('UserMediaCrawler truncates dense accounts at 10 pages/year quota', async (
     request: mockFetch,
   })
 
-  test('TweetAPI account errors expose only recognized account explanations', async () => {
-    for (const [status, message, explanation] of [
-      [403, 'User is suspended', '账号已被封禁'],
-      [404, 'User is unavailable', '账号不可用'],
-    ] as const) {
-      const request: typeof fetch = async () => Response.json({ message, secret: 'must-not-expose' }, { status })
-      const crawler = new UserMediaCrawler({
-        tweetApiKey: 'test-key', minIntervalMs: 0,
-        fetchOptions: (signal, headers) => ({ signal, ...(headers ? { headers } : {}) }), request,
-      })
-      await assert.rejects(crawler.crawl({ username: 'artist', userId: '11' }, AbortSignal.timeout(5000)), error => {
-        assert.ok(error instanceof Error)
-        assert.match(error.message, new RegExp(explanation))
-        assert.ok(!error.message.includes('must-not-expose'))
-        return true
-      })
-      const toolkit = new TwitterToolkit({ tweetApiKey: 'test-key' }, undefined, request)
-      await assert.rejects(toolkit.tweetApiUserDetails('artist', AbortSignal.timeout(5000)), error => {
-        assert.ok(error instanceof Error)
-        assert.match(error.message, new RegExp(explanation))
-        assert.ok(!error.message.includes('must-not-expose'))
-        return true
-      })
-      await toolkit.close()
-    }
-    const toolkit = new TwitterToolkit({ tweetApiKey: 'test-key' }, undefined, async () => Response.json({ message: 'not found' }, { status: 404 }))
-    assert.equal(await toolkit.tweetApiUserDetails('missing', AbortSignal.timeout(5000)), undefined)
-    await toolkit.close()
-  })
-
   const res = await crawler.crawl({
     username: 'dense_artist',
     userId: '12345',
@@ -99,6 +70,36 @@ test('UserMediaCrawler truncates dense accounts at 10 pages/year quota', async (
   assert.equal(res.truncated, true)
   assert.equal(res.stoppedReason, 'quota_limit_10_pages')
   assert.equal(res.tweets.length, 10)
+})
+
+test('TweetAPI account errors expose only recognized account explanations', async () => {
+  for (const [status, message, explanation] of [
+    [403, 'User is suspended', '账号已被封禁'],
+    [404, 'User is unavailable', '账号不可用'],
+  ] as const) {
+    const request: typeof fetch = async () => Response.json({ message, secret: 'must-not-expose' }, { status })
+    const crawler = new UserMediaCrawler({
+      tweetApiKey: 'test-key', minIntervalMs: 0,
+      fetchOptions: (signal, headers) => ({ signal, ...(headers ? { headers } : {}) }), request,
+    })
+    await assert.rejects(crawler.crawl({ username: 'artist', userId: '11' }, AbortSignal.timeout(5000)), error => {
+      assert.ok(error instanceof TwitterTargetAccountError)
+      assert.match(error.message, new RegExp(explanation))
+      assert.ok(!error.message.includes('must-not-expose'))
+      return true
+    })
+    const toolkit = new TwitterToolkit({ tweetApiKey: 'test-key' }, undefined, request)
+    await assert.rejects(toolkit.tweetApiUserDetails('artist', AbortSignal.timeout(5000)), error => {
+      assert.ok(error instanceof TwitterTargetAccountError)
+      assert.match(error.message, new RegExp(explanation))
+      assert.ok(!error.message.includes('must-not-expose'))
+      return true
+    })
+    await toolkit.close()
+  }
+  const toolkit = new TwitterToolkit({ tweetApiKey: 'test-key' }, undefined, async () => Response.json({ message: 'not found' }, { status: 404 }))
+  assert.equal(await toolkit.tweetApiUserDetails('missing', AbortSignal.timeout(5000)), undefined)
+  await toolkit.close()
 })
 
 test('UserMediaCrawler falls back to GetXAPI and ignores pinned old tweet on page 1', async () => {

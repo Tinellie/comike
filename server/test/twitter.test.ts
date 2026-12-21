@@ -585,6 +585,57 @@ test('品書 batch deduplicates accounts by username and numeric ID', () => {
   ]), ['1', '4'])
 })
 
+test('TweetAPI target account errors fail only their booth and allow later booths to complete', async t => {
+  for (const [endpoint, status, message] of [
+    ['resolve', 403, 'User is suspended'],
+    ['media', 403, 'User is suspended'],
+    ['resolve', 404, 'User is unavailable'],
+    ['media', 404, 'User is unavailable'],
+  ] as const) {
+    const { root, store, listStore } = await fixture(t)
+    store.shinagakiFavorites = async () => [
+      { id: '1', name: 'Unavailable', username: 'bad', imageUrl: null },
+      { id: '2', name: 'Available', username: 'good', imageUrl: null },
+    ]
+    store.booth = async id => ({
+      id, username: id === '1' ? 'bad' : 'good', numberId: id === '1' ? (endpoint === 'resolve' ? null : '11') : '22',
+      updatedAt: null, shinagakiUpdatedAt: null,
+    })
+    const requests: string[] = []
+    const source = new RettiwtSource({ tweetApiKey: 'test-key', mediaMinIntervalMs: 0 }, undefined, async input => {
+      const url = new URL(String(input))
+      requests.push(`${url.pathname}?${url.searchParams}`)
+      if (url.pathname === '/tw-v2/user/by-username' && url.searchParams.get('username') === 'bad') {
+        return Response.json({ message }, { status })
+      }
+      if (url.pathname === '/tw-v2/user/photos' && url.searchParams.get('userId') === '11') {
+        return Response.json({ message }, { status })
+      }
+      assert.equal(url.pathname, '/tw-v2/user/photos')
+      assert.equal(url.searchParams.get('userId'), '22')
+      return Response.json({ data: [], pagination: {} })
+    })
+    source.shinagaki = async (username, id, signal) => {
+      await source.shinagakiCandidates(username, id, signal)
+      return []
+    }
+    const service = new ShinagakiService(store, source, new PixivStorage(root, 'shinagaki'), listStore)
+    t.after(async () => { await service.close(); await source.close() })
+    service.start('owner')
+    for (let i = 0; i < 200 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    const result = service.status('owner')
+    assert.equal(result.status, 'failed')
+    assert.equal(result.completed, 2)
+    assert.equal(result.failed, 1)
+    assert.deepEqual(result.items.map(item => item.status), ['failed', 'succeeded'])
+    assert.match(result.items[0]?.message ?? '', new RegExp(message))
+    assert.ok(requests[0]?.includes(endpoint === 'resolve' ? 'username=bad' : 'userId=11'))
+    assert.ok(requests.slice(1).some(url => url.includes('userId=22')))
+    assert.equal(await listStore.read('shinagaki-new', '11'), null)
+    assert.ok(await listStore.read('shinagaki-new', '22'))
+  }
+})
+
 test('品書 batch processes only the owner favorites and stops on Twitter access errors', async t => {
   const { root, store, source, listStore } = await fixture(t)
   let time = new Date('2026-11-18T00:00:00Z')
@@ -641,6 +692,10 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(calls, 1)
   assert.deepEqual(warnings, [['Shinagaki batch failed:', 'Twitter HTTP 429']])
   assert.deepEqual(errors, [])
+  source.shinagaki = async () => { throw new TwitterAccessError('TweetAPI 访问被拒绝（HTTP 403）') }
+  service.start('owner')
+  const forbidden = await wait()
+  assert.deepEqual(forbidden.items.map(item => item.status), ['failed', 'pending'])
   calls = 0
   source.shinagaki = async () => { calls++; throw new TwitterQuotaError(120) }
   service.start('owner')

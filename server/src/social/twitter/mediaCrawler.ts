@@ -1,7 +1,7 @@
 import { recordActivityDetail, recordActivityError, recordUpstream } from '../../activity.js'
 import { readErrorResponseBody } from '../../errorFormat.js'
 import { validPixivId } from '../pixiv/source.js'
-import { tweetApiAccountError, TwitterAccessError } from './errors.js'
+import { tweetApiAccountError, TwitterAccessError, TwitterTargetAccountError } from './errors.js'
 
 const TWEETAPI_BASE = 'https://api.tweetapi.com'
 const GETXAPI_BASE = 'https://api.getxapi.com'
@@ -302,11 +302,12 @@ export class UserMediaCrawler {
 
       const label = provider === 'tweetapi' ? 'TweetAPI' : 'GetXAPI'
       const accountError = provider === 'tweetapi' ? tweetApiAccountError(response.status, errorBody) : null
-      const err = response.status === 401 ? new TwitterAccessError(`${label} 认证失败（HTTP 401），请检查 API 密钥`)
+      const err = accountError ? new TwitterTargetAccountError(`${label} 请求失败（HTTP ${response.status}）：${accountError}`)
+        : response.status === 401 ? new TwitterAccessError(`${label} 认证失败（HTTP 401），请检查 API 密钥`)
         : response.status === 402 || isQuotaExhausted ? new TwitterAccessError(`${label} 额度已耗尽（HTTP ${response.status}），请检查账户余额`)
-          : response.status === 403 ? new TwitterAccessError(`${label} 访问被拒绝（HTTP 403）${accountError ? `：${accountError}` : ''}`)
+          : response.status === 403 ? new TwitterAccessError(`${label} 访问被拒绝（HTTP 403）`)
             : response.status === 429 ? new TwitterAccessError(`${label} 请求受限流（HTTP 429），请稍后重试`)
-              : new Error(`${label} 请求失败（HTTP ${response.status}）${accountError ? `：${accountError}` : ''}`)
+              : new Error(`${label} 请求失败（HTTP ${response.status}）`)
       recordActivityError(err, { provider, status: response.status, username, attempt, ...(errorBody ? { body: errorBody } : {}) })
       throw err
     }

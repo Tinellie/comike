@@ -1,4 +1,5 @@
 export class TwitterAccessError extends Error {}
+export class TwitterTargetAccountError extends TwitterAccessError {}
 
 export function tweetApiAccountError(status: number, body: unknown): string | null {
   if (!body || typeof body !== 'object' || !('message' in body)) return null
