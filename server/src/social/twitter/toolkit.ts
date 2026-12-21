@@ -134,6 +134,7 @@ export class TwitterToolkit {
   private readonly request: typeof fetch
   private readonly twitterApiIoKey: string | undefined
   private readonly tweetApiKey: string | undefined
+  private readonly mediaMinIntervalMs: number | undefined
   private readonly fixedApiIoIntervalMs: number | undefined
   private paidTier = false
   private readonly globalSettings: GlobalSettingsStore | undefined
@@ -158,6 +159,7 @@ export class TwitterToolkit {
     this.accounts = options.accounts
     this.twitterApiIoKey = options.twitterApiIoKey?.trim() || undefined
     this.tweetApiKey = options.tweetApiKey?.trim() || undefined
+    this.mediaMinIntervalMs = options.mediaMinIntervalMs
     this.fixedApiIoIntervalMs = options.apiIoMinIntervalMs
     this.globalSettings = options.globalSettings
     this.apiIoLogs = options.apiIoLogs
@@ -298,11 +300,89 @@ export class TwitterToolkit {
     const data = errorRecord(body?.data) ?? body
     const rawId = data?.id_str ?? data?.id ?? data?.rest_id
     if (typeof rawId !== 'string' && typeof rawId !== 'number') return undefined
-    const followingsCount = typeof data?.followingCount === 'number' ? data.followingCount : undefined
+    const rawFollowingCount = data?.followingCount ?? data?.following_count ?? data?.friends_count
+    const followingsCount = typeof rawFollowingCount === 'number' ? rawFollowingCount : undefined
     return {
       id: String(rawId),
       ...(followingsCount !== undefined ? { followingsCount } : {}),
     }
+  }
+
+  async tweetApiUserFollowing(
+    userId: string,
+    cursor: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ list: { id: string; userName: string }[]; next: string }> {
+    signal.throwIfAborted()
+    if (!this.tweetApiKey) throw new TwitterAccessError('获取 Twitter 关注列表需要配置 TWEET_API_KEY')
+    const url = new URL('/tw-v2/user/following', TWEETAPI_BASE)
+    url.searchParams.set('userId', userId)
+    if (cursor) url.searchParams.set('cursor', cursor)
+
+    const pageIntervalMs = this.mediaMinIntervalMs ?? 100
+    if (cursor && pageIntervalMs > 0) await waitWithSignal(pageIntervalMs, signal)
+
+    const maxAttempts = 3
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      signal.throwIfAborted()
+      recordUpstream('twitter', '查询关注(TweetAPI)')
+      let response: Response
+      try {
+        response = await this.request(url, this.fetchOptions(signal, {
+          'X-API-Key': this.tweetApiKey,
+          Accept: 'application/json',
+        }))
+      } catch (error) {
+        signal.throwIfAborted()
+        const details = errorRecord(error)
+        const code = details?.code ?? errorRecord(details?.cause)?.code
+        const err = typeof code === 'string'
+          ? new Error(`TweetAPI 网络请求失败（${code}），请检查网络或 TWITTER_PROXY_URL`)
+          : new Error('TweetAPI 网络请求失败，请检查网络连接')
+        recordActivityError(err, { provider: 'tweetapi', userId, attempt, cause: error })
+        throw err
+      }
+      if (response.ok) {
+        const body = errorRecord(await response.json())
+        const rawList = Array.isArray(body?.data) ? body.data
+          : Array.isArray(body?.users) ? body.users
+            : null
+        if (!rawList) throw new Error('Twitter 关注列表格式无效')
+        const list = rawList.map(entry => {
+          const item = errorRecord(entry)
+          const rawId = item?.id_str ?? item?.id ?? item?.rest_id
+          const rawName = item?.username ?? item?.userName ?? item?.screen_name
+          return {
+            id: rawId !== undefined && rawId !== null ? String(rawId) : '',
+            userName: typeof rawName === 'string' ? rawName : '',
+          }
+        })
+        const pagination = errorRecord(body?.pagination)
+        const nextRaw = pagination?.hasMore === false
+          ? ''
+          : (pagination?.nextCursor ?? body?.nextCursor ?? body?.next_cursor ?? '')
+        const next = typeof nextRaw === 'string' ? nextRaw.trim() : ''
+        return { list, next }
+      }
+      const errorBody = await readErrorResponseBody(response)
+      const errorText = typeof errorBody === 'string' ? errorBody : JSON.stringify(errorBody ?? '')
+      const isQuotaExhausted = response.status === 429 && errorText.includes('QUOTA_EXHAUSTED')
+      if (([502, 503, 504].includes(response.status) || (response.status === 429 && !isQuotaExhausted)) && attempt < maxAttempts) {
+        const delay = this.mediaMinIntervalMs === 0 ? 0 : 1500 * attempt
+        await waitWithSignal(delay, signal)
+        continue
+      }
+      const accountError = tweetApiAccountError(response.status, errorBody)
+      const err = accountError ? new TwitterTargetAccountError(`TweetAPI 请求失败（HTTP ${response.status}）：${accountError}`)
+        : response.status === 401 ? new TwitterAccessError('TweetAPI 认证失败（HTTP 401），请检查 API 密钥')
+        : response.status === 402 || isQuotaExhausted ? new TwitterAccessError(`TweetAPI 额度已耗尽（HTTP ${response.status}），请检查账户余额`)
+          : response.status === 403 ? new TwitterAccessError('TweetAPI 访问被拒绝（HTTP 403）')
+            : response.status === 429 ? new TwitterAccessError('TweetAPI 请求受限流（HTTP 429），请稍后重试')
+              : new Error(`TweetAPI 请求失败（HTTP ${response.status}）`)
+      recordActivityError(err, { provider: 'tweetapi', status: response.status, userId, attempt, ...(errorBody ? { body: errorBody } : {}) })
+      throw err
+    }
+    throw new Error('TweetAPI 关注列表获取失败')
   }
 
   userDetails(username: string, signal: AbortSignal) {
@@ -321,7 +401,11 @@ export class TwitterToolkit {
   }
 
   hasFollowingSupport() {
-    return !this.client || !!this.client.following
+    return this.hasTweetApiSupport() || !this.client || !!this.client.following
+  }
+
+  recordTweetApiOutcome(outcome: Omit<CrawlUserMediaOutcome, 'provider'>): Promise<void> {
+    return this.recordMediaCrawlOutcome({ provider: 'tweetapi', ...outcome })
   }
 
   private fetchOptions(signal: AbortSignal, headers?: Record<string, string>) {

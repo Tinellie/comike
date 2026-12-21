@@ -8,6 +8,9 @@ import { tokenHash } from '../src/auth/routes.js'
 import { ImportConflictError } from '../src/favorites/service.js'
 import { TwitterFavoritesService } from '../src/favorites/twitter.js'
 import { RettiwtSource } from '../src/social/twitter/source.js'
+import { TwitterAccessError, TwitterTargetAccountError } from '../src/social/twitter/errors.js'
+import type { GlobalSettings, GlobalSettingsStore } from '../src/globalSettings.js'
+import type { TwitterApiIoLogEntry, TwitterApiIoLogRecord, TwitterApiIoLogStore } from '../src/social/twitter/apiIoLogs.js'
 import { MemoryAuthStore } from './authFixture.js'
 
 async function settled(service: TwitterFavoritesService, id: string) {
@@ -147,4 +150,153 @@ test('following import is authenticated, same-origin, strictly validated and own
   assert.equal((await (await get('/status', 'b')).json()).status, 'idle')
   await service.close()
   assert.equal((await post({ username: 'owner' }, 'a')).status, 409)
+})
+
+test('RettiwtSource following uses TweetAPI when tweetApiKey is configured and records usage/logs', async () => {
+  const calledPaths: string[] = []
+  let rettiwtCalled = false
+  const logRecords: TwitterApiIoLogEntry[] = []
+  let updatedCredits: { credits: number; maxCredits?: number } | undefined
+  const settings: GlobalSettings = {
+    activityLogEnabled: true,
+    twitterApiIoCredits: 100,
+    twitterApiIoMaxCredits: 1000,
+    twitterApiIoCreditsUpdatedAt: new Date('2026-12-21T00:00:00Z'),
+  }
+  const globalSettings: GlobalSettingsStore = {
+    async read() { return settings },
+    async updateActivityLogEnabled(enabled) { settings.activityLogEnabled = enabled; return settings },
+    async updateTwitterApiIoCredits(credits, maxCredits, updatedAt) {
+      updatedCredits = { credits, ...(maxCredits !== undefined ? { maxCredits } : {}) }
+      settings.twitterApiIoCredits = credits
+      if (maxCredits !== undefined) settings.twitterApiIoMaxCredits = maxCredits
+      settings.twitterApiIoCreditsUpdatedAt = updatedAt ?? new Date()
+      return settings
+    },
+  }
+  const apiIoLogs: TwitterApiIoLogStore = {
+    async record(entry) { logRecords.push(entry) },
+    async since(): Promise<TwitterApiIoLogRecord[]> { return [] },
+    async recent(): Promise<TwitterApiIoLogRecord[]> { return [] },
+  }
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    calledPaths.push(`${url.pathname}${url.search}`)
+    const headers = new Headers(init?.headers)
+    assert.equal(headers.get('X-API-Key'), 'tapi-key')
+
+    if (url.pathname === '/tw-v2/user/by-username') {
+      assert.equal(url.searchParams.get('username'), 'TinellieNuey')
+      return new Response(JSON.stringify({ data: { id: '42', following_count: 3 } }), { status: 200 })
+    }
+    if (url.pathname === '/tw-v2/user/following' && !url.searchParams.get('cursor')) {
+      assert.equal(url.searchParams.get('userId'), '42')
+      return new Response(JSON.stringify({
+        data: [
+          { id: '101', username: 'Artist_One' },
+          { id_str: '102', userName: 'artist_two' },
+        ],
+        pagination: { hasMore: true, nextCursor: 'cursor-2' },
+      }), { status: 200 })
+    }
+    if (url.pathname === '/tw-v2/user/following' && url.searchParams.get('cursor') === 'cursor-2') {
+      assert.equal(url.searchParams.get('userId'), '42')
+      return new Response(JSON.stringify({
+        users: [
+          { rest_id: '101', screen_name: 'artist_one' },
+          { id: '103', username: 'Artist_Three' },
+        ],
+        pagination: { hasMore: false, nextCursor: 'ignored' },
+      }), { status: 200 })
+    }
+    if (url.pathname === '/tw-v2/account/usage') {
+      return new Response(JSON.stringify({
+        data: { availableUnits: 97, plan: { requestLimit: 1000, usedUnits: 903, periodEnd: '2027-01-01T00:00:00Z' } },
+      }), { status: 200 })
+    }
+    return new Response('not found', { status: 404 })
+  }
+
+  const source = new RettiwtSource(
+    { tweetApiKey: 'tapi-key', mediaMinIntervalMs: 0, globalSettings, apiIoLogs },
+    {
+      async details() { rettiwtCalled = true; throw new Error('should not call rettiwt details') },
+      async media() { rettiwtCalled = true; throw new Error('should not call rettiwt media') },
+    },
+    mockFetch,
+  )
+
+  const progressCalls: [number, number, number][] = []
+  const result = await source.following('TinellieNuey', new AbortController().signal, (page, count, total) => {
+    progressCalls.push([page, count, total])
+  })
+
+  assert.equal(rettiwtCalled, false)
+  assert.deepEqual(result, ['artist_one', 'artist_two', 'artist_three'])
+  assert.deepEqual(progressCalls, [[1, 2, 3], [2, 3, 3]])
+  assert.deepEqual(calledPaths, [
+    '/tw-v2/user/by-username?username=TinellieNuey',
+    '/tw-v2/user/following?userId=42',
+    '/tw-v2/user/following?userId=42&cursor=cursor-2',
+    '/tw-v2/account/usage',
+  ])
+  assert.deepEqual(updatedCredits, { credits: 97, maxCredits: 1000 })
+  assert.equal(logRecords.length, 1)
+  assert.equal(logRecords[0]?.status, 'succeeded')
+  assert.equal(logRecords[0]?.creditsUsed, 3)
+  assert.equal(logRecords[0]?.resultCount, 3)
+})
+
+test('RettiwtSource TweetAPI following retries transient 503 and propagates account/quota errors', async () => {
+  let attempts = 0
+  const retrySource = new RettiwtSource(
+    { tweetApiKey: 'tapi-key', mediaMinIntervalMs: 0 },
+    undefined,
+    async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+      if (url.pathname === '/tw-v2/user/by-username') {
+        return new Response(JSON.stringify({ data: { id: '42', followingCount: 1 } }), { status: 200 })
+      }
+      if (url.pathname === '/tw-v2/user/following') {
+        attempts++
+        if (attempts === 1) return new Response('upstream busy', { status: 503 })
+        return new Response(JSON.stringify({ data: [{ id: '101', username: 'Artist_One' }] }), { status: 200 })
+      }
+      return new Response('not found', { status: 404 })
+    },
+  )
+  assert.deepEqual(await retrySource.following('owner', new AbortController().signal), ['artist_one'])
+  assert.equal(attempts, 2)
+
+  const suspendedSource = new RettiwtSource(
+    { tweetApiKey: 'tapi-key', mediaMinIntervalMs: 0 },
+    undefined,
+    async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+      if (url.pathname === '/tw-v2/user/by-username') {
+        return new Response(JSON.stringify({ data: { id: '42', followingCount: 1 } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ message: 'User is suspended' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
+    },
+  )
+  await assert.rejects(
+    suspendedSource.following('owner', new AbortController().signal),
+    error => error instanceof TwitterTargetAccountError && error.message.includes('User is suspended'),
+  )
+
+  const quotaSource = new RettiwtSource(
+    { tweetApiKey: 'tapi-key', mediaMinIntervalMs: 0 },
+    undefined,
+    async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+      if (url.pathname === '/tw-v2/user/by-username') {
+        return new Response(JSON.stringify({ data: { id: '42', followingCount: 1 } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ error: 'QUOTA_EXHAUSTED' }), { status: 429, headers: { 'Content-Type': 'application/json' } })
+    },
+  )
+  await assert.rejects(
+    quotaSource.following('owner', new AbortController().signal),
+    error => error instanceof TwitterAccessError && error.message.includes('额度已耗尽'),
+  )
 })

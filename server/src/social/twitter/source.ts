@@ -60,32 +60,56 @@ export class RettiwtSource implements TwitterSource, TwitterFollowingSource {
   async following(username: string, signal: AbortSignal, progress?: (page: number, count: number, total: number) => void) {
     if (!/^[a-zA-Z0-9_]{1,15}$/.test(username)) throw new Error('Twitter 用户名无效')
     if (!this.toolkit.hasFollowingSupport()) throw new TwitterAccessError('Twitter 数据源不支持关注列表')
-    const user = await this.toolkit.userDetails(username, signal)
-    if (!user || typeof user.id !== 'string' || !validPixivId(user.id)) throw new Error('Twitter 用户不存在或未返回数字 ID')
-    const total = user.followingsCount
-    if (total === undefined || !Number.isSafeInteger(total) || total < 0) throw new Error('Twitter 关注总数无效，无法确认列表完整性')
+    const useTweetApi = this.toolkit.hasTweetApiSupport()
+    let tweetApiCalls = 0
+    let status: 'succeeded' | 'failed' = 'succeeded'
+    let errorMessage: string | null = null
     const users = new Map<string, string>()
-    const cursors = new Set<string>()
-    let cursor: string | undefined
-    let page = 0
-    for (;;) {
-      const result = await this.toolkit.userFollowing(user.id, 100, cursor, signal)
-      if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 关注列表格式无效')
-      for (const entry of result.list) {
-        if (!entry || typeof entry.id !== 'string' || !validPixivId(entry.id)
-          || typeof entry.userName !== 'string' || !/^[a-zA-Z0-9_]{1,15}$/.test(entry.userName)) {
-          throw new Error('Twitter 关注账号格式无效')
+    try {
+      const user = useTweetApi
+        ? (tweetApiCalls++, await this.toolkit.tweetApiUserDetails(username, signal))
+        : await this.toolkit.userDetails(username, signal)
+      if (!user || typeof user.id !== 'string' || !validPixivId(user.id)) throw new Error('Twitter 用户不存在或未返回数字 ID')
+      const total = user.followingsCount
+      if (total === undefined || !Number.isSafeInteger(total) || total < 0) throw new Error('Twitter 关注总数无效，无法确认列表完整性')
+      const cursors = new Set<string>()
+      let cursor: string | undefined
+      let page = 0
+      for (;;) {
+        const result = useTweetApi
+          ? (tweetApiCalls++, await this.toolkit.tweetApiUserFollowing(user.id, cursor, signal))
+          : await this.toolkit.userFollowing(user.id, 100, cursor, signal)
+        if (!Array.isArray(result.list) || typeof result.next !== 'string') throw new Error('Twitter 关注列表格式无效')
+        for (const entry of result.list) {
+          if (!entry || typeof entry.id !== 'string' || !validPixivId(entry.id)
+            || typeof entry.userName !== 'string' || !/^[a-zA-Z0-9_]{1,15}$/.test(entry.userName)) {
+            throw new Error('Twitter 关注账号格式无效')
+          }
+          users.set(entry.id, entry.userName.toLowerCase())
         }
-        users.set(entry.id, entry.userName.toLowerCase())
+        progress?.(++page, users.size, total)
+        if (!result.list.length || !result.next) {
+          if (users.size !== total) console.warn(`Twitter 关注列表数量与公开总数不同（已读取 ${users.size} / ${total}），使用已读取的账号导入`)
+          return [...new Set(users.values())]
+        }
+        if (cursors.has(result.next)) throw new Error('Twitter 关注分页无进展，未保存收藏')
+        cursors.add(result.next)
+        cursor = result.next
       }
-      progress?.(++page, users.size, total)
-      if (!result.list.length || !result.next) {
-        if (users.size !== total) console.warn(`Twitter 关注列表数量与公开总数不同（已读取 ${users.size} / ${total}），使用已读取的账号导入`)
-        return [...new Set(users.values())]
+    } catch (error) {
+      status = 'failed'
+      errorMessage = error instanceof Error ? error.message : 'Twitter 关注导入失败'
+      throw error
+    } finally {
+      if (useTweetApi && tweetApiCalls > 0) {
+        await this.toolkit.recordTweetApiOutcome({
+          summary: `导入 @${username} 关注列表`,
+          pagesCalled: tweetApiCalls,
+          resultCount: users.size,
+          status,
+          errorMessage,
+        })
       }
-      if (cursors.has(result.next)) throw new Error('Twitter 关注分页无进展，未保存收藏')
-      cursors.add(result.next)
-      cursor = result.next
     }
   }
 
