@@ -3,6 +3,7 @@ import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '../../db/index.js'
 import { booths, circles, events, imagesTwitter, shinagakiHistoryChecks, socialImageLists, userFavorites, users } from '../../db/schema.js'
 import type { TwitterImage } from './source.js'
+import { boothImageNames } from '../../booths/images.js'
 
 export interface TwitterBooth {
   id: string
@@ -10,6 +11,12 @@ export interface TwitterBooth {
   numberId: string | null
   updatedAt: Date | null
   shinagakiUpdatedAt: Date | null
+}
+export interface ShinagakiBatchBooth {
+  id: string
+  name: string
+  username: string
+  imageUrl: string | null
 }
 export type ShinagakiIndicatorStatus = 'history' | 'latest_release' | 'latest'
 export interface ShinagakiIndicator {
@@ -20,7 +27,7 @@ export interface TwitterStore {
   booth(id: string): Promise<TwitterBooth | null>
   isFavorite(userId: string, boothId: string): Promise<boolean>
   favorites(userId: string, missingOnly: boolean): Promise<string[]>
-  shinagakiFavorites(userId: string): Promise<string[]>
+  shinagakiFavorites(userId: string): Promise<ShinagakiBatchBooth[]>
   shinagakiIndicators(userId: string, eventId?: string): Promise<Record<string, ShinagakiIndicator>>
   markShinagakiLatestChecked(numberId: string, date: Date): Promise<void>
   hasShinagakiHistoryCheck(numberId: string, eventKey: string): Promise<boolean>
@@ -84,14 +91,22 @@ export class MysqlTwitterStore implements TwitterStore {
     return rows.map(row => row.id)
   }
   async shinagakiFavorites(userId: string) {
-    const rows = await this.database.select({ id: booths.id, username: circles.twitter_id, numberId: circles.twitter_number_id })
+    const rows = await this.database.select({
+      id: booths.id, name: circles.circle_name, username: circles.twitter_id, numberId: circles.twitter_number_id,
+      images: circles.images, comiket: booths.comiket,
+    })
       .from(userFavorites).innerJoin(users, eq(users.internal_id, userFavorites.user_id))
       .innerJoin(booths, eq(booths.circle_id, userFavorites.circle_id))
       .innerJoin(circles, eq(circles.circle_id, booths.circle_id))
       .where(and(eq(users.id, userId), isNotNull(userFavorites.colour),
         sql`${circles.twitter_id} is not null and ${circles.twitter_id} <> ''`))
       .orderBy(asc(booths.id))
-    return uniqueTwitterAccounts(rows.flatMap(row => row.username ? [{ ...row, username: row.username }] : []))
+    const accounts = rows.flatMap(row => row.username ? [{ ...row, username: row.username }] : [])
+    const selected = new Set(uniqueTwitterAccounts(accounts))
+    return accounts.filter(row => selected.has(row.id)).map(row => {
+      const image = boothImageNames(row)[0]
+      return { id: row.id, name: row.name, username: row.username, imageUrl: image ? `/api/booths/images/c${row.comiket}/${image}` : null }
+    })
   }
   async shinagakiIndicators(userId: string, eventId?: string) {
     let resolvedEventCode: string | undefined

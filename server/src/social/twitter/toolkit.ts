@@ -11,7 +11,7 @@ import { isTwitterAdmin, TwitterAccountUnavailableError, TwitterQuotaError } fro
 import type { TwitterAccountPool } from './accounts.js'
 import type { TwitterApiIoLogStore, TwitterApiIoMetrics, TwitterApiIoMetricsRange } from './apiIoLogs.js'
 import { aggregateTwitterApiIoMetrics } from './apiIoLogs.js'
-import { TwitterAccessError } from './errors.js'
+import { tweetApiAccountError, TwitterAccessError } from './errors.js'
 import { UserMediaCrawler } from './mediaCrawler.js'
 import type { CrawlUserMediaOptions, CrawlUserMediaOutcome, CrawlUserMediaResult } from './mediaCrawler.js'
 
@@ -280,15 +280,16 @@ export class TwitterToolkit {
       recordActivityError(err, { provider: 'tweetapi', username, cause: error })
       throw err
     }
-    if (response.status === 404) return undefined
     if (!response.ok) {
       const errorBody = await readErrorResponseBody(response)
+      const accountError = tweetApiAccountError(response.status, errorBody)
+      if (response.status === 404 && !accountError) return undefined
       const isQuotaExhausted = response.status === 429 && typeof errorBody === 'string' && errorBody.includes('QUOTA_EXHAUSTED')
       const err = response.status === 401 ? new TwitterAccessError('TweetAPI 认证失败（HTTP 401），请检查 API 密钥')
         : response.status === 402 || isQuotaExhausted ? new TwitterAccessError(`TweetAPI 额度已耗尽（HTTP ${response.status}），请检查账户余额`)
-          : response.status === 403 ? new TwitterAccessError('TweetAPI 访问被拒绝（HTTP 403）')
+          : response.status === 403 ? new TwitterAccessError(`TweetAPI 访问被拒绝（HTTP 403）${accountError ? `：${accountError}` : ''}`)
             : response.status === 429 ? new TwitterAccessError('TweetAPI 请求受限流（HTTP 429），请稍后重试')
-              : new Error(`TweetAPI 请求失败（HTTP ${response.status}）`)
+              : new Error(`TweetAPI 请求失败（HTTP ${response.status}）${accountError ? `：${accountError}` : ''}`)
       recordActivityError(err, { provider: 'tweetapi', status: response.status, username, ...(errorBody ? { body: errorBody } : {}) })
       throw err
     }

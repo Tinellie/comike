@@ -43,7 +43,12 @@ class MemoryStore implements TwitterStore {
   async booth(id: string) { return id === '1' ? { ...this.row } : null }
   async isFavorite() { return true }
   async shinagakiIndicators() { return {} }
-  async shinagakiFavorites(userId: string) { return this.favorites(userId, false) }
+  async shinagakiFavorites(userId: string) {
+    return (await this.favorites(userId, false)).map(id => ({
+      id, name: `Circle ${id}`, username: id === '1' ? this.row.username ?? 'artist' : `artist${id}`,
+      imageUrl: id === '1' ? '/api/booths/images/c109/1_1.jpg' : null,
+    }))
+  }
   async markShinagakiLatestChecked(numberId: string, date: Date) {
     if (this.row.numberId === numberId) this.row.shinagakiUpdatedAt = date
   }
@@ -488,7 +493,9 @@ test('batch and detail share in-flight shinagaki checks and batch counts skipped
   for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(service.status('owner').status, 'succeeded')
   assert.equal(service.status('owner').skipped, 0)
-  assert.deepEqual(service.status('owner').items, [{ boothId: '1', username: 'artist', status: 'succeeded', message: null }])
+  assert.deepEqual(service.status('owner').items, [{
+    boothId: '1', name: 'Circle 1', imageUrl: '/api/booths/images/c109/1_1.jpg', username: 'artist', status: 'succeeded', message: null,
+  }])
   assert.deepEqual(periods, ['latest', 'c108'])
 
   // Running batch again immediately skips the booth without upstream calls
@@ -504,7 +511,10 @@ test('batch and detail share in-flight shinagaki checks and batch counts skipped
 test('cancelling a shinagaki batch aborts its work and leaves later booths unstarted', async t => {
   const { root, store, source, listStore } = await fixture(t)
   store.row.numberId = '11'
-  store.shinagakiFavorites = async () => ['1', '2']
+  store.shinagakiFavorites = async () => [
+    { id: '1', name: 'First', username: 'artist', imageUrl: null },
+    { id: '2', name: 'Second', username: 'other', imageUrl: null },
+  ]
   let entered!: () => void
   const started = new Promise<void>(resolve => { entered = resolve })
   let aborted = false
@@ -521,6 +531,8 @@ test('cancelling a shinagaki batch aborts its work and leaves later booths unsta
   service.start('owner')
   await started
   assert.equal(service.status('owner').items[0]?.status, 'running')
+  assert.equal(service.status('owner').items[1]?.name, 'Second')
+  assert.equal(service.status('owner').items[1]?.username, 'other')
   assert.throws(() => service.cancel('other'), /没有正在执行/)
   service.cancel('owner')
   for (let i = 0; i < 100 && service.status('owner').busy; i++) await new Promise(resolve => setTimeout(resolve, 10))
@@ -643,6 +655,13 @@ test('品書 batch processes only the owner favorites and stops on Twitter acces
   assert.equal(partial.failed, 1)
   assert.equal(partial.skipped, 1)
   assert.ok(errors.some(args => args[0] === 'Shinagaki booth check failed:' && args[2] instanceof Error))
+  source.shinagaki = async (_username, _id, _signal, period) => {
+    throw new Error(period === 'latest' ? '最新采集失败' : '历史采集失败')
+  }
+  service.start('owner')
+  const multiple = await wait()
+  assert.match(multiple.items[0]?.message ?? '', /最新采集失败/)
+  assert.match(multiple.items[0]?.message ?? '', /历史采集失败/)
 })
 
 test('品書 routes require authentication and a favorite and enforce same-origin refresh', async t => {
@@ -1192,7 +1211,7 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
       const booth = {
         id, circle_id: `000${id}`, event_id: '9999', comiket: 9999, circle_name: 'Synthetic Twitter fixture',
         weekday: '土', hall: '東', island_code: 'ア', booth_number: '01',
-        twitter_id: handle, images: '[]', source_url: 'https://example.invalid/', last_crawled_at: '2026-11-18 00:00:00',
+        twitter_id: handle, images: JSON.stringify([`${id}_1.jpg`]), source_url: 'https://example.invalid/', last_crawled_at: '2026-11-18 00:00:00',
       }
       await catalog.saveBooth(booth)
       await db!.insert(userFavorites).values({ user_id: owner!.internal_id, circle_id: booth.circle_id, colour: '#FF0000', memo: '' })
@@ -1200,7 +1219,9 @@ test('MySQL Twitter migration, numeric ID preservation/invalidation, index and f
       assert.equal(await store.isFavorite(randomUUID(), id), false)
       assert.deepEqual(await store.favorites(userId, true), [id])
       assert.deepEqual(await store.favorites(randomUUID(), true), [])
-      assert.deepEqual(await store.shinagakiFavorites(userId), [id])
+      assert.deepEqual(await store.shinagakiFavorites(userId), [{
+        id, name: 'Synthetic Twitter fixture', username: handle, imageUrl: `/api/booths/images/c9999/${id}_1.jpg`,
+      }])
       assert.deepEqual(await store.shinagakiFavorites(randomUUID()), [])
       await db!.update(userFavorites).set({ colour: null }).where(eq(userFavorites.user_id, owner!.internal_id))
       assert.equal(await store.isFavorite(userId, id), false)

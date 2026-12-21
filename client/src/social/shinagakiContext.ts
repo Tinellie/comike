@@ -16,6 +16,8 @@ export interface ShinagakiJobStatus {
   cancelling: boolean
   items: {
     boothId: string
+    name: string
+    imageUrl: string | null
     username: string | null
     status: 'pending' | 'running' | 'succeeded' | 'skipped' | 'failed' | 'cancelled'
     message: string | null

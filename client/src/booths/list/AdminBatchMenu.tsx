@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Box, Button, Collapse, Divider, LinearProgress, Menu, MenuItem, Stack, SvgIcon, Typography } from '@mui/material'
+import { Alert, Box, Button, Divider, LinearProgress, Menu, MenuItem, Stack, SvgIcon, Typography } from '@mui/material'
 import { requestSocial } from '../../social/api'
 import type { PixivJobStatus } from '../../social/api'
 import { requestShinagaki, useShinagaki } from '../../social/shinagakiContext'
 import type { ShinagakiJobStatus } from '../../social/shinagakiContext'
+import ShinagakiProgressDialog from './ShinagakiProgressDialog'
 
 function ChevronDownIcon() {
   return (
@@ -224,30 +225,11 @@ export default function AdminBatchMenu() {
               <Typography variant="body2" sx={{ flex: 1 }}>
                 品书{shinagakiJob.status === 'running' ? '爬取中' : shinagakiJob.status === 'failed' ? '爬取失败' : shinagakiJob.status === 'cancelled' ? '已取消' : '爬取完成'}：{shinagakiJob.completed}/{shinagakiJob.total}，跳过 {shinagakiJob.skipped}，失败 {shinagakiJob.failed}
               </Typography>
-              <Button size="small" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-                {expanded ? '收起' : '展开'}
-              </Button>
+              <Button size="small" aria-haspopup="dialog" onClick={() => setExpanded(true)}>展开</Button>
               {shinagakiJob.status === 'running' && <Button size="small" disabled={cancelling || shinagakiJob.cancelling} onClick={() => { void cancelShinagaki() }}>
                 {cancelling || shinagakiJob.cancelling ? '取消中' : '取消'}
               </Button>}
             </Stack>
-            <Collapse in={expanded}>
-              <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', maxHeight: 240, overflowY: 'auto' }}>
-                {shinagakiJob.items.map(item => (
-                  <Box component="li" key={item.boothId}>
-                    <Typography variant="body2">
-                      {item.username ? `@${item.username} · ` : ''}{item.boothId}：{
-                        item.status === 'pending' ? (shinagakiJob.status === 'running' ? '等待中' : '未执行')
-                          : item.status === 'running' ? '爬取中'
-                            : item.status === 'succeeded' ? '成功'
-                              : item.status === 'skipped' ? '跳过'
-                                : item.status === 'cancelled' ? '已取消' : '失败'
-                      }{item.message ? `（${item.message}）` : ''}
-                    </Typography>
-                  </Box>
-                ))}
-              </Box>
-            </Collapse>
           </>}
           {shinagakiJob?.message && <Typography variant="body2" color="error">{shinagakiJob.message}</Typography>}
           {socialJob && socialJob.status !== 'idle' && (
@@ -255,6 +237,8 @@ export default function AdminBatchMenu() {
               {activeSocial} {socialJob.status === 'running' ? '采集中' : socialJob.status === 'failed' ? '采集失败' : '采集完成'}：{socialJob.completed}/{socialJob.total}，更新 {socialJob.updated}，跳过 {socialJob.skipped}，失败 {socialJob.failed}
             </Typography>
           )}
+          {shinagakiJob && <ShinagakiProgressDialog open={expanded} onClose={() => setExpanded(false)}
+            job={shinagakiJob} cancelling={cancelling} error={error} onCancel={() => { void cancelShinagaki() }} />}
           {socialJob?.message && <Typography variant="body2" color="error">{socialJob.message}</Typography>}
         </Stack>
       )}

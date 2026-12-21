@@ -8,6 +8,7 @@ import { recordActivityError, trackActivityTask } from '../../activity.js'
 import { PixivConflictError } from '../pixiv/service.js'
 import type { EventStore } from '../../events/repository.js'
 import type { ShinagakiClassifier } from './shinagakiClassifier.js'
+import { formatErrorForLog } from '../../errorFormat.js'
 
 export class ShinagakiForbiddenError extends Error {}
 export const SHINAGAKI_LATEST_INTERVAL = 60 * 60_000
@@ -15,6 +16,15 @@ const SHINAGAKI_BATCH_CONCURRENCY = 3
 const IMAGE_DOWNLOAD_CONCURRENCY = 4
 
 const providers = { c108: 'shinagaki-v2', latest: 'shinagaki-new' } as const
+
+function errorSummary(error: unknown): string {
+  if (error instanceof AggregateError) return error.errors.map(errorSummary).join('；')
+  if (error instanceof Error || typeof error === 'string'
+    || (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')) {
+    return formatErrorForLog(error, null).headline || '品书爬取失败'
+  }
+  return '品书爬取失败'
+}
 
 interface PendingRefresh {
   task: Promise<boolean>
@@ -345,16 +355,18 @@ export class ShinagakiService {
     this.active = true
     job.task = trackActivityTask((async () => {
       try {
-        const ids = await this.store.shinagakiFavorites(userId)
-        job.state.total = ids.length
-        job.state.items = ids.map(boothId => ({ boothId, username: null, status: 'pending', message: null }))
+        const booths = await this.store.shinagakiFavorites(userId)
+        job.state.total = booths.length
+        job.state.items = booths.map(booth => ({
+          boothId: booth.id, name: booth.name, imageUrl: booth.imageUrl, username: booth.username, status: 'pending', message: null,
+        }))
         signal.throwIfAborted()
         const batchConcurrency = this.classifier && this.source.shinagakiCandidates ? SHINAGAKI_BATCH_CONCURRENCY : 1
         let cursor = 0
         let fatalError: unknown = null
-        await Promise.all(Array.from({ length: Math.min(batchConcurrency, ids.length) }, async () => {
-          while (cursor < ids.length && !fatalError && !signal.aborted) {
-            const id = ids[cursor++]!
+        await Promise.all(Array.from({ length: Math.min(batchConcurrency, booths.length) }, async () => {
+          while (cursor < booths.length && !fatalError && !signal.aborted) {
+            const id = booths[cursor++]!.id
             const item = job.state.items[cursor - 1]!
             item.status = 'running'
             try {
@@ -365,7 +377,7 @@ export class ShinagakiService {
               else if (error instanceof ShinagakiForbiddenError) { item.status = 'skipped'; job.state.skipped++ }
               else {
                 item.status = 'failed'
-                item.message = error instanceof Error ? error.message : '品书爬取失败'
+                item.message = errorSummary(error)
                 job.state.failed++
                 if (error instanceof TwitterAccessError || this.controller.signal.aborted) {
                   fatalError = error
@@ -373,7 +385,7 @@ export class ShinagakiService {
                 }
                 console.error('Shinagaki booth check failed:', id, error)
                 recordActivityError(error)
-                job.state.message = error instanceof Error ? error.message : '品书爬取失败'
+                job.state.message = errorSummary(error)
               }
             } finally { if (item.status !== 'cancelled') job.state.completed++ }
           }
@@ -391,7 +403,7 @@ export class ShinagakiService {
         else console.error('Shinagaki batch failed:', error)
         recordActivityError(error)
         job.state.status = 'failed'
-        job.state.message = error instanceof Error ? error.message : '品书爬取失败'
+        job.state.message = errorSummary(error)
       } finally { this.active = false }
     })())
   }
@@ -421,6 +433,8 @@ interface ShinagakiJobStatus {
 }
 interface ShinagakiJobItem {
   boothId: string
+  name: string
+  imageUrl: string | null
   username: string | null
   status: 'pending' | 'running' | 'succeeded' | 'skipped' | 'failed' | 'cancelled'
   message: string | null
