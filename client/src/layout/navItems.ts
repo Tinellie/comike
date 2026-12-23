@@ -21,6 +21,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', access: 'admin', group: 'admin', end: true },
   { to: '/crawler', label: 'Crawler', access: 'admin', group: 'admin', end: true },
   { to: '/preview', label: 'Preview', access: 'admin', group: 'admin', end: true },
+  { to: '/corporate-preview', label: '企业馆预览', access: 'admin', group: 'admin', end: true },
 ]
 
 export function visibleNavItems(user: AuthUser | null): {

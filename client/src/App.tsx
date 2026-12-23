@@ -8,6 +8,7 @@ const Map = lazy(() => import('./pages/Map'))
 const Plan = lazy(() => import('./pages/Plan'))
 const Hub = lazy(() => import('./pages/Hub'))
 const Preview = lazy(() => import('./pages/Preview'))
+const CorporatePreview = lazy(() => import('./pages/CorporatePreview'))
 const Crawler = lazy(() => import('./pages/Crawler'))
 const Login = lazy(() => import('./pages/Login'))
 const Import = lazy(() => import('./pages/Import'))
@@ -28,6 +29,7 @@ export default function App() {
         </Route>
         <Route element={<AdminRoute />}>
           <Route path="preview" element={<Preview />} />
+          <Route path="corporate-preview" element={<CorporatePreview />} />
           <Route path="crawler" element={<Crawler />} />
           <Route path="dashboard" element={<Dashboard />} />
         </Route>
