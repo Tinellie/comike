@@ -265,7 +265,7 @@ export function createApp({
   if (corporateMap) app.use('/api/corporate-map', corporateMapRouter(corporateMap))
   app.use('/api/corporate-booths', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD')
-      && (req.path === '/' || /^\/images\/[^/]+$/.test(req.path))) next()
+      && (req.path === '/' || /^\/\d+$/.test(req.path) || /^\/images\/[^/]+$/.test(req.path))) next()
     else auth.requireAdmin(req, res, next)
   }, (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()

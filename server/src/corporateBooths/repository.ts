@@ -1,4 +1,4 @@
-import { asc, notInArray, sql } from 'drizzle-orm'
+import { asc, eq, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { corporateBooths } from '../db/schema.js'
 import type { CorporateBoothRecord, CorporateBoothRepository } from './types.js'
@@ -20,6 +20,26 @@ export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
       source_url: row.source_url,
       last_crawled_at: row.last_crawled_at,
     }))
+  }
+
+  async findById(id: string): Promise<CorporateBoothRecord | null> {
+    if (!db) throw new Error('Database unavailable')
+    let rows = await db.select().from(corporateBooths).where(eq(corporateBooths.id, id)).limit(1)
+    if (!rows.length) {
+      rows = await db.select().from(corporateBooths).where(eq(corporateBooths.booth_number, id)).limit(1)
+    }
+    const row = rows[0]
+    if (!row) return null
+    return {
+      id: row.id,
+      booth_name: row.booth_name,
+      booth_number: row.booth_number,
+      description: row.description ?? null,
+      official_url: row.official_url ?? null,
+      image: row.image ?? null,
+      source_url: row.source_url,
+      last_crawled_at: row.last_crawled_at,
+    }
   }
 
   async syncAll(rows: CorporateBoothRecord[]): Promise<number> {

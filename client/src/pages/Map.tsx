@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Fade } from '@mui/material'
 import { useOutletContext } from 'react-router-dom'
 import ComiketMap from '../map/ComiketMap'
+import type { MapCorporateBoothHit } from '../map/ComiketMapLayer'
 import BoothDetail from '../booths/BoothDetail'
+import CorporateBoothDetail from '../booths/CorporateBoothDetail'
 import { useAuth } from '../auth/context'
 import { useShinagaki } from '../social/shinagakiContext'
 import type { AppLayoutOutletContext } from '../layout/AppLayout'
@@ -20,6 +22,7 @@ export default function Map() {
     if (map.eventId) setShinagakiEventId(map.eventId)
   }, [map.eventId, setShinagakiEventId])
   const [hintVisible, setHintVisible] = useState(false)
+  const [selectedCorporateBooth, setSelectedCorporateBooth] = useState<MapCorporateBoothHit | null>(null)
   const hintTimer = useRef<number | undefined>(undefined)
   const collapsedAt = useRef(0)
 
@@ -122,7 +125,8 @@ export default function Map() {
           days={map.days}
           weekday={map.weekday}
           onDayChange={map.changeDay}
-          onBoothClick={(hit, suffix) => { void map.selectBooth(hit, suffix) }}
+          onBoothClick={(hit, suffix) => { setSelectedCorporateBooth(null); void map.selectBooth(hit, suffix) }}
+          onCorporateBoothClick={hit => { map.clearSelection(); setSelectedCorporateBooth(hit) }}
           onRecalculateTransforms={isAdmin ? () => { void map.recalculateTransforms() } : undefined}
           recalculatingHalls={map.saving}
           recalculateError={isAdmin ? map.error : null}
@@ -164,6 +168,11 @@ export default function Map() {
         alternatives={map.circles}
         onSelect={circle => map.setSelected(map.circles.find(item => item.id === circle.id) ?? null)}
         onClose={map.clearSelection}
+      />
+
+      <CorporateBoothDetail
+        booth={selectedCorporateBooth}
+        onClose={() => setSelectedCorporateBooth(null)}
       />
     </Box>
   )

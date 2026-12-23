@@ -3,7 +3,7 @@ import type { MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { OsmMapData } from './basemap/osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
-import type { MapBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
+import type { MapBoothHit, MapCorporateBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
 import type { HallTransforms, MapHall } from './hall/halls'
 import { defaultHallDisplay } from './hall/HallMapLayer'
 import { buildCorporateMapPlacement } from './hall/corporatePlacement'
@@ -48,6 +48,7 @@ interface ComiketMapProps {
   transforms: HallTransforms
   onError: (message: string) => void
   onBoothClick: (hit: MapBoothHit, suffix?: RouteListBooth['suffix']) => void
+  onCorporateBoothClick?: (hit: MapCorporateBoothHit) => void
   days: { weekday: string; label: string }[]
   weekday: string
   onDayChange: (weekday: string) => void
@@ -69,7 +70,7 @@ interface ComiketMapProps {
 }
 
 export default function ComiketMap({
-  data, halls, transforms, onError, onBoothClick, days, weekday, onDayChange, boothData,
+  data, halls, transforms, onError, onBoothClick, onCorporateBoothClick, days, weekday, onDayChange, boothData,
   favoriteHighlights, favorites, favoriteScope, eventId, favoritesReady, onRecolourFavorite,
   userId, loadBooth, loadBoothDetails, onRecalculateTransforms, recalculatingHalls, recalculateError,
   chromeHidden = false,
@@ -170,10 +171,12 @@ export default function ComiketMap({
   const pdfState = useRef<ReadonlyMap<MapHall, HTMLImageElement>>(new Map())
   const levelsState = useRef(levels)
   const clickHandler = useRef(onBoothClick)
+  const corporateClickHandler = useRef(onCorporateBoothClick)
   const boothState = useRef(boothData)
   const favoriteState = useRef(favoriteHighlights)
   const previousFavoriteScope = useRef(favoriteScope)
   useEffect(() => { clickHandler.current = onBoothClick }, [onBoothClick])
+  useEffect(() => { corporateClickHandler.current = onCorporateBoothClick }, [onCorporateBoothClick])
   useEffect(() => () => {
     genreFocusRequest.current?.abort()
     rendererRef.current?.clearGenreMarker()
@@ -670,6 +673,13 @@ export default function ComiketMap({
         renderer.setPointer(point?.screen ?? null)
       },
       click: point => {
+        if (!point.altKey) {
+          const corpHit = renderer.pickCorporateBooth(point.screen)
+          if (corpHit) {
+            corporateClickHandler.current?.(corpHit)
+            return
+          }
+        }
         const hit = renderer.pickBooth(point.screen)
         if (point.altKey) { altClickHandler.current(hit, point); return }
         if (hit) clickHandler.current(hit)

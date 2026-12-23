@@ -107,6 +107,10 @@ export class CorporateBoothCrawlerService {
     return this.repository.list()
   }
 
+  async findById(id: string): Promise<CorporateBoothRecord | null> {
+    return this.repository.findById(id)
+  }
+
   async status(): Promise<CorporateBoothCrawlStatus> {
     let storedCount = 0
     try {

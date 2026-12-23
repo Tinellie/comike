@@ -100,6 +100,9 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
   let syncCalls = 0
   const repo: CorporateBoothRepository = {
     async list() { return [...stored.values()] },
+    async findById(id) {
+      return stored.get(id) ?? [...stored.values()].find(b => b.booth_number === id) ?? null
+    },
     async syncAll(rows) {
       syncCalls++
       stored.clear()
@@ -191,6 +194,13 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
   assert.equal(listJson.booths[0]!.description, 'グッズ販売')
   assert.equal(listJson.booths[0]!.official_url, 'https://www.pikatto.jp/')
   assert.equal(listJson.booths[0]!.image, '2402342.png')
+
+  // Single booth detail endpoint
+  const detailRes = await fetch(`${base}/api/corporate-booths/2402342`)
+  assert.equal(detailRes.status, 200)
+  const detailJson = await detailRes.json() as CorporateBoothRecord
+  assert.equal(detailJson.booth_name, 'AI PikattoAnime')
+  assert.equal((await fetch(`${base}/api/corporate-booths/9999999`)).status, 404)
 
   // Image served publicly and traversal rejected
   const imgRes = await fetch(`${base}/api/corporate-booths/images/2402342.png`)

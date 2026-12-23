@@ -39,5 +39,6 @@ export interface CrawlCorporateBoothsRequest {
 
 export interface CorporateBoothRepository {
   list(): Promise<CorporateBoothRecord[]>
+  findById(id: string): Promise<CorporateBoothRecord | null>
   syncAll(rows: CorporateBoothRecord[]): Promise<number>
 }

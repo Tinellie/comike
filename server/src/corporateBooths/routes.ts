@@ -59,6 +59,24 @@ export function corporateBoothsRouter(service: CorporateBoothCrawlerService) {
     }
   })
 
+  router.get('/:id', async (req, res, next) => {
+    const id = req.params.id
+    if (typeof id !== 'string' || !/^\d+$/.test(id)) {
+      res.status(400).json({ message: '企业摊位 ID 无效' })
+      return
+    }
+    try {
+      const booth = await service.findById(id)
+      if (!booth) {
+        res.status(404).json({ message: '未找到该企业摊位记录，请先在企业馆预览页爬取企业摊位数据' })
+        return
+      }
+      res.json(booth)
+    } catch (error) {
+      next(error)
+    }
+  })
+
   router.post('/crawl', async (req, res, next) => {
     const body: unknown = req.body ?? {}
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

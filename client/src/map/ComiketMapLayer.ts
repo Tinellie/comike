@@ -34,6 +34,11 @@ export interface MapBoothHit {
   suffix: 'a' | 'b'
 }
 
+export interface MapCorporateBoothHit {
+  id: string
+  label: string
+}
+
 export interface RouteListBooth {
   kind: 'booth'
   id: string
@@ -561,6 +566,19 @@ export class ComiketMapLayer {
     return this.updateHover()
   }
 
+  pickCorporateBooth(point: Point): MapCorporateBoothHit | null {
+    if (!this.corporateMap || !this.view || !matchesLevels([4], this.selectedLevels)) return null
+    const world = screenToWorld(point, this.view, this.size)
+    const b = this.corporateMap.bounds
+    if (world.x < b.minX || world.x > b.maxX || world.y < b.minY || world.y > b.maxY) return null
+    for (const booth of this.corporateMap.booths) {
+      if (pointInRing(world, booth.corners)) {
+        return { id: booth.id, label: booth.label }
+      }
+    }
+    return null
+  }
+
   private updateHover(redraw = true): MapBoothHit | null {
     this.routeHover = null
     let label = ''
@@ -622,7 +640,7 @@ export class ComiketMapLayer {
     if (label !== this.hoverLabel) {
       this.hoverLabel = label
     }
-    this.onHover(label, selected !== null, hover ? selected : null, colour)
+    this.onHover(label, selected !== null || corpHit !== null, hover ? selected : null, colour)
     const corpChanged = corpHit !== this.hoveredCorporateId
     this.hoveredCorporateId = corpHit
     if (corpChanged || hover?.hallIndex !== this.hover?.hallIndex || hover?.bbox !== this.hover?.bbox) {
