@@ -251,7 +251,11 @@ export function createApp({
     else auth.requireAdmin(req, res, next)
   })
   app.use('/api/crawler', auth.requireAdmin)
-  app.use('/api/corporate-map', auth.requireAdmin, (req, res, next) => {
+  app.use('/api/corporate-map', (req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD')
+      && (req.path === '/manifest' || /^\/tiles\/[^/]+$/.test(req.path))) next()
+    else auth.requireAdmin(req, res, next)
+  }, (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else originCheck(req, res, next)
   })

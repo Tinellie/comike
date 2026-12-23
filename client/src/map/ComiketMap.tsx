@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { OsmMapData } from './basemap/osm'
@@ -6,6 +6,8 @@ import { ComiketMapLayer } from './ComiketMapLayer'
 import type { MapBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
 import type { HallTransforms, MapHall } from './hall/halls'
 import { defaultHallDisplay } from './hall/HallMapLayer'
+import { buildCorporateMapPlacement } from './hall/corporatePlacement'
+import type { CorporateManifestInput } from './hall/corporatePlacement'
 import OsmBasemap from './basemap/OsmBasemap'
 import type { BasemapRenderer, BasemapLayer, MapPointer } from './basemap/BasemapRenderer'
 import { mapStyle, onewayTriangles } from './style'
@@ -82,6 +84,9 @@ export default function ComiketMap({
   const rendererRef = useRef<ComiketMapLayer | null>(null)
   const hallState = useRef({ halls, transforms })
   const [levels, setLevels] = useState<number[]>([1, 2])
+  const previousLevelsRef = useRef<number[]>([1, 2])
+  const [corporateMode, setCorporateMode] = useState(false)
+  const [corporateManifest, setCorporateManifest] = useState<CorporateManifestInput | null>(null)
   const [hoverLabel, setHoverLabel] = useState('')
   const [mapHover, setMapHover] = useState<{ hit: MapBoothHit; colour?: string } | null>(null)
   const [selectedGenres, setSelectedGenres] = useState<string[] | null>([])
@@ -561,6 +566,50 @@ export default function ComiketMap({
   }, [routePulsesEnabled])
 
   useEffect(() => {
+    if (!corporateMode || corporateManifest) return
+    const controller = new AbortController()
+    void fetch('/api/corporate-map/manifest', { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return null
+        return (await response.json()) as CorporateManifestInput
+      })
+      .then(result => {
+        if (!controller.signal.aborted && result) setCorporateManifest(result)
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) console.warn('Corporate map manifest unavailable:', reason)
+      })
+    return () => controller.abort()
+  }, [corporateMode, corporateManifest])
+
+  const corporateWorldMap = useMemo(
+    () => (corporateMode && corporateManifest ? buildCorporateMapPlacement(corporateManifest, data) : null),
+    [corporateMode, corporateManifest, data],
+  )
+  const corporateMapState = useRef(corporateWorldMap)
+
+  useEffect(() => {
+    corporateMapState.current = corporateWorldMap
+    rendererRef.current?.setCorporateMap(corporateWorldMap)
+  }, [corporateWorldMap])
+
+  const handleCorporateModeChange = useCallback((enabled: boolean) => {
+    setCorporateMode(enabled)
+    if (enabled) {
+      setLevels(current => {
+        if (!(current.length === 1 && current[0] === 4)) {
+          previousLevelsRef.current = current
+        }
+        return [4]
+      })
+      recordActivity('地图设置', '企业 4F 开启')
+    } else {
+      setLevels(previousLevelsRef.current.length ? previousLevelsRef.current : [1, 2])
+      recordActivity('地图设置', '企业 4F 关闭')
+    }
+  }, [])
+
+  useEffect(() => {
     levelsState.current = levels
     rendererRef.current?.setLevels(levels)
   }, [levels])
@@ -595,6 +644,7 @@ export default function ComiketMap({
     const state = hallState.current
     renderer.setHalls(state.halls, state.transforms, defaultHallDisplay, null)
     renderer.setLevels(levelsState.current)
+    renderer.setCorporateMap(corporateMapState.current)
     renderer.setBoothData(boothState.current)
     renderer.setBoothImages(boothImageState.current.rows, boothImageState.current.reportError)
     renderer.setFavoriteHighlights(favoriteState.current)
@@ -687,6 +737,8 @@ export default function ComiketMap({
               days={days}
               weekday={weekday}
               onDayChange={onDayChange}
+              corporateMode={corporateMode}
+              onCorporateModeChange={handleCorporateModeChange}
               halls={halls}
               data={data}
               boothData={boothData}

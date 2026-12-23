@@ -1,7 +1,8 @@
 import type { OsmMapData } from './basemap/osm'
 import { featureLevels, tagValues } from './basemap/osm'
-import { rotatePoint, screenToWorld, worldToScreen } from './basemap/viewport'
+import { rotatePoint, screenToWorld, worldToScreen, pointInRing } from './basemap/viewport'
 import type { Point } from './basemap/viewport'
+import type { CorporateWorldMap } from './hall/corporatePlacement'
 import { filteredLevelStyle, hallLabel, matchesLevels } from './style'
 import { HallMapLayer, defaultHallDisplay, hallMetadata, hallRouteColor } from './hall/HallMapLayer'
 import type { HallDisplay } from './hall/HallMapLayer'
@@ -85,6 +86,8 @@ export class ComiketMapLayer {
   private registrationReports: HallRegistrationReport[] = []
   private readonly hallLayer = new HallMapLayer()
   private selectedLevels = new Set<number>()
+  private corporateMap: CorporateWorldMap | null = null
+  private hoveredCorporateId: string | null = null
   private pointer: Point | null = null
   private readonly hitIndexes = new WeakMap<MapHall, HallVisibility>()
   private readonly onHover: (label: string, clickable: boolean, hit: MapBoothHit | null, colour?: string) => void
@@ -521,6 +524,13 @@ export class ComiketMapLayer {
     this.requestDraw()
   }
 
+  setCorporateMap(map: CorporateWorldMap | null) {
+    if (this.corporateMap === map) return
+    this.corporateMap = map
+    this.hoveredCorporateId = null
+    this.requestDraw()
+  }
+
   setPointer(point: Point | null) {
     this.pointer = point
     if (this.hoverFrame !== null) return
@@ -541,12 +551,25 @@ export class ComiketMapLayer {
     let selected: MapBoothHit | null = null
     let hover: typeof this.hover = null
     let colour: string | undefined
+    let corpHit: string | null = null
     if (this.pointer && this.view && this.hallDisplay.visible && this.hallDisplay.boxes
       && this.pointer.x >= 0 && this.pointer.y >= 0
       && this.pointer.x <= this.size.width && this.pointer.y <= this.size.height) {
       const world = screenToWorld(this.pointer, this.view, this.size)
+      if (this.corporateMap && matchesLevels([4], this.selectedLevels)) {
+        const b = this.corporateMap.bounds
+        if (world.x >= b.minX && world.x <= b.maxX && world.y >= b.minY && world.y <= b.maxY) {
+          for (const booth of this.corporateMap.booths) {
+            if (pointInRing(world, booth.corners)) {
+              corpHit = booth.id
+              label = `企業 / ${booth.label}`
+              break
+            }
+          }
+        }
+      }
       const query = { minX: world.x, maxX: world.x, minY: world.y, maxY: world.y }
-      const candidates = this.transforms.placements.flatMap(placement => {
+      const candidates = corpHit ? [] : this.transforms.placements.flatMap(placement => {
         const hall = this.halls.find(item => item.index === placement.hallIndex)
         if (!hall || !hall.page.hallOutline) return []
         const level = hallMetadata(hall).level
@@ -584,7 +607,9 @@ export class ComiketMapLayer {
       this.hoverLabel = label
     }
     this.onHover(label, selected !== null, hover ? selected : null, colour)
-    if (hover?.hallIndex !== this.hover?.hallIndex || hover?.bbox !== this.hover?.bbox) {
+    const corpChanged = corpHit !== this.hoveredCorporateId
+    this.hoveredCorporateId = corpHit
+    if (corpChanged || hover?.hallIndex !== this.hover?.hallIndex || hover?.bbox !== this.hover?.bbox) {
       this.hover = hover
       if (redraw) this.requestDraw()
     }
@@ -675,9 +700,14 @@ export class ComiketMapLayer {
           this.hallLayer.drawRoutes(ctx, hall, placement, this.origin, dpr, !projected)
         }
       }
+      if (level === 4 && this.corporateMap && matchesLevels([4], this.selectedLevels)) {
+        this.drawCorporateMap(ctx, this.corporateMap, view.scale, view.rotation ?? 0)
+      }
     }
+    const levelsList = hallItems.map(item => item.level)
+    if (this.corporateMap && !levelsList.includes(4)) levelsList.push(4)
     return {
-      levels: hallItems.map(item => item.level),
+      levels: levelsList,
       featureStyle: item => highlightedAreas.has(item.feature.id) ? null : levelSelected(item) ? item.style
         : filteredLevelStyle({ ...item.style, hallLabel: null, lineDash: [...item.style.lineDash] }),
       showArrows: levelSelected,
@@ -689,6 +719,108 @@ export class ComiketMapLayer {
         this.drawOverlays(ctx, view.scale, highlighted, stairArrows)
       },
     }
+  }
+
+  private drawCorporateMap(
+    ctx: CanvasRenderingContext2D,
+    corporate: CorporateWorldMap,
+    scale: number,
+    rotation: number,
+  ) {
+    const ox = this.origin.x
+    const oy = this.origin.y
+    ctx.save()
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'square'
+
+    // 1. Booth fills
+    for (const booth of corporate.booths) {
+      const [c0, c1, c2, c3] = booth.corners
+      ctx.beginPath()
+      ctx.moveTo(c0.x - ox, c0.y - oy)
+      ctx.lineTo(c1.x - ox, c1.y - oy)
+      ctx.lineTo(c2.x - ox, c2.y - oy)
+      ctx.lineTo(c3.x - ox, c3.y - oy)
+      ctx.closePath()
+      ctx.fillStyle = booth.color
+      ctx.fill()
+    }
+
+    // 2. Internal dividers in one stroke call
+    if (corporate.dividers.length > 0) {
+      ctx.beginPath()
+      for (const edge of corporate.dividers) {
+        ctx.moveTo(edge.start.x - ox, edge.start.y - oy)
+        ctx.lineTo(edge.end.x - ox, edge.end.y - oy)
+      }
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.72)'
+      ctx.lineWidth = Math.max(0.8 / scale, 0.5)
+      ctx.stroke()
+    }
+
+    // 3. Merged outer borders in one stroke call
+    if (corporate.outline.length > 0) {
+      ctx.beginPath()
+      for (const edge of corporate.outline) {
+        ctx.moveTo(edge.start.x - ox, edge.start.y - oy)
+        ctx.lineTo(edge.end.x - ox, edge.end.y - oy)
+      }
+      ctx.strokeStyle = '#0f172a'
+      ctx.lineWidth = Math.max(1.8 / scale, 0.9)
+      ctx.stroke()
+    }
+
+    // 4. Hovered booth & parent block highlight
+    const hovered = this.hoveredCorporateId
+      ? corporate.booths.find(b => b.id === this.hoveredCorporateId) ?? null
+      : null
+    if (hovered) {
+      ctx.beginPath()
+      for (const edge of corporate.outline) {
+        if (edge.blockId !== hovered.blockId) continue
+        ctx.moveTo(edge.start.x - ox, edge.start.y - oy)
+        ctx.lineTo(edge.end.x - ox, edge.end.y - oy)
+      }
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.75)'
+      ctx.lineWidth = 3 / scale
+      ctx.stroke()
+
+      const [c0, c1, c2, c3] = hovered.corners
+      ctx.beginPath()
+      ctx.moveTo(c0.x - ox, c0.y - oy)
+      ctx.lineTo(c1.x - ox, c1.y - oy)
+      ctx.lineTo(c2.x - ox, c2.y - oy)
+      ctx.lineTo(c3.x - ox, c3.y - oy)
+      ctx.closePath()
+      ctx.fillStyle = 'rgba(255, 213, 79, 0.5)'
+      ctx.fill()
+      ctx.strokeStyle = '#2563eb'
+      ctx.lineWidth = 2.4 / scale
+      ctx.stroke()
+    }
+
+    // 5. Upright booth number labels
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    for (const booth of corporate.booths) {
+      const isHovered = booth.id === hovered?.id
+      const sidePx = booth.minSideWorld * scale
+      if (!isHovered && sidePx < 14) continue
+      const fontPx = Math.max(9, Math.min(18, Math.round(sidePx * 0.42)))
+      ctx.save()
+      ctx.translate(booth.center.x - ox, booth.center.y - oy)
+      ctx.rotate(-rotation)
+      ctx.scale(1 / scale, 1 / scale)
+      ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, sans-serif`
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)'
+      ctx.lineWidth = 2.5
+      ctx.strokeText(booth.label, 0, 0)
+      ctx.fillStyle = isHovered ? '#1e3a8a' : '#0f172a'
+      ctx.fillText(booth.label, 0, 0)
+      ctx.restore()
+    }
+
+    ctx.restore()
   }
 
   private drawOverlays(ctx: CanvasRenderingContext2D, scale: number,
