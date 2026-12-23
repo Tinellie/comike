@@ -246,6 +246,13 @@
       "when": 1797460000000,
       "tag": "0034_plan_item_purchased_by",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "5",
+      "when": 1797470000000,
+      "tag": "0035_corporate_booths",
+      "breakpoints": true
     }
   ]
 }

@@ -310,3 +310,18 @@ export const mapGenreRegions = mysqlTable('map_genre_regions', {
   genre_key: varchar('genre_key', { length: 300 }).notNull(),
   rectangles: json('rectangles').$type<MapRectangle[]>().notNull(),
 }, table => [primaryKey({ columns: [table.event_id, table.weekday, table.hall_group, table.genre_key] })])
+
+export const corporateBooths = mysqlTable('corporate_booths', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  booth_name: varchar('booth_name', { length: 255 }).notNull(),
+  booth_number: varchar('booth_number', { length: 32 }).notNull(),
+  description: longtext('description'),
+  official_url: text('official_url'),
+  image: varchar('image', { length: 128 }),
+  source_url: text('source_url').notNull(),
+  last_crawled_at: datetime('last_crawled_at', { mode: 'string' }).notNull(),
+}, table => [
+  index('corporate_booths_number_idx').on(table.booth_number),
+])
+
+export type CorporateBoothRow = typeof corporateBooths.$inferInsert

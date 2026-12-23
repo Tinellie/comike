@@ -96,6 +96,8 @@ import type { TwitterToolkit } from './social/twitter/toolkit.js'
 import { adminRouter } from './social/twitter/adminRoutes.js'
 import type { CorporateMapService } from './corporateMap/service.js'
 import { corporateMapRouter } from './corporateMap/routes.js'
+import type { CorporateBoothCrawlerService } from './corporateBooths/service.js'
+import { corporateBoothsRouter } from './corporateBooths/routes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -129,13 +131,14 @@ export interface AppOptions {
   twitterAccounts?: TwitterAccountPool
   twitterToolkit?: TwitterToolkit
   corporateMap?: CorporateMapService
+  corporateBooths?: CorporateBoothCrawlerService
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, planStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit, corporateMap,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, planStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit, corporateMap, corporateBooths,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -260,6 +263,15 @@ export function createApp({
     else originCheck(req, res, next)
   })
   if (corporateMap) app.use('/api/corporate-map', corporateMapRouter(corporateMap))
+  app.use('/api/corporate-booths', (req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD')
+      && (req.path === '/' || /^\/images\/[^/]+$/.test(req.path))) next()
+    else auth.requireAdmin(req, res, next)
+  }, (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') next()
+    else originCheck(req, res, next)
+  })
+  if (corporateBooths) app.use('/api/corporate-booths', corporateBoothsRouter(corporateBooths))
   app.use('/api/map', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else auth.requireAdmin(req, res, next)

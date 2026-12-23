@@ -7,8 +7,15 @@ import {
   CardContent,
   Chip,
   LinearProgress,
+  Link,
   MenuItem,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
   TextField,
   Typography,
 } from '@mui/material'
@@ -27,15 +34,50 @@ interface CorporateMapStatus {
   manifest: CorporateMapManifest | null
 }
 
+interface CorporateBoothRecord {
+  id: string
+  booth_name: string
+  booth_number: string
+  description: string | null
+  official_url: string | null
+  image: string | null
+  source_url: string
+  last_crawled_at: string
+}
+
+interface CorporateBoothCrawlStatus {
+  status: 'idle' | 'logging_in' | 'listing' | 'details' | 'saving' | 'completed' | 'failed'
+  action: string
+  total: number
+  processed: number
+  succeeded: number
+  failed: number
+  error: string | null
+  errors: Array<{ id: string; message: string }>
+  hasSavedSession: boolean
+  storedCount: number
+}
+
 const TARGET_URL = 'https://classic-webcatalog.circle.ms/Map/Booth/c1'
+const SYLLABARY_URL = 'https://classic-webcatalog.circle.ms/Booth/Syllabary'
 const ACTIVE_STATES = new Set<CorporateMapStatus['status']>(['logging_in', 'discovering', 'downloading'])
+const BOOTH_ACTIVE_STATES = new Set<CorporateBoothCrawlStatus['status']>(['logging_in', 'listing', 'details', 'saving'])
 
 function api<T>(path: string, body?: unknown, signal?: AbortSignal) {
   return remoteApi<T>('/api/corporate-map', path, body, signal)
 }
 
+function boothsApi<T>(path: string, body?: unknown, signal?: AbortSignal) {
+  return remoteApi<T>('/api/corporate-booths', path, body, signal)
+}
+
 export default function CorporatePreview() {
   const [status, setStatus] = useState<CorporateMapStatus | null>(null)
+  const [boothStatus, setBoothStatus] = useState<CorporateBoothCrawlStatus | null>(null)
+  const [booths, setBooths] = useState<CorporateBoothRecord[]>([])
+  const [boothBusy, setBoothBusy] = useState(false)
+  const [boothError, setBoothError] = useState<string | null>(null)
+  const [boothNotice, setBoothNotice] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [zoomMode, setZoomMode] = useState<'highest' | 'page'>('highest')
@@ -49,6 +91,17 @@ export default function CorporatePreview() {
     return result
   }, [])
 
+  const refreshBoothStatus = useCallback(async (signal?: AbortSignal) => {
+    const result = await boothsApi<CorporateBoothCrawlStatus>('status', undefined, signal)
+    if (result) setBoothStatus(result)
+    return result
+  }, [])
+
+  const refreshBoothList = useCallback(async (signal?: AbortSignal) => {
+    const result = await boothsApi<{ booths: CorporateBoothRecord[] }>('', undefined, signal)
+    if (result?.booths) setBooths(result.booths)
+  }, [])
+
   useEffect(() => {
     const controller = new AbortController()
     void api<CorporateMapStatus>('status', undefined, controller.signal).then(result => {
@@ -58,10 +111,23 @@ export default function CorporatePreview() {
       console.error('Corporate map status failed:', reason)
       setError(reason instanceof Error ? reason.message : '状态加载失败')
     })
+    void boothsApi<CorporateBoothCrawlStatus>('status', undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted && result) setBoothStatus(result)
+    }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return
+      console.error('Corporate booth status failed:', reason)
+    })
+    void fetch('/api/corporate-booths', { signal: controller.signal, cache: 'no-store' })
+      .then(async response => (response.ok ? ((await response.json()) as { booths: CorporateBoothRecord[] }) : null))
+      .then(result => {
+        if (!controller.signal.aborted && result?.booths) setBooths(result.booths)
+      })
+      .catch(() => {})
     return () => controller.abort()
   }, [])
 
   const active = Boolean(status && ACTIVE_STATES.has(status.status))
+  const boothActive = Boolean(boothStatus && BOOTH_ACTIVE_STATES.has(boothStatus.status))
 
   useEffect(() => {
     if (!active) return
@@ -88,6 +154,33 @@ export default function CorporatePreview() {
       clearTimeout(timer)
     }
   }, [active, refreshStatus])
+
+  useEffect(() => {
+    if (!boothActive) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
+      try {
+        const result = await refreshBoothStatus(controller.signal)
+        if (controller.signal.aborted) return
+        if (result && BOOTH_ACTIVE_STATES.has(result.status)) {
+          timer = setTimeout(() => { void poll() }, 1200)
+        } else if (result?.status === 'completed') {
+          setBoothNotice('企业摊位数据采集完成，已自动更新数据库。')
+          await refreshBoothList(controller.signal)
+        }
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        console.error('Corporate booth polling failed:', reason)
+        setBoothError(reason instanceof Error ? reason.message : '轮询摊位状态失败')
+      }
+    }
+    timer = setTimeout(() => { void poll() }, 1200)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [boothActive, refreshBoothStatus, refreshBoothList])
 
   async function startCrawl(useSavedSession: boolean) {
     setBusy(true)
@@ -138,8 +231,45 @@ export default function CorporatePreview() {
     }
   }
 
+  async function startBoothCrawl() {
+    setBoothBusy(true)
+    setBoothError(null)
+    setBoothNotice(null)
+    try {
+      const hasCreds = Boolean(username.trim() && password)
+      const payload = hasCreds
+        ? { username: username.trim(), password, useSavedSession: false }
+        : { useSavedSession: true }
+      const result = await boothsApi<CorporateBoothCrawlStatus>('crawl', payload)
+      if (result) setBoothStatus(result)
+      if (hasCreds) setPassword('')
+    } catch (reason) {
+      console.error('Corporate booth crawl start failed:', reason)
+      setBoothError(reason instanceof Error ? reason.message : '启动企业摊位采集失败')
+    } finally {
+      setBoothBusy(false)
+    }
+  }
+
+  async function stopBoothCrawl() {
+    setBoothBusy(true)
+    setBoothError(null)
+    try {
+      await boothsApi('stop', {})
+      await refreshBoothStatus()
+    } catch (reason) {
+      console.error('Corporate booth crawl stop failed:', reason)
+      setBoothError(reason instanceof Error ? reason.message : '停止失败')
+    } finally {
+      setBoothBusy(false)
+    }
+  }
+
   const progressValue = status && status.total > 0
     ? Math.min(100, Math.round((status.downloaded / status.total) * 100))
+    : undefined
+  const boothProgressValue = boothStatus && boothStatus.total > 0
+    ? Math.min(100, Math.round((boothStatus.processed / boothStatus.total) * 100))
     : undefined
   const manifest = status?.manifest ?? null
 
@@ -248,6 +378,113 @@ export default function CorporatePreview() {
                     />
                   )}
                 </Stack>
+              )}
+            </Stack>
+          </CardContent>
+        </Card>
+
+        <Card variant="outlined">
+          <CardContent>
+            <Stack spacing={2}>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                <Typography variant="h6">企业摊位数据（Syllabary）</Typography>
+                <Chip size="small" variant="outlined" label={`数据库已保存 ${booths.length} 条`} />
+              </Stack>
+              <Typography variant="body2" color="text.secondary">
+                入口：<code>{SYLLABARY_URL}</code>。自动爬取摊位名、番号、出展内容、公式网站及摊位图，完成后自动更新数据库。
+              </Typography>
+
+              {boothError && <Alert severity="error" onClose={() => setBoothError(null)}>{boothError}</Alert>}
+              {boothNotice && <Alert severity="success" onClose={() => setBoothNotice(null)}>{boothNotice}</Alert>}
+              {boothStatus?.status === 'failed' && boothStatus.error && (
+                <Alert severity="error">{boothStatus.error}</Alert>
+              )}
+
+              <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button
+                  variant="contained"
+                  color="secondary"
+                  disabled={boothBusy || boothActive || (!boothStatus?.hasSavedSession && (!username.trim() || !password))}
+                  onClick={() => { void startBoothCrawl() }}
+                >
+                  爬取企业摊位数据
+                </Button>
+                {boothActive && (
+                  <Button
+                    color="warning"
+                    variant="outlined"
+                    disabled={boothBusy}
+                    onClick={() => { void stopBoothCrawl() }}
+                  >
+                    停止
+                  </Button>
+                )}
+              </Stack>
+
+              {boothStatus && (boothActive || boothStatus.status === 'completed' || boothStatus.processed > 0) && (
+                <Stack spacing={1}>
+                  <Typography variant="body2" color="text.secondary">
+                    {boothStatus.action}
+                  </Typography>
+                  {boothActive && (
+                    <LinearProgress
+                      variant={boothProgressValue === undefined ? 'indeterminate' : 'determinate'}
+                      value={boothProgressValue}
+                    />
+                  )}
+                </Stack>
+              )}
+
+              {booths.length > 0 && (
+                <TableContainer sx={{ maxHeight: 420, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
+                  <Table size="small" stickyHeader>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell sx={{ width: 88 }}>摊位图</TableCell>
+                        <TableCell sx={{ width: 88 }}>番号</TableCell>
+                        <TableCell sx={{ width: 220 }}>名称</TableCell>
+                        <TableCell>出展内容</TableCell>
+                        <TableCell sx={{ width: 180 }}>公式网站</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {booths.map(booth => (
+                        <TableRow key={booth.id} hover>
+                          <TableCell>
+                            {booth.image ? (
+                              <Box
+                                component="img"
+                                src={`/api/corporate-booths/images/${booth.image}`}
+                                alt={booth.booth_name}
+                                sx={{ width: 64, height: 64, objectFit: 'contain', display: 'block', bgcolor: '#f8fafc', borderRadius: 0.5 }}
+                              />
+                            ) : (
+                              <Typography variant="caption" color="text.secondary">无图</Typography>
+                            )}
+                          </TableCell>
+                          <TableCell sx={{ fontFamily: 'ui-monospace, monospace', fontWeight: 600 }}>
+                            {booth.booth_number}
+                          </TableCell>
+                          <TableCell sx={{ fontWeight: 500 }}>
+                            <Link href={booth.source_url} target="_blank" rel="noopener noreferrer" underline="hover">
+                              {booth.booth_name}
+                            </Link>
+                          </TableCell>
+                          <TableCell sx={{ whiteSpace: 'pre-line', maxWidth: 420, fontSize: 12 }}>
+                            {booth.description || '—'}
+                          </TableCell>
+                          <TableCell sx={{ wordBreak: 'break-all', fontSize: 12 }}>
+                            {booth.official_url ? (
+                              <Link href={booth.official_url} target="_blank" rel="noopener noreferrer" underline="hover">
+                                {booth.official_url}
+                              </Link>
+                            ) : '—'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
               )}
             </Stack>
           </CardContent>
