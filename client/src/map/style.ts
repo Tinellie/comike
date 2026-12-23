@@ -118,7 +118,7 @@ export function compareMapStyles(left: MapStyle, right: MapStyle): number {
   return left.level - right.level || left.layer - right.layer
 }
 
-export function matchesLevels(levels: number[], selected: ReadonlySet<number>): boolean {
+export function matchesLevels(levels: readonly number[], selected: ReadonlySet<number>): boolean {
   return selected.size === 0 || levels.some(level => selected.has(level))
 }
 

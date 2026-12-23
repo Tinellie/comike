@@ -11,14 +11,14 @@ import type { Point } from '../basemap/viewport'
 type Edge = { from: number; to: number; multiplier: number; oneway?: boolean; levels?: readonly number[]; venueOnly?: boolean; connector?: boolean; ratioable?: boolean }
 export type RoutePoint = { edge: Edge; point: Point; origin?: Point; front?: Point; insideHall?: boolean }
 type PlannerStop = RoutePoint & { coefficient?: number }
-export type RouteStep = { start: Point; end: Point; connector?: boolean }
+export type RouteStep = { start: Point; end: Point; connector?: boolean; levels?: readonly number[] }
 type HallNavigation = { hall: MapHall; edges: Edge[]; toWorld: (p: Point) => Point }
-type Arc = { to: number; cost: number; connectorCost: number; connector?: boolean }
+type Arc = { to: number; cost: number; connectorCost: number; connector?: boolean; levels?: readonly number[] }
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
 export function shortestRoute(nodes: Point[], edges: Edge[], start: RoutePoint, end: RoutePoint) {
   const route = nearestRoute(nodes, edges, start, [end], false)
-  return route && { points: route.points, cost: route.cost }
+  return route && { points: route.points, steps: route.steps, cost: route.cost }
 }
 
 function approachCost({ origin, front, point }: RoutePoint) {
@@ -33,7 +33,8 @@ function nearestRoute(nodes: Point[], edges: Edge[], start: RoutePoint, ends: Pl
   function connect(from: number, to: number, edge: Edge, extra = 0) {
     const travelCost = distance(points[from], points[to]) * edge.multiplier
     links[from].push({ to, cost: travelCost + extra,
-      connectorCost: edge.connector && !edge.ratioable ? travelCost : 0, connector: edge.connector })
+      connectorCost: edge.connector && !edge.ratioable ? travelCost : 0, connector: edge.connector,
+      ...(edge.levels?.length ? { levels: edge.levels } : {}) })
   }
   const hallOnly = start.insideHall && ends.every(end => end.insideHall)
   for (const edge of edges) {
@@ -57,6 +58,7 @@ function nearestRoute(nodes: Point[], edges: Edge[], start: RoutePoint, ends: Pl
   const scores = points.map(() => Infinity)
   const connectorCosts = points.map(() => 0)
   const previous = points.map(() => -1)
+  const stepLevels: (readonly number[] | undefined)[] = points.map(() => undefined)
   const connectors = new Set<number>()
   const maxCoefficient = ends.reduce((max, end) => Math.max(max, end.coefficient ?? 1), 1)
   let winner = -1, bestStopScore = Infinity
@@ -82,12 +84,13 @@ function nearestRoute(nodes: Point[], edges: Edge[], start: RoutePoint, ends: Pl
       if (score < bestStopScore) { winner = current; bestStopScore = score }
       continue
     }
-    for (const { to, cost, connector, connectorCost } of links[current]) {
+    for (const { to, cost, connector, connectorCost, levels } of links[current]) {
       const next = scores[current] + cost
       if (next >= scores[to]) continue
       scores[to] = next
       connectorCosts[to] = connectorCosts[current] + connectorCost
       previous[to] = current
+      stepLevels[to] = levels
       if (connector) connectors.add(to)
       else connectors.delete(to)
       open.add(to)
@@ -98,7 +101,14 @@ function nearestRoute(nodes: Point[], edges: Edge[], start: RoutePoint, ends: Pl
   const steps: RouteStep[] = []
   for (let id = winner; id !== -1; id = previous[id]) {
     route.push(points[id])
-    if (previous[id] !== -1) steps.push({ start: points[previous[id]], end: points[id], connector: connectors.has(id) })
+    if (previous[id] !== -1) {
+      steps.push({
+        start: points[previous[id]],
+        end: points[id],
+        connector: connectors.has(id),
+        ...(stepLevels[id]?.length ? { levels: stepLevels[id] } : {}),
+      })
+    }
   }
   return { points: route.reverse(), steps: steps.reverse(), cost: scores[winner], stopIndex: winner - first - 1 }
 }
@@ -106,7 +116,8 @@ function nearestRoute(nodes: Point[], edges: Edge[], start: RoutePoint, ends: Pl
 export function buildNavigation(data: OsmMapData, halls: MapHall[], transforms: HallTransforms, hallLevel: (hall: MapHall) => number) {
   const nodes: Point[] = [], edges: Edge[] = []
   const addNode = (point: Point) => nodes.push(point) - 1
-  const connect = (from: number, to: number, multiplier: number) => edges.push({ from, to, multiplier })
+  const connect = (from: number, to: number, multiplier: number, levels?: readonly number[]) =>
+    edges.push({ from, to, multiplier, ...(levels?.length ? { levels } : {}) })
   const osmNodes = new Map<string, number>()
   const osmEdges = new Map<string, {
     cuts: Map<number, number>; forward: boolean; backward: boolean; levels: Set<number>; venueOnly: boolean; connector: boolean
@@ -180,7 +191,7 @@ export function buildNavigation(data: OsmMapData, halls: MapHall[], transforms: 
     const outside = key ? data.outsideHallRoutes.get(key) : undefined
     if (outside?.length) {
       projectHallPerimeter(world, hall.pathGraph.edges, outside, (node, segment, t, point) => {
-        connect(indices[node], cut(segment, t, point), 1)
+        connect(indices[node], cut(segment, t, point), 1, levels)
       })
     }
   }
@@ -240,10 +251,11 @@ export function queueStart(
   const entry = steps.findLastIndex(({ segment }) => !segment.venueEntry) + 1
   const points = [steps[0].forward ? steps[0].segment.start : steps[0].segment.end,
     ...steps.map(({ segment, forward }) => forward ? segment.end : segment.start)].slice(entry)
+  const entryLevels = steps.slice(entry).map(({ segment }) => segment.levels ?? [])
   const exitNode = navigation.osmNodes.get(exit)
   const edge = navigation.edges.find(({ from, to, oneway }) => from === exitNode || (!oneway && to === exitNode))
   if (exitNode === undefined || !edge) return null
-  return { points, start: { edge, point: navigation.nodes[exitNode] } }
+  return { points, entryLevels, start: { edge, point: navigation.nodes[exitNode] } }
 }
 
 export function greedyBoothRoute<T extends PlannerStop>(

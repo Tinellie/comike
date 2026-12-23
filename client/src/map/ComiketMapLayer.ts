@@ -61,6 +61,10 @@ function approachPoints({ origin, front, point }: RoutePoint): Point[] {
   return front ? [origin, front, point] : [origin, point]
 }
 
+function itemBaseLevel(levels: readonly number[]): number {
+  return levels.length ? Math.min(...levels) : 0
+}
+
 export class ComiketMapLayer {
   private readonly map: BasemapRenderer
   private readonly data: OsmMapData
@@ -144,13 +148,13 @@ export class ComiketMapLayer {
   private navigation: ReturnType<typeof buildNavigation> | null = null
   private routeStart: RoutePoint | null = null
   private routeEnd: RoutePoint | null = null
-  private routeLine: Path2D | null = null
-  private routeApproach: Path2D | null = null
+  private manualSegments: { line: Path2D; levels: readonly number[] }[] = []
+  private manualApproaches: { path: Path2D; levels: readonly number[] }[] = []
   private plannedRoute: PlannedRoute | null = null
   private inspectedStop: PlannedStop | null = null
-  private plannedSegments: { line: Path2D; start: Point; end: Point; from: number; to: number }[] = []
-  private plannedApproaches: { path: Path2D; color: string }[] = []
-  private plannedBoothFlashes: { corners: Point[]; distance: number; colour: string }[] = []
+  private plannedSegments: { line: Path2D; start: Point; end: Point; from: number; to: number; levels: readonly number[] }[] = []
+  private plannedApproaches: { path: Path2D; color: string; levels: readonly number[] }[] = []
+  private plannedBoothFlashes: { corners: Point[]; distance: number; colour: string; levels: readonly number[] }[] = []
   private routeHover: { hallIndex: number; booth: PreviewBooth; bbox: PreviewBooth['bbox'] } | null = null
 
   hasNavigationSelection() { return this.routeStart !== null }
@@ -162,12 +166,12 @@ export class ComiketMapLayer {
       this.onPlannedRoute([])
     }
     this.plannedSegments = []
+    this.manualSegments = []
+    this.manualApproaches = []
     this.updateRoutePulses()
     this.plannedApproaches = []
     this.plannedBoothFlashes = []
     this.routeStart = this.routeEnd = null
-    this.routeLine = null
-    this.routeApproach = null
     this.requestDraw()
   }
 
@@ -308,22 +312,29 @@ export class ComiketMapLayer {
   private drawPlannedRoute(route: PlannedRoute) {
     this.plannedRoute = route
     const { queue, visited, legs } = route
-    const entry = queue.points.slice(1).map((end, i) => ({ start: queue.points[i], end }))
+    const entry = queue.points.slice(1).map((end, i) => ({
+      start: queue.points[i],
+      end,
+      levels: queue.entryLevels[i]?.length ? queue.entryLevels[i] : (queue.start.edge.levels ?? []),
+    }))
     const progress = plannerRouteProgress([entry, ...legs])
     this.plannedSegments = progress.flat().filter(({ start, end }) => start.x !== end.x || start.y !== end.y)
-      .map(step => ({ ...step, line: localPath([[step.start, step.end]], this.origin, false) }))
+      .map(step => ({ ...step, levels: step.levels ?? [], line: localPath([[step.start, step.end]], this.origin, false) }))
     this.plannedApproaches = visited.map((stop, index) => ({
       path: localPath([approachPoints(stop)], this.origin, false),
       color: plannerProgressColor(progress[index + 1].at(-1)?.to ?? 0),
+      levels: stop.kind === 'waypoint'
+        ? [stop.level]
+        : [hallMetadata(this.navigation!.byHall.get(stop.hallIndex)!.hall).level],
     }))
-    const legLength = (steps: typeof entry) => steps.reduce((sum, { start, end }) =>
+    const legLength = (steps: readonly { start: Point; end: Point }[]) => steps.reduce((sum, { start, end }) =>
       sum + Math.hypot(end.x - start.x, end.y - start.y), 0)
     let distance = legLength(entry)
     this.plannedBoothFlashes = visited.flatMap((stop, index) => {
       distance += legLength(legs[index])
       if (stop.kind === 'waypoint') return []
       const { hallIndex, bbox, colour } = stop
-      const { toWorld } = this.navigation!.byHall.get(hallIndex)!
+      const { hall, toWorld } = this.navigation!.byHall.get(hallIndex)!
       const { x, y, width, height } = bbox
       // Leave room for the hall grid stroke, which is painted on the base canvas.
       const insetX = Math.min(2, width / 4), insetY = Math.min(2, height / 4)
@@ -331,12 +342,12 @@ export class ComiketMapLayer {
         { x: x + insetX, y: y + insetY }, { x: x + width - insetX, y: y + insetY },
         { x: x + width - insetX, y: y + height - insetY }, { x: x + insetX, y: y + height - insetY },
       ].map(toWorld)
-      return [{ corners, distance, colour }]
+      return [{ corners, distance, colour, levels: [hallMetadata(hall).level] }]
     })
+    this.manualSegments = []
+    this.manualApproaches = []
     this.routeStart = { ...queue.start, origin: queue.points[0] }
     this.routeEnd = visited[visited.length - 1]
-    this.routeLine = localPath([[...queue.points, ...legs.flatMap(steps => steps.map(step => step.end))]], this.origin, false)
-    this.routeApproach = null
     this.requestDraw()
     this.updateRoutePulses()
     this.onPlannedRoute(visited)
@@ -358,7 +369,7 @@ export class ComiketMapLayer {
     }
     if (!this.routeStart) {
       this.routeStart = selection.target
-      this.routeApproach = localPath([approachPoints(selection.target)], this.origin, false)
+      this.manualApproaches = [{ path: localPath([approachPoints(selection.target)], this.origin, false), levels: selection.target.edge.levels ?? [] }]
       this.requestDraw()
       return true
     }
@@ -368,10 +379,14 @@ export class ComiketMapLayer {
       return true
     }
     this.routeEnd = selection.target
-    this.routeLine = localPath([route.points], this.origin, false)
+    this.manualSegments = route.steps.filter(({ start, end }) => start.x !== end.x || start.y !== end.y)
+      .map(step => ({ line: localPath([[step.start, step.end]], this.origin, false), levels: step.levels ?? [] }))
     const startApproach = approachPoints(this.routeStart)
     const endApproach = approachPoints(this.routeEnd)
-    this.routeApproach = localPath([startApproach, endApproach], this.origin, false)
+    this.manualApproaches = [
+      { path: localPath([startApproach], this.origin, false), levels: this.routeStart.edge.levels ?? [] },
+      { path: localPath([endApproach], this.origin, false), levels: this.routeEnd.edge.levels ?? [] },
+    ]
     this.requestDraw()
     return true
   }
@@ -521,6 +536,7 @@ export class ComiketMapLayer {
   setLevels(levels: number[]) {
     this.selectedLevels = new Set(levels)
     this.clearGenreMarker()
+    this.updateRoutePulses()
     this.requestDraw()
   }
 
@@ -673,10 +689,12 @@ export class ComiketMapLayer {
         }
       }
     }
-    const highlighted = this.namedRoutePaths.filter(route => this.selectedRoutes.has(route.id))
-    const stairArrows = highlighted.filter(({ area, member }) => !area && member.style.lineDash.length)
-    const highlightedAreas = new Set(highlighted.filter(({ area }) => area).map(({ member }) => member.feature.id))
     const levelSelected = (item: StyledFeature) => matchesLevels(this.levelsByFeature.get(item) ?? [], this.selectedLevels)
+    const selectedNamed = this.namedRoutePaths.filter(route => this.selectedRoutes.has(route.id))
+    const activeNamed = selectedNamed.filter(route => levelSelected(route.member))
+    const filteredNamed = selectedNamed.filter(route => !levelSelected(route.member))
+    const stairArrows = activeNamed.filter(({ area, member }) => !area && member.style.lineDash.length)
+    const highlightedAreas = new Set(activeNamed.filter(({ area }) => area).map(({ member }) => member.feature.id))
     const afterLevel = (level: number) => {
       for (const { hall, placement, filtered } of hallItems.filter(item => item.level === level)) {
         const inspected = this.inspectedStop?.kind === 'booth' ? this.inspectedStop : null
@@ -700,14 +718,39 @@ export class ComiketMapLayer {
           this.hallLayer.drawRoutes(ctx, hall, placement, this.origin, dpr, !projected)
         }
       }
+      this.drawFilteredNamedRoutesAtLevel(ctx, filteredNamed, level)
+      this.drawFilteredRouteAtLevel(ctx, view.scale, level)
       if (level === 4 && this.corporateMap && matchesLevels([4], this.selectedLevels)) {
         this.drawCorporateMap(ctx, this.corporateMap, view.scale, view.rotation ?? 0)
       }
     }
-    const levelsList = hallItems.map(item => item.level)
-    if (this.corporateMap && !levelsList.includes(4)) levelsList.push(4)
+    const levelsSet = new Set(hallItems.map(item => item.level))
+    if (this.corporateMap) levelsSet.add(4)
+    for (const route of filteredNamed) levelsSet.add(route.member.style.level)
+    if (this.routeStart) {
+      for (const seg of this.plannedSegments) {
+        if (!matchesLevels(seg.levels, this.selectedLevels)) levelsSet.add(itemBaseLevel(seg.levels))
+      }
+      for (const seg of this.manualSegments) {
+        if (!matchesLevels(seg.levels, this.selectedLevels)) levelsSet.add(itemBaseLevel(seg.levels))
+      }
+      for (const app of this.plannedApproaches) {
+        if (!matchesLevels(app.levels, this.selectedLevels)) levelsSet.add(itemBaseLevel(app.levels))
+      }
+      for (const app of this.manualApproaches) {
+        if (!matchesLevels(app.levels, this.selectedLevels)) levelsSet.add(itemBaseLevel(app.levels))
+      }
+      for (const marker of [this.routeStart, this.routeEnd]) {
+        if (!marker) continue
+        const levels = marker.edge.levels ?? []
+        if (!matchesLevels(levels, this.selectedLevels)) levelsSet.add(itemBaseLevel(levels))
+      }
+      if (this.inspectedStop?.kind === 'waypoint' && !matchesLevels([this.inspectedStop.level], this.selectedLevels)) {
+        levelsSet.add(this.inspectedStop.level)
+      }
+    }
     return {
-      levels: levelsList,
+      levels: [...levelsSet],
       featureStyle: item => highlightedAreas.has(item.feature.id) ? null : levelSelected(item) ? item.style
         : filteredLevelStyle({ ...item.style, hallLabel: null, lineDash: [...item.style.lineDash] }),
       showArrows: levelSelected,
@@ -716,7 +759,7 @@ export class ComiketMapLayer {
       afterLevel,
       afterFeatures: () => {
         this.boothImages?.endFrame()
-        this.drawOverlays(ctx, view.scale, highlighted, stairArrows)
+        this.drawOverlays(ctx, view.scale, activeNamed, stairArrows)
       },
     }
   }
@@ -823,6 +866,123 @@ export class ComiketMapLayer {
     ctx.restore()
   }
 
+  private drawFilteredNamedRoutesAtLevel(
+    ctx: CanvasRenderingContext2D,
+    filteredNamed: ComiketMapLayer['namedRoutePaths'],
+    level: number,
+  ) {
+    const items = filteredNamed.filter(({ member }) => member.style.level === level)
+    if (!items.length) return
+    ctx.save()
+    ctx.lineJoin = ctx.lineCap = 'round'
+    const stairWidth = 2.6
+    const strokeRoute = ({ path, style }: StyledFeature, casing = 0) => {
+      ctx.lineWidth = ((style.lineDash.length ? stairWidth : 1.8) + casing) / this.metersPerUnit
+      ctx.setLineDash(casing ? [] : style.lineDash.map(length => length / this.metersPerUnit))
+      ctx.lineCap = style.lineDash.length ? 'butt' : 'round'
+      ctx.stroke(path)
+    }
+    for (const { member, area } of items) {
+      if (!area) continue
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.35)'
+      ctx.fill(member.path, 'evenodd')
+    }
+    const lines = items.filter(({ area }) => !area)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
+    for (const { member } of lines) strokeRoute(member, 1.2)
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.lineCap = 'butt'
+    ctx.lineWidth = stairWidth / this.metersPerUnit
+    ctx.globalAlpha = 0.5
+    ctx.strokeStyle = '#9ca3af'
+    for (const { member } of lines) {
+      if (!member.style.lineDash.length) continue
+      ctx.stroke(member.path)
+    }
+    ctx.restore()
+    ctx.setLineDash([])
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
+    ctx.lineWidth = 1.2 / this.metersPerUnit
+    for (const { member } of lines) ctx.stroke(member.arrows)
+    ctx.strokeStyle = ctx.fillStyle = '#9ca3af'
+    for (const { member } of lines) {
+      strokeRoute(member)
+      ctx.fill(member.arrows)
+    }
+    ctx.restore()
+  }
+
+  private drawFilteredRouteAtLevel(ctx: CanvasRenderingContext2D, scale: number, level: number) {
+    if (!this.routeStart) return
+    const matchFiltered = (levels: readonly number[]) =>
+      !matchesLevels(levels, this.selectedLevels) && itemBaseLevel(levels) === level
+    const planned = this.plannedSegments.filter(seg => matchFiltered(seg.levels))
+    const manual = this.manualSegments.filter(seg => matchFiltered(seg.levels))
+    const plannedApproaches = this.plannedApproaches.filter(app => matchFiltered(app.levels))
+    const manualApproaches = this.manualApproaches.filter(app => matchFiltered(app.levels))
+    const showStart = matchFiltered(this.routeStart.edge.levels ?? [])
+    const showEnd = this.plannedRoute?.visited.at(-1)?.kind !== 'waypoint'
+      && Boolean(this.routeEnd && matchFiltered(this.routeEnd.edge.levels ?? []))
+    const stop = this.inspectedStop
+    const showWaypoint = stop?.kind === 'waypoint' && matchFiltered([stop.level])
+
+    if (!planned.length && !manual.length && !plannedApproaches.length && !manualApproaches.length
+      && !showStart && !showEnd && !showWaypoint) return
+
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.lineJoin = ctx.lineCap = 'round'
+    if (this.plannedSegments.length) {
+      if (planned.length) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
+        ctx.lineWidth = 5 / scale
+        for (const { line } of planned) ctx.stroke(line)
+        ctx.strokeStyle = '#9ca3af'
+        ctx.lineWidth = 3 / scale
+        for (const { line } of planned) ctx.stroke(line)
+      }
+    } else if (manual.length) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'
+      ctx.lineWidth = 8 / scale
+      for (const { line } of manual) ctx.stroke(line)
+      ctx.strokeStyle = '#9ca3af'
+      ctx.lineWidth = 5 / scale
+      for (const { line } of manual) ctx.stroke(line)
+    }
+    if (plannedApproaches.length || manualApproaches.length) {
+      ctx.setLineDash([5 / scale, 4 / scale])
+      ctx.lineWidth = 3 / scale
+      ctx.strokeStyle = '#9ca3af'
+      for (const { path } of (this.plannedSegments.length ? plannedApproaches : manualApproaches)) {
+        ctx.stroke(path)
+      }
+      ctx.setLineDash([])
+    }
+    for (const marker of [showStart ? this.routeStart : null, showEnd ? this.routeEnd : null]) {
+      if (!marker) continue
+      ctx.beginPath()
+      const point = marker.origin ?? marker.point
+      ctx.arc(point.x - this.origin.x, point.y - this.origin.y, 6 / scale, 0, 2 * Math.PI)
+      ctx.fillStyle = '#9ca3af'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
+      ctx.lineWidth = 2 / scale
+      ctx.stroke()
+    }
+    if (showWaypoint && stop) {
+      ctx.beginPath()
+      ctx.arc(stop.point.x - this.origin.x, stop.point.y - this.origin.y, 5 / scale, 0, 2 * Math.PI)
+      ctx.fillStyle = '#9ca3af'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
+      ctx.lineWidth = 2 / scale
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
   private drawOverlays(ctx: CanvasRenderingContext2D, scale: number,
     highlighted: ComiketMapLayer['namedRoutePaths'], stairArrows: ComiketMapLayer['namedRoutePaths']) {
     const report = this.hallDisplay.visible ? this.registrationReports.find(report => report.hallIndex === this.selectedHall) : undefined
@@ -890,46 +1050,57 @@ export class ComiketMapLayer {
       ctx.restore()
     }
     if (this.routeStart) {
+      const visiblePlanned = this.plannedSegments.filter(seg => matchesLevels(seg.levels, this.selectedLevels))
+      const visibleManual = this.manualSegments.filter(seg => matchesLevels(seg.levels, this.selectedLevels))
+      const visiblePlannedApproaches = this.plannedApproaches.filter(app => matchesLevels(app.levels, this.selectedLevels))
+      const visibleManualApproaches = this.manualApproaches.filter(app => matchesLevels(app.levels, this.selectedLevels))
+      const markerVisible = (marker: RoutePoint | null) =>
+        Boolean(marker && matchesLevels(marker.edge.levels ?? [], this.selectedLevels))
       ctx.save()
       ctx.setLineDash([])
       ctx.lineJoin = ctx.lineCap = 'round'
-      if (this.routeLine) {
-        ctx.strokeStyle = '#fff'
-        ctx.lineWidth = (this.plannedSegments.length ? 5 : 8) / scale
-        ctx.stroke(this.routeLine)
-      }
-      ctx.lineWidth = (this.plannedSegments.length ? 3 : 5) / scale
       if (this.plannedSegments.length) {
-        for (const { line, start, end, from, to } of this.plannedSegments) {
-          if (from === to) {
-            ctx.strokeStyle = plannerProgressColor(from)
-          } else {
-            const { x, y } = this.origin
-            ctx.strokeStyle = plannerGradient(ctx, { x: start.x - x, y: start.y - y },
-              { x: end.x - x, y: end.y - y }, from, to)
+        if (visiblePlanned.length) {
+          ctx.strokeStyle = '#fff'
+          ctx.lineWidth = 5 / scale
+          for (const { line } of visiblePlanned) ctx.stroke(line)
+          ctx.lineWidth = 3 / scale
+          for (const { line, start, end, from, to } of visiblePlanned) {
+            if (from === to) {
+              ctx.strokeStyle = plannerProgressColor(from)
+            } else {
+              const { x, y } = this.origin
+              ctx.strokeStyle = plannerGradient(ctx, { x: start.x - x, y: start.y - y },
+                { x: end.x - x, y: end.y - y }, from, to)
+            }
+            ctx.stroke(line)
           }
-          ctx.stroke(line)
         }
-      } else if (this.routeLine) {
+      } else if (visibleManual.length) {
+        ctx.strokeStyle = '#fff'
+        ctx.lineWidth = 8 / scale
+        for (const { line } of visibleManual) ctx.stroke(line)
         ctx.strokeStyle = '#df4913'
-        ctx.stroke(this.routeLine)
+        ctx.lineWidth = 5 / scale
+        for (const { line } of visibleManual) ctx.stroke(line)
       }
-      if (this.routeApproach || this.plannedSegments.length) {
+      if (visibleManualApproaches.length || visiblePlannedApproaches.length) {
         ctx.setLineDash([5 / scale, 4 / scale])
         ctx.lineWidth = 3 / scale
-        if (this.routeApproach) {
+        if (!this.plannedSegments.length) {
           ctx.strokeStyle = '#df4913'
-          ctx.stroke(this.routeApproach)
+          for (const { path } of visibleManualApproaches) ctx.stroke(path)
         }
-        for (const { path, color } of this.plannedApproaches) {
+        for (const { path, color } of visiblePlannedApproaches) {
           ctx.strokeStyle = color
           ctx.stroke(path)
         }
         ctx.setLineDash([])
       }
       for (const [marker, color] of [
-        [this.routeStart, this.plannedSegments.length ? plannerProgressColor(0) : '#067348'],
-        [this.plannedRoute?.visited.at(-1)?.kind === 'waypoint' ? null : this.routeEnd,
+        [markerVisible(this.routeStart) ? this.routeStart : null,
+          this.plannedSegments.length ? plannerProgressColor(0) : '#067348'],
+        [this.plannedRoute?.visited.at(-1)?.kind === 'waypoint' || !markerVisible(this.routeEnd) ? null : this.routeEnd,
           this.plannedApproaches.at(-1)?.color ?? '#df4913'],
       ] as const) {
         if (!marker) continue
@@ -943,7 +1114,7 @@ export class ComiketMapLayer {
         ctx.stroke()
       }
       const stop = this.inspectedStop
-      if (stop?.kind === 'waypoint') {
+      if (stop?.kind === 'waypoint' && matchesLevels([stop.level], this.selectedLevels)) {
         ctx.beginPath()
         ctx.arc(stop.point.x - this.origin.x, stop.point.y - this.origin.y, 5 / scale, 0, 2 * Math.PI)
         ctx.fillStyle = '#1565c0'
@@ -1008,8 +1179,12 @@ export class ComiketMapLayer {
     const { metersPerUnit } = this
     const showRoutePulses = this.showRoutePulses
     drawRoutePulses(ctx, view, size, pixelRatio, metersPerUnit, time,
-      showRoutePulses ? this.plannedSegments : [],
-      showRoutePulses ? this.plannedBoothFlashes : [])
+      showRoutePulses
+        ? this.plannedSegments.map(seg => ({ ...seg, filtered: !matchesLevels(seg.levels, this.selectedLevels) }))
+        : [],
+      showRoutePulses
+        ? this.plannedBoothFlashes.map(flash => ({ ...flash, filtered: !matchesLevels(flash.levels, this.selectedLevels) }))
+        : [])
     if (this.genreMarker && !drawGenreMarker(ctx, view, size, this.genreMarker, time, this.reducedMotion.matches)) {
       this.genreMarker = null
     }
