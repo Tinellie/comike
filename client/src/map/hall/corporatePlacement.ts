@@ -107,11 +107,29 @@ function insetBounds(bounds: LocalBounds, pad: number): LocalBounds {
   }
 }
 
-function classifyZone(label: string): 'south' | 'west' | 'concourse' {
+function pointInRing(p: Point, ring: readonly Point[]): boolean {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!
+    const b = ring[j]!
+    if (((a.y > p.y) !== (b.y > p.y))
+      && (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+function pointInFeatures(p: Point, features: readonly OsmFeature[]): boolean {
+  return features.some(f => f.paths.some(ring => pointInRing(p, ring)))
+}
+
+type CorporateZone = 'south' | 'west'
+
+function classifyZone(label: string): CorporateZone {
   const num = Number.parseInt(label, 10)
-  if (Number.isFinite(num) && num >= 2000) return 'south'
-  if (Number.isFinite(num) && num >= 1000) return 'west'
-  return 'concourse'
+  if (Number.isFinite(num) && num >= 1000 && num < 2000) return 'west'
+  return 'south'
 }
 
 export function buildCorporateMapPlacement(
@@ -128,14 +146,13 @@ export function buildCorporateMapPlacement(
     const codes = hallCodes(f.tags)
     return codes.includes('S3') || codes.includes('S4')
   })
-  const westFeatures = fourFFeatures.filter(f => {
+  const westHallFeatures = fourFFeatures.filter(f => {
     const codes = hallCodes(f.tags)
-    if (codes.includes('W3') || codes.includes('W4')) return true
-    if (f.tags.hall === 'w' && typeof f.tags.name === 'string' && f.tags.name.includes('アトリウム')) {
-      return true
-    }
-    return false
+    return codes.includes('W3') || codes.includes('W4')
   })
+  const westFeatures = westHallFeatures.length
+    ? westHallFeatures
+    : fourFFeatures.filter(f => f.tags.hall === 'w' && typeof f.tags.name === 'string' && f.tags.name.includes('アトリウム'))
 
   if (!southFeatures.length && !westFeatures.length) return null
 
@@ -181,19 +198,6 @@ export function buildCorporateMapPlacement(
     ? insetBounds(computeLocalBounds(featurePoints(westFeatures).map(transform.worldToLocal)), 0.5)
     : null
 
-  let concourseBounds: LocalBounds | null = null
-  if (southBounds && westBounds) {
-    const gapMinY = Math.min(southBounds.maxY, westBounds.maxY)
-    const gapMaxY = Math.max(southBounds.minY, westBounds.minY)
-    const minY = gapMaxY > gapMinY ? southBounds.maxY : southBounds.maxY - 12
-    const maxY = gapMaxY > gapMinY ? westBounds.minY : westBounds.minY + 12
-    const overlapMinX = Math.max(westBounds.minX, southBounds.minX)
-    const overlapMaxX = Math.min(westBounds.maxX, southBounds.maxX)
-    const minX = overlapMaxX - overlapMinX > 12 ? overlapMinX : Math.min(westBounds.minX, southBounds.minX)
-    const maxX = overlapMaxX - overlapMinX > 12 ? overlapMaxX : Math.max(westBounds.maxX, southBounds.maxX)
-    concourseBounds = { minX, maxX, minY: Math.min(minY, maxY), maxY: Math.max(minY, maxY) }
-  }
-
   const detected = groupAndMergeCorporateBooths(
     rawBooths.map(b => ({
       boothId: b.id,
@@ -202,15 +206,18 @@ export function buildCorporateMapPlacement(
     })),
   )
 
-  const zoneTargets: Record<'south' | 'west' | 'concourse', LocalBounds | null> = {
+  const zoneTargets: Record<CorporateZone, LocalBounds | null> = {
     south: southBounds ?? westBounds,
     west: westBounds ?? southBounds,
-    concourse: concourseBounds ?? southBounds ?? westBounds,
+  }
+  const zoneFeatures: Record<CorporateZone, OsmFeature[]> = {
+    south: southFeatures.length ? southFeatures : westFeatures,
+    west: westFeatures.length ? westFeatures : southFeatures,
   }
 
-  // Group booths by zone and compute source bounds per zone
-  const zoneBooths = new Map<'south' | 'west' | 'concourse', typeof detected.booths>()
-  const blockZone = new Map<string, 'south' | 'west' | 'concourse'>()
+  // Group booths into the two rigid macro-regions (South and West)
+  const zoneBooths = new Map<CorporateZone, typeof detected.booths>()
+  const blockZone = new Map<string, CorporateZone>()
 
   for (const booth of detected.booths) {
     const zone = classifyZone(booth.label)
@@ -223,11 +230,20 @@ export function buildCorporateMapPlacement(
     if (!blockZone.has(booth.blockId)) blockZone.set(booth.blockId, zone)
   }
 
-  const mapZonePoint = new Map<'south' | 'west' | 'concourse', (x: number, y: number) => Point>()
-  const worldScaleByZone = new Map<'south' | 'west' | 'concourse', { sx: number; sy: number }>()
+  const anchors: ReadonlyArray<readonly [number, number]> = [
+    [0.5, 0.5],
+    [0, 0], [0, 0.5], [0.5, 0],
+    [1, 0], [0, 1],
+    [1, 0.5], [0.5, 1],
+    [1, 1],
+  ]
+
+  const mapZonePoint = new Map<CorporateZone, (x: number, y: number) => Point>()
+  const worldScaleByZone = new Map<CorporateZone, number>()
 
   for (const [zone, list] of zoneBooths) {
     const target = zoneTargets[zone]
+    const features = zoneFeatures[zone]
     if (!target || !list.length) continue
     const srcMinX = Math.min(...list.map(b => b.rect.x))
     const srcMaxX = Math.max(...list.map(b => b.rect.x + b.rect.width))
@@ -237,13 +253,59 @@ export function buildCorporateMapPlacement(
     const srcH = Math.max(1, srcMaxY - srcMinY)
     const tgtW = Math.max(1, target.maxX - target.minX)
     const tgtH = Math.max(1, target.maxY - target.minY)
-    const sx = tgtW / srcW
-    const sy = tgtH / srcH
-    worldScaleByZone.set(zone, { sx, sy })
+    const sMax = Math.min(tgtW / srcW, tgtH / srcH)
+
+    const fitsAt = (s: number, ax: number, ay: number): boolean => {
+      const ox = target.minX + (tgtW - srcW * s) * ax
+      const oy = target.minY + (tgtH - srcH * s) * ay
+      for (const b of list) {
+        const { x, y, width, height } = b.rect
+        const corners = [
+          { x: ox + (x - srcMinX) * s, y: oy + (y - srcMinY) * s },
+          { x: ox + (x + width - srcMinX) * s, y: oy + (y - srcMinY) * s },
+          { x: ox + (x + width - srcMinX) * s, y: oy + (y + height - srcMinY) * s },
+          { x: ox + (x - srcMinX) * s, y: oy + (y + height - srcMinY) * s },
+        ]
+        for (const c of corners) {
+          if (!pointInFeatures(transform.localToWorld(c), features)) return false
+        }
+      }
+      return true
+    }
+
+    const findAnchor = (s: number): { ax: number; ay: number } | null => {
+      for (const [ax, ay] of anchors) {
+        if (fitsAt(s, ax, ay)) return { ax, ay }
+      }
+      return null
+    }
+
+    let bestS = sMax
+    let bestAnchor = findAnchor(sMax)
+    if (!bestAnchor) {
+      let lo = sMax * 0.1
+      let hi = sMax
+      for (let iter = 0; iter < 16; iter++) {
+        const mid = (lo + hi) / 2
+        const found = findAnchor(mid)
+        if (found) {
+          bestS = mid
+          bestAnchor = found
+          lo = mid
+        } else {
+          hi = mid
+        }
+      }
+    }
+    const finalAnchor = bestAnchor ?? { ax: 0.5, ay: 0.5 }
+    const s = bestS
+    const offsetX = target.minX + (tgtW - srcW * s) * finalAnchor.ax
+    const offsetY = target.minY + (tgtH - srcH * s) * finalAnchor.ay
+    worldScaleByZone.set(zone, s)
     mapZonePoint.set(zone, (x: number, y: number) =>
       transform.localToWorld({
-        x: target.minX + (x - srcMinX) * sx,
-        y: target.minY + (y - srcMinY) * sy,
+        x: offsetX + (x - srcMinX) * s,
+        y: offsetY + (y - srcMinY) * s,
       }),
     )
   }
@@ -264,8 +326,8 @@ export function buildCorporateMapPlacement(
   for (const booth of detected.booths) {
     const zone = classifyZone(booth.label)
     const mapper = mapZonePoint.get(zone)
-    const sc = worldScaleByZone.get(zone)
-    if (!mapper || !sc) continue
+    const s = worldScaleByZone.get(zone)
+    if (!mapper || s === undefined) continue
     const { x, y, width, height } = booth.rect
     const c0 = mapper(x, y)
     const c1 = mapper(x + width, y)
@@ -282,7 +344,7 @@ export function buildCorporateMapPlacement(
       color: booth.color,
       corners: [c0, c1, c2, c3],
       center: mapper(x + width / 2, y + height / 2),
-      minSideWorld: Math.min(width * sc.sx, height * sc.sy),
+      minSideWorld: Math.min(width, height) * s,
     })
   }
 

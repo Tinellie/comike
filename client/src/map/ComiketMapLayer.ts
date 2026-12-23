@@ -786,7 +786,7 @@ export class ComiketMapLayer {
     ctx: CanvasRenderingContext2D,
     corporate: CorporateWorldMap,
     scale: number,
-    rotation: number,
+    viewRotationDeg: number,
   ) {
     const ox = this.origin.x
     const oy = this.origin.y
@@ -814,8 +814,8 @@ export class ComiketMapLayer {
         ctx.moveTo(edge.start.x - ox, edge.start.y - oy)
         ctx.lineTo(edge.end.x - ox, edge.end.y - oy)
       }
-      ctx.strokeStyle = 'rgba(30, 41, 59, 0.72)'
-      ctx.lineWidth = Math.max(0.8 / scale, 0.5)
+      ctx.strokeStyle = '#444444'
+      ctx.lineWidth = 0.16 / this.metersPerUnit
       ctx.stroke()
     }
 
@@ -826,8 +826,8 @@ export class ComiketMapLayer {
         ctx.moveTo(edge.start.x - ox, edge.start.y - oy)
         ctx.lineTo(edge.end.x - ox, edge.end.y - oy)
       }
-      ctx.strokeStyle = '#0f172a'
-      ctx.lineWidth = Math.max(1.8 / scale, 0.9)
+      ctx.strokeStyle = '#222222'
+      ctx.lineWidth = 0.34 / this.metersPerUnit
       ctx.stroke()
     }
 
@@ -860,7 +860,11 @@ export class ComiketMapLayer {
       ctx.stroke()
     }
 
-    // 5. Upright booth number labels
+    // 5. Booth number labels locked to hall axis, flipping 180° when upside-down
+    const baseDeg = corporate.worldAngleRad * 180 / Math.PI
+    const flipDeg = Math.round((baseDeg + viewRotationDeg) / 180) * 180
+    const textWorldAngleRad = (baseDeg - flipDeg) * Math.PI / 180
+
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     for (const booth of corporate.booths) {
@@ -870,7 +874,7 @@ export class ComiketMapLayer {
       const fontPx = Math.max(9, Math.min(18, Math.round(sidePx * 0.42)))
       ctx.save()
       ctx.translate(booth.center.x - ox, booth.center.y - oy)
-      ctx.rotate(-rotation)
+      ctx.rotate(textWorldAngleRad)
       ctx.scale(1 / scale, 1 / scale)
       ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, sans-serif`
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)'
