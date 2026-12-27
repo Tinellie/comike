@@ -68,6 +68,13 @@ export const userFavorites = mysqlTable('user_favorites', {
   memo: text('memo').notNull(),
 }, table => [primaryKey({ columns: [table.user_id, table.circle_id] })])
 
+export const userCorporateFavorites = mysqlTable('user_corporate_favorites', {
+  user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  booth_id: varchar('booth_id', { length: 32 }).notNull(),
+  colour: char('colour', { length: 7 }),
+  memo: text('memo').notNull(),
+}, table => [primaryKey({ columns: [table.user_id, table.booth_id] })])
+
 export const userColourPriorities = mysqlTable('user_colour_priorities', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
   colour: char('colour', { length: 7 }).notNull(),
@@ -310,3 +317,20 @@ export const mapGenreRegions = mysqlTable('map_genre_regions', {
   genre_key: varchar('genre_key', { length: 300 }).notNull(),
   rectangles: json('rectangles').$type<MapRectangle[]>().notNull(),
 }, table => [primaryKey({ columns: [table.event_id, table.weekday, table.hall_group, table.genre_key] })])
+
+export const corporateBooths = mysqlTable('corporate_booths', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  event_id: varchar('event_id', { length: 32 }).notNull().default(''),
+  booth_name: varchar('booth_name', { length: 255 }).notNull(),
+  booth_number: varchar('booth_number', { length: 32 }).notNull(),
+  description: longtext('description'),
+  official_url: text('official_url'),
+  image: varchar('image', { length: 128 }),
+  source_url: text('source_url').notNull(),
+  last_crawled_at: datetime('last_crawled_at', { mode: 'string' }).notNull(),
+}, table => [
+  index('corporate_booths_event_id_idx').on(table.event_id),
+  index('corporate_booths_number_idx').on(table.booth_number),
+])
+
+export type CorporateBoothRow = typeof corporateBooths.$inferInsert

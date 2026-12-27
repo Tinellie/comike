@@ -94,6 +94,10 @@ import { ActivityLog, activityMiddleware, recordActivityError } from './activity
 import { TwitterAccountPool } from './social/twitter/accounts.js'
 import type { TwitterToolkit } from './social/twitter/toolkit.js'
 import { adminRouter } from './social/twitter/adminRoutes.js'
+import type { CorporateMapService } from './corporateMap/service.js'
+import { corporateMapRouter } from './corporateMap/routes.js'
+import type { CorporateBoothCrawlerService } from './corporateBooths/service.js'
+import { corporateBoothsRouter } from './corporateBooths/routes.js'
 
 const esriTiles = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
 
@@ -126,13 +130,15 @@ export interface AppOptions {
   activity?: ActivityLog
   twitterAccounts?: TwitterAccountPool
   twitterToolkit?: TwitterToolkit
+  corporateMap?: CorporateMapService
+  corporateBooths?: CorporateBoothCrawlerService
 }
 
 export function createApp({
   checkDatabase, clientDirectory, recognitionDirectory, osmFile, hallTransformsFile, hallEditorOrigin,
   regeneratePreview,
   crawler, initializeDatabase, authStore, secureCookie, trustProxy,
-  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, planStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit,
+  boothStore, mediaRoot, favorites, twitterFavorites, colourStore, mapRouteStore, planStore, pixiv, twitter, genres, boothTranslations, genreIcons, twitterCompletion, activity, twitterAccounts, twitterToolkit, corporateMap, corporateBooths,
 }: AppOptions) {
   const app = express()
   app.disable('x-powered-by')
@@ -248,6 +254,26 @@ export function createApp({
     else auth.requireAdmin(req, res, next)
   })
   app.use('/api/crawler', auth.requireAdmin)
+  app.use('/api/corporate-map', (req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD')
+      && (req.path === '/manifest' || /^\/tiles\/[^/]+$/.test(req.path))) next()
+    else auth.requireAdmin(req, res, next)
+  }, (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') next()
+    else originCheck(req, res, next)
+  })
+  if (corporateMap) app.use('/api/corporate-map', corporateMapRouter(corporateMap))
+  app.use('/api/corporate-booths', (req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD')
+      && (req.path === '/' || /^\/\d+$/.test(req.path) || /^\/images\/[^/]+$/.test(req.path))) next()
+    else if (((req.method === 'GET' || req.method === 'HEAD') && req.path === '/favorites')
+      || (req.method === 'PATCH' && /^\/\d+\/favorite$/.test(req.path))) auth.requireUser(req, res, next)
+    else auth.requireAdmin(req, res, next)
+  }, (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') next()
+    else originCheck(req, res, next)
+  })
+  if (corporateBooths) app.use('/api/corporate-booths', corporateBoothsRouter(corporateBooths, auth.currentUser))
   app.use('/api/map', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else auth.requireAdmin(req, res, next)

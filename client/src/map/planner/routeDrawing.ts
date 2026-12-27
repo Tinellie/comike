@@ -31,8 +31,8 @@ export function plannerGradient(ctx: CanvasRenderingContext2D, a: Point, b: Poin
 
 export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, size: Size,
   pixelRatio: number, metersPerUnit: number, time: number,
-  segments: readonly { start: Point; end: Point; from: number; to: number }[],
-  flashes: readonly { corners: Point[]; distance: number; colour: string }[]) {
+  segments: readonly { start: Point; end: Point; from: number; to: number; filtered?: boolean }[],
+  flashes: readonly { corners: Point[]; distance: number; colour: string; filtered?: boolean }[]) {
   const pulseLength = 128 * metersPerUnit / view.scale, radius = 3.5
   const speed = 0.18 // Ground meters per millisecond.
   const spacing = 10240 / 12 // Ground meters between pulse heads.
@@ -42,7 +42,7 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
   ctx.clearRect(0, 0, size.width, size.height)
   ctx.lineWidth = radius * 2
   ctx.lineCap = 'round'
-  for (const { start, end, from, to } of segments) {
+  for (const { start, end, from, to, filtered } of segments) {
     const a = worldToScreen(start, view, size)
     const b = worldToScreen(end, view, size)
     const length = Math.hypot(end.x - start.x, end.y - start.y) * metersPerUnit
@@ -73,7 +73,9 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
           from + (to - from) * begin / length, from + (to - from) * finish / length,
           (progress, t) => {
             const opacity = (begin - tail + (finish - begin) * t) / pulseLength
-            return `hsl(${plannerHue(progress)}, 85%, 65%, ${opacity})`
+            return filtered
+              ? `rgba(148, 163, 184, ${opacity * 0.5})`
+              : `hsl(${plannerHue(progress)}, 85%, 65%, ${opacity})`
           })
         ctx.beginPath()
         ctx.moveTo(p.x, p.y)
@@ -86,11 +88,13 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
   const flashDuration = 1200
   ctx.save()
   ctx.lineJoin = 'round'
-  for (const { corners, distance, colour } of flashes) {
+  for (const { corners, distance, colour, filtered } of flashes) {
     const sinceArrival = ((phase - distance * metersPerUnit) % spacing + spacing) % spacing / speed
     if (sinceArrival >= flashDuration) continue
     const progress = sinceArrival / flashDuration
     const strength = 1 - progress ** 2
+    const alphaScale = filtered ? 0.45 : 1
+    const tint = filtered ? '#94a3b8' : colour
     const points = corners.map(corner => worldToScreen(corner, view, size))
     ctx.beginPath()
     points.forEach(({ x, y }, index) => {
@@ -98,14 +102,14 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
       else ctx.lineTo(x, y)
     })
     ctx.closePath()
-    ctx.globalAlpha = 0.9 * strength
-    ctx.fillStyle = colour
+    ctx.globalAlpha = 0.9 * strength * alphaScale
+    ctx.fillStyle = tint
     ctx.fill()
-    ctx.globalAlpha = strength
+    ctx.globalAlpha = strength * alphaScale
     ctx.strokeStyle = '#fff'
     ctx.lineWidth = 8
     ctx.stroke()
-    ctx.strokeStyle = colour
+    ctx.strokeStyle = tint
     ctx.lineWidth = 5
     ctx.stroke()
     const [a, , b] = points
@@ -121,7 +125,7 @@ export function drawRoutePulses(ctx: CanvasRenderingContext2D, view: Viewport, s
         else ctx.lineTo(x, y)
       })
       ctx.closePath()
-      ctx.globalAlpha = 0.85 * strength
+      ctx.globalAlpha = 0.85 * strength * alphaScale
       ctx.lineWidth = 4
       ctx.stroke()
     }

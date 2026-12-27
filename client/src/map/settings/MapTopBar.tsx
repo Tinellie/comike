@@ -34,6 +34,8 @@ export interface MapTopBarProps {
   days: { weekday: string; label: string }[]
   weekday: string
   onDayChange: (weekday: string) => void
+  corporateMode: boolean
+  onCorporateModeChange: (enabled: boolean) => void
   halls: MapHall[]
   data: OsmMapData
   boothData: MapBoothData | null
@@ -70,6 +72,8 @@ export default function MapTopBar({
   days,
   weekday,
   onDayChange,
+  corporateMode,
+  onCorporateModeChange,
   halls,
   data,
   boothData,
@@ -130,6 +134,26 @@ export default function MapTopBar({
           if (next) onDayChange(next)
         }}
       />
+
+      <Button
+        size="small"
+        variant={corporateMode ? 'contained' : 'text'}
+        color={corporateMode ? 'primary' : 'inherit'}
+        aria-pressed={corporateMode}
+        onClick={() => onCorporateModeChange(!corporateMode)}
+        sx={{
+          minWidth: 'auto',
+          px: 1.25,
+          py: 0.25,
+          borderRadius: 999,
+          fontSize: '0.8125rem',
+          fontWeight: 600,
+          lineHeight: 1.4,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        企业
+      </Button>
 
       <Divider orientation="vertical" flexItem sx={{ mx: 0.25, my: 0.5 }} />
 

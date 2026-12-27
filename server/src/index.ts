@@ -41,6 +41,9 @@ import { MysqlTwitterApiIoLogStore } from './social/twitter/apiIoLogs.js'
 import { TwitterToolkit } from './social/twitter/toolkit.js'
 import { MysqlEventStore } from './events/repository.js'
 import { DeepSeekShinagakiClassifier } from './social/twitter/shinagakiClassifier.js'
+import { CorporateMapService } from './corporateMap/service.js'
+import { CorporateBoothCrawlerService } from './corporateBooths/service.js'
+import { MysqlCorporateBoothRepository } from './corporateBooths/repository.js'
 
 const port = Number(process.env.PORT ?? 24674)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -112,8 +115,10 @@ const twitter = new TwitterService(twitterStore, twitterSource,
   new PixivStorage(resolve(projectRoot, process.env.MEDIA_ROOT ?? 'storage'), 'twitter'), undefined, undefined,
   new ShinagakiService(twitterStore, twitterSource, new PixivStorage(mediaRoot, 'shinagaki'), new MysqlImageListStore(), undefined, eventStore, shinagakiClassifier))
 const twitterFavorites = new TwitterFavoritesService(new MysqlFavoritesStore(), new RettiwtSource({ toolkit: twitterToolkit }))
+const corporateMap = new CorporateMapService(mediaRoot, privateRoot)
+const corporateBooths = new CorporateBoothCrawlerService(new MysqlCorporateBoothRepository(), mediaRoot, privateRoot)
 const app = createApp({
-  activity, twitterAccounts, twitterToolkit,
+  activity, twitterAccounts, twitterToolkit, corporateMap, corporateBooths,
   genreIcons: new GenreIconService(boothStore, mediaRoot),
   boothTranslations: new TextService(new MysqlTextStore(pool), process.env.DEEPSEEK_API_KEY),
   genres: new GenreService(new MysqlGenreStore(pool), process.env.DEEPSEEK_API_KEY),
@@ -153,7 +158,7 @@ function shutdown() {
   timeout.unref()
 
   void (async () => {
-    await Promise.all([crawler.close(), favorites.close(), twitterFavorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close(), twitterToolkit.close()])
+    await Promise.all([crawler.close(), corporateMap.close(), corporateBooths.close(), favorites.close(), twitterFavorites.close(), pixiv.close(), twitter.close(), twitterCompletion.close(), twitterToolkit.close()])
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve())
     })

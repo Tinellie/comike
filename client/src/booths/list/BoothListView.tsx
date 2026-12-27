@@ -20,6 +20,7 @@ import { useBoothListQuery } from './useBoothListQuery'
 export interface BoothListViewProps {
   options: BoothOptions
   eventControl: ReactNode
+  modeControl?: ReactNode
   favoritesOnly: boolean
   onFavoritesOnlyChange: (checked: boolean) => void
 }
@@ -27,6 +28,7 @@ export interface BoothListViewProps {
 export default function BoothListView({
   options,
   eventControl,
+  modeControl,
   favoritesOnly,
   onFavoritesOnlyChange,
 }: BoothListViewProps) {
@@ -117,6 +119,7 @@ export default function BoothListView({
         setColourRevision(value => value + 1)
       }}
       eventControl={eventControl}
+      modeControl={modeControl}
       search={search}
       onSearchChange={value => {
         setSearch(value)
