@@ -266,12 +266,14 @@ export function createApp({
   app.use('/api/corporate-booths', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD')
       && (req.path === '/' || /^\/\d+$/.test(req.path) || /^\/images\/[^/]+$/.test(req.path))) next()
+    else if (((req.method === 'GET' || req.method === 'HEAD') && req.path === '/favorites')
+      || (req.method === 'PATCH' && /^\/\d+\/favorite$/.test(req.path))) auth.requireUser(req, res, next)
     else auth.requireAdmin(req, res, next)
   }, (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else originCheck(req, res, next)
   })
-  if (corporateBooths) app.use('/api/corporate-booths', corporateBoothsRouter(corporateBooths))
+  if (corporateBooths) app.use('/api/corporate-booths', corporateBoothsRouter(corporateBooths, auth.currentUser))
   app.use('/api/map', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') next()
     else auth.requireAdmin(req, res, next)

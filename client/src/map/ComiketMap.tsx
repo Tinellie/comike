@@ -42,6 +42,8 @@ const comiketStyle = {
     onewayTriangles(feature.paths, feature.tags, metersPerUnit),
 }
 
+const noCorporateFavorites: ReadonlyMap<string, string> = new Map()
+
 interface ComiketMapProps {
   data: OsmMapData
   halls: MapHall[]
@@ -55,6 +57,8 @@ interface ComiketMapProps {
   boothData: MapBoothData | null
   favoriteHighlights: FavoriteHighlights
   favorites: MapFavorite[]
+  corporateFavorites?: ReadonlyMap<string, string>
+  onRecolourCorporateFavorite?: (hit: MapCorporateBoothHit, colour: string | null) => Promise<void>
   favoriteScope: string
   eventId?: string
   favoritesReady: boolean
@@ -71,7 +75,8 @@ interface ComiketMapProps {
 
 export default function ComiketMap({
   data, halls, transforms, onError, onBoothClick, onCorporateBoothClick, days, weekday, onDayChange, boothData,
-  favoriteHighlights, favorites, favoriteScope, eventId, favoritesReady, onRecolourFavorite,
+  favoriteHighlights, favorites, corporateFavorites = noCorporateFavorites, onRecolourCorporateFavorite,
+  favoriteScope, eventId, favoritesReady, onRecolourFavorite,
   userId, loadBooth, loadBoothDetails, onRecalculateTransforms, recalculatingHalls, recalculateError,
   chromeHidden = false,
   onDoubleClick,
@@ -148,6 +153,9 @@ export default function ComiketMap({
   const [colourMenu, setColourMenu] = useState<{
     scope: string; booth?: BoothDetail; left: number; top: number; saving?: boolean; error?: string
     loading?: boolean; imageCount?: number
+  } | null>(null)
+  const [corporateMenu, setCorporateMenu] = useState<{
+    hit: MapCorporateBoothHit; left: number; top: number; saving?: boolean; error?: string
   } | null>(null)
   const currentMenu = colourMenu?.scope === favoriteScope ? colourMenu : null
   const menuFavorite = favorites.find(favorite => favorite.boothId === currentMenu?.booth?.id)
@@ -355,6 +363,30 @@ export default function ComiketMap({
         error: reason instanceof Error ? reason.message : '收藏颜色保存失败' } : menu)
     }
 
+  }
+
+  function openCorporateColourMenu(event: MouseEvent, hit: MapCorporateBoothHit) {
+    if (!userId || !onRecolourCorporateFavorite) return
+    event.preventDefault()
+    inspectStop(null)
+    rendererRef.current?.setPointer(null)
+    setMapHover(null)
+    setColourMenu(null)
+    setCorporateMenu({ hit, left: event.clientX, top: event.clientY })
+  }
+
+  async function chooseCorporateFavouriteColour(colour: string | null) {
+    if (!corporateMenu || corporateMenu.saving || !onRecolourCorporateFavorite) return
+    const pending = { ...corporateMenu, saving: true, error: undefined }
+    setCorporateMenu(pending)
+    try {
+      await onRecolourCorporateFavorite(corporateMenu.hit, colour)
+      setCorporateMenu(menu => menu === pending ? null : menu)
+    } catch (reason) {
+      console.error('Corporate favorite colour saving failed:', reason)
+      setCorporateMenu(menu => menu === pending ? { ...corporateMenu,
+        error: reason instanceof Error ? reason.message : '收藏颜色保存失败' } : menu)
+    }
   }
 
   async function chooseGenreIcon(imageIndex: 1 | 2) {
@@ -590,11 +622,17 @@ export default function ComiketMap({
     [corporateMode, corporateManifest, data],
   )
   const corporateMapState = useRef(corporateWorldMap)
+  const corporateFavoritesState = useRef(corporateFavorites)
 
   useEffect(() => {
     corporateMapState.current = corporateWorldMap
     rendererRef.current?.setCorporateMap(corporateWorldMap)
   }, [corporateWorldMap])
+
+  useEffect(() => {
+    corporateFavoritesState.current = corporateFavorites
+    rendererRef.current?.setCorporateFavorites(corporateFavorites)
+  }, [corporateFavorites])
 
   const handleCorporateModeChange = useCallback((enabled: boolean) => {
     setCorporateMode(enabled)
@@ -648,6 +686,7 @@ export default function ComiketMap({
     renderer.setHalls(state.halls, state.transforms, defaultHallDisplay, null)
     renderer.setLevels(levelsState.current)
     renderer.setCorporateMap(corporateMapState.current)
+    renderer.setCorporateFavorites(corporateFavoritesState.current)
     renderer.setBoothData(boothState.current)
     renderer.setBoothImages(boothImageState.current.rows, boothImageState.current.reportError)
     renderer.setFavoriteHighlights(favoriteState.current)
@@ -715,7 +754,13 @@ export default function ComiketMap({
         onDoubleClick={onDoubleClick}
         onContextMenu={event => {
           const { left, top } = event.currentTarget.getBoundingClientRect()
-          const hit = rendererRef.current?.pickBooth({ x: event.clientX - left, y: event.clientY - top })
+          const point = { x: event.clientX - left, y: event.clientY - top }
+          const corpHit = rendererRef.current?.pickCorporateBooth(point)
+          if (corpHit) {
+            openCorporateColourMenu(event, corpHit)
+            return
+          }
+          const hit = rendererRef.current?.pickBooth(point)
           if (hit) openColourMenu(event, hit)
         }}>
         {(_, { navControls, satelliteControl }) => <>
@@ -732,6 +777,14 @@ export default function ComiketMap({
           onSetGenreIcon={isAdmin ? imageIndex => { void chooseGenreIcon(imageIndex) } : undefined}
           imageCount={currentMenu.imageCount}
           onSelect={colour => { void chooseFavouriteColour(colour) }} />}
+        {corporateMenu && <FavoriteColourMenu
+          position={corporateMenu}
+          selected={corporateFavorites.get(corporateMenu.hit.id) ?? corporateFavorites.get(corporateMenu.hit.label)}
+          config={colourConfig}
+          onClose={() => setCorporateMenu(null)}
+          onRetry={retryColours}
+          onSelect={colour => { void chooseCorporateFavouriteColour(colour) }}
+        />}
         <MapOverlayLayout
           userId={userId}
           chromeHidden={chromeHidden}

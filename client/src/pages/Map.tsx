@@ -5,6 +5,7 @@ import ComiketMap from '../map/ComiketMap'
 import type { MapCorporateBoothHit } from '../map/ComiketMapLayer'
 import BoothDetail from '../booths/BoothDetail'
 import CorporateBoothDetail from '../booths/CorporateBoothDetail'
+import { fetchCorporateFavorites, saveCorporateBoothFavorite } from '../booths/corporateApi'
 import { useAuth } from '../auth/context'
 import { useShinagaki } from '../social/shinagakiContext'
 import type { AppLayoutOutletContext } from '../layout/AppLayout'
@@ -23,6 +24,54 @@ export default function Map() {
   }, [map.eventId, setShinagakiEventId])
   const [hintVisible, setHintVisible] = useState(false)
   const [selectedCorporateBooth, setSelectedCorporateBooth] = useState<MapCorporateBoothHit | null>(null)
+  const [corporateFavoritesState, setCorporateFavoritesState] = useState<{
+    userId: string; map: ReadonlyMap<string, string>
+  } | null>(null)
+  const emptyCorporateFavorites = useMemo<ReadonlyMap<string, string>>(() => new globalThis.Map(), [])
+  const corporateFavorites = user?.id && corporateFavoritesState?.userId === user.id
+    ? corporateFavoritesState.map
+    : emptyCorporateFavorites
+
+  useEffect(() => {
+    const owner = user?.id
+    if (!owner) return
+    const controller = new AbortController()
+    void fetchCorporateFavorites(controller.signal).then(rows => {
+      if (controller.signal.aborted) return
+      const next = new globalThis.Map<string, string>()
+      for (const row of rows) {
+        if (!row.colour) continue
+        next.set(row.boothId, row.colour)
+        if (row.boothNumber) next.set(row.boothNumber, row.colour)
+      }
+      setCorporateFavoritesState({ userId: owner, map: next })
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) console.warn('Corporate favorites loading failed:', reason)
+    })
+    return () => controller.abort()
+  }, [user?.id])
+
+  const updateCorporateFavorite = useCallback((boothId: string, boothNumber: string | null, colour: string | null) => {
+    const owner = user?.id
+    if (!owner) return
+    setCorporateFavoritesState(prev => {
+      const next = new globalThis.Map(prev?.userId === owner ? prev.map : undefined)
+      if (colour) {
+        next.set(boothId, colour)
+        if (boothNumber) next.set(boothNumber, colour)
+      } else {
+        next.delete(boothId)
+        if (boothNumber) next.delete(boothNumber)
+      }
+      return { userId: owner, map: next }
+    })
+  }, [user?.id])
+
+  const recolourCorporateFavorite = useCallback(async (hit: MapCorporateBoothHit, colour: string | null) => {
+    const saved = await saveCorporateBoothFavorite(hit.id, { colour })
+    updateCorporateFavorite(saved.boothId, hit.label, saved.colour)
+  }, [updateCorporateFavorite])
+
   const hintTimer = useRef<number | undefined>(undefined)
   const collapsedAt = useRef(0)
 
@@ -115,6 +164,8 @@ export default function Map() {
           boothData={map.boothData}
           favoriteHighlights={map.highlights}
           favorites={map.favorites}
+          corporateFavorites={corporateFavorites}
+          onRecolourCorporateFavorite={user?.id ? recolourCorporateFavorite : undefined}
           favoriteScope={map.favoriteScope}
           eventId={map.eventId}
           favoritesReady={map.favoritesReady}
@@ -172,6 +223,7 @@ export default function Map() {
 
       <CorporateBoothDetail
         booth={selectedCorporateBooth}
+        onFavoriteChange={updateCorporateFavorite}
         onClose={() => setSelectedCorporateBooth(null)}
       />
     </Box>

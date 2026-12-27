@@ -96,6 +96,7 @@ export class ComiketMapLayer {
   private readonly hallLayer = new HallMapLayer()
   private selectedLevels = new Set<number>()
   private corporateMap: CorporateWorldMap | null = null
+  private corporateFavorites: ReadonlyMap<string, string> = new Map()
   private hoveredCorporateId: string | null = null
   private pointer: Point | null = null
   private readonly hitIndexes = new WeakMap<MapHall, HallVisibility>()
@@ -552,6 +553,12 @@ export class ComiketMapLayer {
     this.requestDraw()
   }
 
+  setCorporateFavorites(favorites: ReadonlyMap<string, string>) {
+    if (this.corporateFavorites === favorites) return
+    this.corporateFavorites = favorites
+    this.requestDraw()
+  }
+
   setPointer(point: Point | null) {
     this.pointer = point
     if (this.hoverFrame !== null) return
@@ -794,7 +801,7 @@ export class ComiketMapLayer {
     ctx.lineJoin = 'round'
     ctx.lineCap = 'square'
 
-    // 1. Booth fills
+    // 1. Booth fills (default grey matching circle booths, overlaid with user favorite color)
     for (const booth of corporate.booths) {
       const [c0, c1, c2, c3] = booth.corners
       ctx.beginPath()
@@ -803,8 +810,16 @@ export class ComiketMapLayer {
       ctx.lineTo(c2.x - ox, c2.y - oy)
       ctx.lineTo(c3.x - ox, c3.y - oy)
       ctx.closePath()
-      ctx.fillStyle = booth.color
+      ctx.fillStyle = 'rgba(128, 128, 128, 0.18)'
       ctx.fill()
+      const favColour = this.corporateFavorites.get(booth.id) ?? this.corporateFavorites.get(booth.label)
+      if (favColour) {
+        ctx.save()
+        ctx.globalAlpha = 0.7
+        ctx.fillStyle = favColour
+        ctx.fill()
+        ctx.restore()
+      }
     }
 
     // 2. Internal dividers in one stroke call

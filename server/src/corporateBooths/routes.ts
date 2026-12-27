@@ -1,12 +1,17 @@
 import { Router } from 'express'
+import type { Request } from 'express'
+import type { AuthUser } from '../auth/repository.js'
 import {
   CorporateBoothConflictError,
   CorporateBoothValidationError,
 } from './service.js'
 import type { CorporateBoothCrawlerService } from './service.js'
-import type { CrawlCorporateBoothsRequest } from './types.js'
+import type { CorporateBoothFavoritePatch, CrawlCorporateBoothsRequest } from './types.js'
 
-export function corporateBoothsRouter(service: CorporateBoothCrawlerService) {
+export function corporateBoothsRouter(
+  service: CorporateBoothCrawlerService,
+  currentUser: (req: Request) => Promise<AuthUser | null> = async () => null,
+) {
   const router = Router()
 
   router.use((_req, res, next) => {
@@ -21,6 +26,20 @@ export function corporateBoothsRouter(service: CorporateBoothCrawlerService) {
   router.get('/', async (_req, res, next) => {
     try {
       res.json({ booths: await service.list() })
+    } catch (error) {
+      next(error)
+    }
+  })
+
+  router.get('/favorites', async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store').vary('Cookie')
+    try {
+      const user = await currentUser(req)
+      if (!user) {
+        res.status(401).json({ message: '请先登录' })
+        return
+      }
+      res.json({ favorites: await service.listFavorites(user.id) })
     } catch (error) {
       next(error)
     }
@@ -59,6 +78,48 @@ export function corporateBoothsRouter(service: CorporateBoothCrawlerService) {
     }
   })
 
+  router.patch('/:id/favorite', async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store').vary('Cookie')
+    try {
+      const user = await currentUser(req)
+      if (!user) {
+        res.status(401).json({ message: '请先登录' })
+        return
+      }
+      const id = req.params.id
+      if (typeof id !== 'string' || !/^\d{1,32}$/.test(id)) {
+        res.status(400).json({ message: '企业摊位 ID 无效' })
+        return
+      }
+      const body: unknown = req.body
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.status(400).json({ message: '编辑内容无效' })
+        return
+      }
+      const record = body as Record<string, unknown>
+      const keys = Object.keys(record)
+      if (
+        !keys.length
+        || keys.some(key => key !== 'colour' && key !== 'memo')
+        || ('colour' in record && record.colour !== null && (typeof record.colour !== 'string' || !/^#[\dA-F]{6}$/.test(record.colour)))
+        || ('memo' in record && (typeof record.memo !== 'string' || Buffer.byteLength(record.memo, 'utf8') > 65535))
+      ) {
+        res.status(400).json({ message: '颜色或 Memo 无效（Memo 最多 65535 UTF-8 字节）' })
+        return
+      }
+      const patch: CorporateBoothFavoritePatch = {}
+      if ('colour' in record && (typeof record.colour === 'string' || record.colour === null)) patch.colour = record.colour
+      if ('memo' in record && typeof record.memo === 'string') patch.memo = record.memo
+      res.json(await service.editFavorite(id, user.id, patch))
+    } catch (error) {
+      if (error instanceof CorporateBoothValidationError) {
+        res.status(400).json({ message: error.message })
+      } else {
+        next(error)
+      }
+    }
+  })
+
   router.get('/:id', async (req, res, next) => {
     const id = req.params.id
     if (typeof id !== 'string' || !/^\d+$/.test(id)) {
@@ -66,12 +127,19 @@ export function corporateBoothsRouter(service: CorporateBoothCrawlerService) {
       return
     }
     try {
+      res.vary('Cookie')
       const booth = await service.findById(id)
       if (!booth) {
         res.status(404).json({ message: '未找到该企业摊位记录，请先在企业馆预览页爬取企业摊位数据' })
         return
       }
-      res.json(booth)
+      const user = await currentUser(req)
+      if (!user) {
+        res.json(booth)
+        return
+      }
+      const fav = await service.getFavorite(booth.id, user.id)
+      res.json({ ...booth, colour: fav?.colour ?? null, memo: fav?.memo ?? '' })
     } catch (error) {
       next(error)
     }

@@ -97,6 +97,7 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
   )
 
   const stored = new Map<string, CorporateBoothRecord>()
+  const favs = new Map<string, { colour: string | null; memo: string }>()
   let syncCalls = 0
   const repo: CorporateBoothRepository = {
     async list() { return [...stored.values()] },
@@ -108,6 +109,35 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
       stored.clear()
       for (const r of rows) stored.set(r.id, r)
       return rows.length
+    },
+    async listFavorites(userId) {
+      const prefix = `${userId}:`
+      return [...favs.entries()]
+        .filter(([k]) => k.startsWith(prefix))
+        .map(([k, v]) => {
+          const boothId = k.slice(prefix.length)
+          return {
+            boothId,
+            boothNumber: stored.get(boothId)?.booth_number ?? null,
+            colour: v.colour,
+            memo: v.memo,
+          }
+        })
+    },
+    async getFavorite(id, userId) {
+      const resolvedId = stored.get(id)?.id ?? [...stored.values()].find(b => b.booth_number === id)?.id ?? id
+      return favs.get(`${userId}:${resolvedId}`) ?? null
+    },
+    async editFavorite(id, userId, patch) {
+      const resolvedId = stored.get(id)?.id ?? [...stored.values()].find(b => b.booth_number === id)?.id ?? id
+      const key = `${userId}:${resolvedId}`
+      const prev = favs.get(key) ?? { colour: null, memo: '' }
+      const next = {
+        colour: patch.colour !== undefined ? patch.colour : prev.colour,
+        memo: patch.memo !== undefined ? patch.memo : prev.memo,
+      }
+      favs.set(key, next)
+      return { boothId: resolvedId, ...next }
     },
   }
 
@@ -207,4 +237,39 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
   assert.equal(imgRes.status, 200)
   assert.deepEqual(Buffer.from(await imgRes.arrayBuffer()), makePng(32, 32))
   assert.equal((await fetch(`${base}/api/corporate-booths/images/..%2Ffoo.png`)).status, 400)
+
+  // Favorites endpoints require authentication
+  assert.equal((await fetch(`${base}/api/corporate-booths/favorites`)).status, 401)
+  assert.equal((await fetch(`${base}/api/corporate-booths/2402342/favorite`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ colour: '#FF0000' }),
+  })).status, 401)
+
+  // Regular user can validate, save, list, and read back favorite colour & memo
+  assert.equal((await fetch(`${base}/api/corporate-booths/2402342/favorite`, {
+    method: 'PATCH',
+    headers: { Cookie: userCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ colour: 'red' }),
+  })).status, 400)
+
+  const patchRes = await fetch(`${base}/api/corporate-booths/2402342/favorite`, {
+    method: 'PATCH',
+    headers: { Cookie: userCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ colour: '#FF5500', memo: '必买限定' }),
+  })
+  assert.equal(patchRes.status, 200)
+  assert.deepEqual(await patchRes.json(), { boothId: '2402342', colour: '#FF5500', memo: '必买限定' })
+
+  const favListRes = await fetch(`${base}/api/corporate-booths/favorites`, { headers: { Cookie: userCookie } })
+  assert.equal(favListRes.status, 200)
+  assert.deepEqual(await favListRes.json(), {
+    favorites: [{ boothId: '2402342', boothNumber: '2342', colour: '#FF5500', memo: '必买限定' }],
+  })
+
+  const authedDetailRes = await fetch(`${base}/api/corporate-booths/2402342`, { headers: { Cookie: userCookie } })
+  assert.equal(authedDetailRes.status, 200)
+  const authedDetail = await authedDetailRes.json() as CorporateBoothRecord & { colour: string | null; memo: string }
+  assert.equal(authedDetail.colour, '#FF5500')
+  assert.equal(authedDetail.memo, '必买限定')
 })

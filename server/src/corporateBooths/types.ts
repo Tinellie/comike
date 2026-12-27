@@ -37,8 +37,27 @@ export interface CrawlCorporateBoothsRequest {
   useSavedSession?: boolean
 }
 
+export interface CorporateBoothFavorite {
+  boothId: string
+  boothNumber: string | null
+  colour: string | null
+  memo: string
+}
+
+export interface CorporateBoothFavoritePatch {
+  colour?: string | null
+  memo?: string
+}
+
 export interface CorporateBoothRepository {
   list(): Promise<CorporateBoothRecord[]>
   findById(id: string): Promise<CorporateBoothRecord | null>
   syncAll(rows: CorporateBoothRecord[]): Promise<number>
+  listFavorites(userId: string): Promise<CorporateBoothFavorite[]>
+  getFavorite(id: string, userId: string): Promise<{ colour: string | null; memo: string } | null>
+  editFavorite(
+    id: string,
+    userId: string,
+    patch: CorporateBoothFavoritePatch,
+  ): Promise<{ boothId: string; colour: string | null; memo: string }>
 }

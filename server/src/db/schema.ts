@@ -68,6 +68,13 @@ export const userFavorites = mysqlTable('user_favorites', {
   memo: text('memo').notNull(),
 }, table => [primaryKey({ columns: [table.user_id, table.circle_id] })])
 
+export const userCorporateFavorites = mysqlTable('user_corporate_favorites', {
+  user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
+  booth_id: varchar('booth_id', { length: 32 }).notNull(),
+  colour: char('colour', { length: 7 }),
+  memo: text('memo').notNull(),
+}, table => [primaryKey({ columns: [table.user_id, table.booth_id] })])
+
 export const userColourPriorities = mysqlTable('user_colour_priorities', {
   user_id: int('user_id').notNull().references(() => users.internal_id, { onDelete: 'cascade' }),
   colour: char('colour', { length: 7 }).notNull(),

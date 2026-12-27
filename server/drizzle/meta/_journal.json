@@ -253,6 +253,13 @@
       "when": 1797470000000,
       "tag": "0035_corporate_booths",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "5",
+      "when": 1797480000000,
+      "tag": "0036_user_corporate_favorites",
+      "breakpoints": true
     }
   ]
 }

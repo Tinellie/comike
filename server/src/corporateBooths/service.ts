@@ -9,6 +9,8 @@ import { saveCorporateBoothImage } from './images.js'
 import { corporateSyllabaryUrl, parseCorporateDetail, parseCorporateSyllabary } from './parser.js'
 import type {
   CorporateBoothCrawlStatus,
+  CorporateBoothFavorite,
+  CorporateBoothFavoritePatch,
   CorporateBoothJobStatus,
   CorporateBoothRecord,
   CorporateBoothRepository,
@@ -109,6 +111,22 @@ export class CorporateBoothCrawlerService {
 
   async findById(id: string): Promise<CorporateBoothRecord | null> {
     return this.repository.findById(id)
+  }
+
+  async listFavorites(userId: string): Promise<CorporateBoothFavorite[]> {
+    return this.repository.listFavorites(userId)
+  }
+
+  async getFavorite(id: string, userId: string): Promise<{ colour: string | null; memo: string } | null> {
+    return this.repository.getFavorite(id, userId)
+  }
+
+  async editFavorite(
+    id: string,
+    userId: string,
+    patch: CorporateBoothFavoritePatch,
+  ): Promise<{ boothId: string; colour: string | null; memo: string }> {
+    return this.repository.editFavorite(id, userId, patch)
   }
 
   async status(): Promise<CorporateBoothCrawlStatus> {

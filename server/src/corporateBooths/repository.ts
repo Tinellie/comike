@@ -1,7 +1,14 @@
-import { asc, eq, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, notInArray, sql } from 'drizzle-orm'
+import { syncColourPriorities } from '../colours/repository.js'
 import { db } from '../db/index.js'
-import { corporateBooths } from '../db/schema.js'
-import type { CorporateBoothRecord, CorporateBoothRepository } from './types.js'
+import { corporateBooths, userCorporateFavorites, users } from '../db/schema.js'
+import { CorporateBoothValidationError } from './service.js'
+import type {
+  CorporateBoothFavorite,
+  CorporateBoothFavoritePatch,
+  CorporateBoothRecord,
+  CorporateBoothRepository,
+} from './types.js'
 
 export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
   async list(): Promise<CorporateBoothRecord[]> {
@@ -66,5 +73,86 @@ export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
       await tx.delete(corporateBooths).where(notInArray(corporateBooths.id, ids))
     })
     return rows.length
+  }
+
+  async listFavorites(userId: string): Promise<CorporateBoothFavorite[]> {
+    if (!db) throw new Error('Database unavailable')
+    const [user] = await db.select({ id: users.internal_id }).from(users).where(eq(users.id, userId)).limit(1)
+    if (!user) return []
+    const rows = await db
+      .select({
+        boothId: userCorporateFavorites.booth_id,
+        boothNumber: corporateBooths.booth_number,
+        colour: userCorporateFavorites.colour,
+        memo: userCorporateFavorites.memo,
+      })
+      .from(userCorporateFavorites)
+      .leftJoin(corporateBooths, eq(corporateBooths.id, userCorporateFavorites.booth_id))
+      .where(eq(userCorporateFavorites.user_id, user.id))
+    return rows.map(row => ({
+      boothId: row.boothId,
+      boothNumber: row.boothNumber ?? null,
+      colour: row.colour ?? null,
+      memo: row.memo,
+    }))
+  }
+
+  async getFavorite(id: string, userId: string): Promise<{ colour: string | null; memo: string } | null> {
+    if (!db) throw new Error('Database unavailable')
+    const [user] = await db.select({ id: users.internal_id }).from(users).where(eq(users.id, userId)).limit(1)
+    if (!user) return null
+    let [booth] = await db.select({ id: corporateBooths.id }).from(corporateBooths).where(eq(corporateBooths.id, id)).limit(1)
+    if (!booth) {
+      ;[booth] = await db.select({ id: corporateBooths.id }).from(corporateBooths).where(eq(corporateBooths.booth_number, id)).limit(1)
+    }
+    const resolvedId = booth?.id ?? id
+    const [saved] = await db
+      .select({ colour: userCorporateFavorites.colour, memo: userCorporateFavorites.memo })
+      .from(userCorporateFavorites)
+      .where(and(eq(userCorporateFavorites.user_id, user.id), eq(userCorporateFavorites.booth_id, resolvedId)))
+      .limit(1)
+    return saved ? { colour: saved.colour ?? null, memo: saved.memo } : null
+  }
+
+  async editFavorite(
+    id: string,
+    userId: string,
+    patch: CorporateBoothFavoritePatch,
+  ): Promise<{ boothId: string; colour: string | null; memo: string }> {
+    if (!db) throw new Error('Database unavailable')
+    return db.transaction(async tx => {
+      const [user] = await tx.select({ id: users.internal_id }).from(users).where(eq(users.id, userId)).for('update')
+      if (!user) throw new Error('收藏用户不存在')
+      let [booth] = await tx.select({ id: corporateBooths.id }).from(corporateBooths).where(eq(corporateBooths.id, id)).limit(1)
+      if (!booth) {
+        ;[booth] = await tx.select({ id: corporateBooths.id }).from(corporateBooths).where(eq(corporateBooths.booth_number, id)).limit(1)
+      }
+      const resolvedId = booth?.id ?? id
+      if (patch.colour) {
+        const known = await syncColourPriorities(tx, user.id)
+        if (!known.some(entry => entry.colour === patch.colour)) {
+          throw new CorporateBoothValidationError('请选择已有收藏颜色')
+        }
+      }
+      await tx
+        .insert(userCorporateFavorites)
+        .values({
+          user_id: user.id,
+          booth_id: resolvedId,
+          colour: patch.colour ?? null,
+          memo: patch.memo ?? '',
+        })
+        .onDuplicateKeyUpdate({ set: patch })
+      const [saved] = await tx
+        .select({ colour: userCorporateFavorites.colour, memo: userCorporateFavorites.memo })
+        .from(userCorporateFavorites)
+        .where(and(eq(userCorporateFavorites.user_id, user.id), eq(userCorporateFavorites.booth_id, resolvedId)))
+        .limit(1)
+      return {
+        boothId: resolvedId,
+        colour: saved?.colour ?? null,
+        memo: saved?.memo ?? '',
+      }
+    })
   }
 }
