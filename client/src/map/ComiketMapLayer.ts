@@ -846,21 +846,11 @@ export class ComiketMapLayer {
       ctx.stroke()
     }
 
-    // 4. Hovered booth & parent block highlight
+    // 4. Hovered booth highlight (booth border only, not parent block outline)
     const hovered = this.hoveredCorporateId
       ? corporate.booths.find(b => b.id === this.hoveredCorporateId) ?? null
       : null
     if (hovered) {
-      ctx.beginPath()
-      for (const edge of corporate.outline) {
-        if (edge.blockId !== hovered.blockId) continue
-        ctx.moveTo(edge.start.x - ox, edge.start.y - oy)
-        ctx.lineTo(edge.end.x - ox, edge.end.y - oy)
-      }
-      ctx.strokeStyle = 'rgba(37, 99, 235, 0.75)'
-      ctx.lineWidth = 3 / scale
-      ctx.stroke()
-
       const [c0, c1, c2, c3] = hovered.corners
       ctx.beginPath()
       ctx.moveTo(c0.x - ox, c0.y - oy)
