@@ -50,7 +50,7 @@ function CorporateFavoriteEditor({
   boothNumber: string
   initialColour: string | null
   initialMemo: string
-  onFavoriteChange?: (boothId: string, boothNumber: string, colour: string | null) => void
+  onFavoriteChange?: (boothId: string, boothNumber: string, colour: string | null, memo?: string) => void
 }) {
   const [colours, setColours] = useState<string[]>([])
   const [paletteLoading, setPaletteLoading] = useState(true)
@@ -97,8 +97,8 @@ function CorporateFavoriteEditor({
       applied.current = { colour: result.colour, memo: result.memo }
       setColour(result.colour)
       setMemo(result.memo)
-      if (patch.colour !== undefined) {
-        onFavoriteChange?.(result.boothId, boothNumber, result.colour)
+      if (patch.colour !== undefined || patch.memo !== undefined) {
+        onFavoriteChange?.(result.boothId, boothNumber, result.colour, result.memo)
       }
       setSaved(true)
     } catch (reason) {
@@ -146,7 +146,7 @@ export default function CorporateBoothDetail({
   onClose,
 }: {
   booth: CorporateBoothTarget | null
-  onFavoriteChange?: (boothId: string, boothNumber: string, colour: string | null) => void
+  onFavoriteChange?: (boothId: string, boothNumber: string, colour: string | null, memo?: string) => void
   onClose: () => void
 }) {
   const theme = useTheme()
@@ -275,11 +275,11 @@ export default function CorporateBoothDetail({
               boothNumber={current.booth_number}
               initialColour={current.colour ?? null}
               initialMemo={current.memo ?? ''}
-              onFavoriteChange={(boothId, boothNumber, colour) => {
+              onFavoriteChange={(boothId, boothNumber, colour, memo) => {
                 setDetail(prev => prev && prev.userId === userId && prev.data.id === boothId
-                  ? { userId, data: { ...prev.data, colour } }
+                  ? { userId, data: { ...prev.data, colour, ...(memo !== undefined ? { memo } : {}) } }
                   : prev)
-                onFavoriteChange?.(boothId, boothNumber, colour)
+                onFavoriteChange?.(boothId, boothNumber, colour, memo)
               }}
             />
           )}

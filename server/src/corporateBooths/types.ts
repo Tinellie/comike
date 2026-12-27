@@ -1,5 +1,6 @@
 export interface CorporateBoothRecord {
   id: string
+  event_id: string
   booth_name: string
   booth_number: string
   description: string | null
@@ -50,7 +51,7 @@ export interface CorporateBoothFavoritePatch {
 }
 
 export interface CorporateBoothRepository {
-  list(): Promise<CorporateBoothRecord[]>
+  list(eventId?: string): Promise<CorporateBoothRecord[]>
   findById(id: string): Promise<CorporateBoothRecord | null>
   syncAll(rows: CorporateBoothRecord[]): Promise<number>
   listFavorites(userId: string): Promise<CorporateBoothFavorite[]>

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Alert, Box, Button, CircularProgress, MenuItem, TextField } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, MenuItem, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material'
 import { readBoothApi } from '../api'
 import type { BoothOptions } from '../api'
 import { useAuth } from '../../auth/context'
 import BoothListView from './BoothListView'
+import CorporateBoothListView from './CorporateBoothListView'
 import BoothSearchBar from './BoothSearchBar'
 
 const optionsCache = new Map<string, BoothOptions>()
@@ -33,6 +34,31 @@ function BoothCatalogContent({
   onRetry: () => void
 }) {
   const [favoritesOnly, setFavoritesOnly] = useState(Boolean(userId))
+  const [catalogMode, setCatalogMode] = useState<'circle' | 'corporate'>('circle')
+
+  const modeControl = (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={catalogMode}
+      aria-label="切换社团与企业列表"
+      onChange={(_event, next: 'circle' | 'corporate' | null) => {
+        if (next) setCatalogMode(next)
+      }}
+      sx={{
+        '& .MuiToggleButton-root': {
+          py: 0.5,
+          px: 1.5,
+          fontSize: '0.8125rem',
+          lineHeight: 1.4,
+          whiteSpace: 'nowrap',
+        },
+      }}
+    >
+      <ToggleButton value="circle">社团</ToggleButton>
+      <ToggleButton value="corporate">企业</ToggleButton>
+    </ToggleButtonGroup>
+  )
 
   const eventControl = Boolean(prefetchedOptions?.events.length) && (
     <TextField
@@ -53,6 +79,20 @@ function BoothCatalogContent({
 
   const ready = !authLoading && Boolean(prefetchedOptions)
 
+  if (catalogMode === 'corporate') {
+    return (
+      <Box sx={{ maxWidth: 1680, mx: 'auto', p: { xs: 1.5, md: 2.5 } }}>
+        <CorporateBoothListView
+          eventControl={eventControl}
+          eventId={prefetchedOptions?.event?.eventId}
+          modeControl={modeControl}
+          favoritesOnly={favoritesOnly}
+          onFavoritesOnlyChange={setFavoritesOnly}
+        />
+      </Box>
+    )
+  }
+
   return (
     <Box sx={{ maxWidth: 1680, mx: 'auto', p: { xs: 1.5, md: 2.5 } }}>
       {(!ready || !prefetchedOptions?.event) && (
@@ -62,6 +102,7 @@ function BoothCatalogContent({
           favoritesOnly={favoritesOnly}
           onFavoritesOnlyChange={setFavoritesOnly}
           eventControl={eventControl}
+          modeControl={modeControl}
           search=""
           onSearchChange={() => {}}
           showSearch={false}
@@ -85,6 +126,7 @@ function BoothCatalogContent({
           key={prefetchedOptions.event.eventId}
           options={prefetchedOptions}
           eventControl={eventControl}
+          modeControl={modeControl}
           favoritesOnly={favoritesOnly}
           onFavoritesOnlyChange={setFavoritesOnly}
         />

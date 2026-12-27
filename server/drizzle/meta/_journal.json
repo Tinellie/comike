@@ -260,6 +260,13 @@
       "when": 1797480000000,
       "tag": "0036_user_corporate_favorites",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "5",
+      "when": 1797490000000,
+      "tag": "0037_corporate_booths_event_id",
+      "breakpoints": true
     }
   ]
 }

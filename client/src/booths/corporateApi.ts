@@ -1,22 +1,30 @@
 export interface CorporateBoothSummary {
   id: string
+  event_id: string
   booth_name: string
   booth_number: string
+  description: string | null
+  official_url: string | null
   image: string | null
+  source_url: string
+  last_crawled_at: string
 }
 
-let cachedCorporateBooths: CorporateBoothSummary[] | null = null
+const cachedCorporateBooths = new Map<string, CorporateBoothSummary[]>()
 
-export async function fetchCorporateBooths(signal?: AbortSignal): Promise<CorporateBoothSummary[]> {
-  if (cachedCorporateBooths) return cachedCorporateBooths
-  const response = await fetch('/api/corporate-booths', {
+export async function fetchCorporateBooths(signal?: AbortSignal, eventId?: string): Promise<CorporateBoothSummary[]> {
+  const cacheKey = eventId ?? ''
+  const cached = cachedCorporateBooths.get(cacheKey)
+  if (cached) return cached
+  const query = eventId ? `?${new URLSearchParams({ eventId })}` : ''
+  const response = await fetch(`/api/corporate-booths${query}`, {
     cache: 'no-store',
     ...(signal ? { signal } : {}),
   })
   const payload = (await response.json()) as { booths?: CorporateBoothSummary[]; message?: string }
   if (!response.ok) throw new Error(payload.message ?? `企业摊位列表加载失败（HTTP ${response.status}）`)
   const rows = payload.booths ?? []
-  cachedCorporateBooths = rows
+  cachedCorporateBooths.set(cacheKey, rows)
   return rows
 }
 

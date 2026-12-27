@@ -23,9 +23,14 @@ export function corporateBoothsRouter(
     next()
   })
 
-  router.get('/', async (_req, res, next) => {
+  router.get('/', async (req, res, next) => {
     try {
-      res.json({ booths: await service.list() })
+      const rawEventId = req.query.eventId
+      if (rawEventId !== undefined && (typeof rawEventId !== 'string' || !/^\d{1,32}$/.test(rawEventId))) {
+        res.status(400).json({ message: '活动 ID 无效' })
+        return
+      }
+      res.json({ booths: await service.list(rawEventId) })
     } catch (error) {
       next(error)
     }

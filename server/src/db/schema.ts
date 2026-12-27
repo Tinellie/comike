@@ -320,6 +320,7 @@ export const mapGenreRegions = mysqlTable('map_genre_regions', {
 
 export const corporateBooths = mysqlTable('corporate_booths', {
   id: varchar('id', { length: 32 }).primaryKey(),
+  event_id: varchar('event_id', { length: 32 }).notNull().default(''),
   booth_name: varchar('booth_name', { length: 255 }).notNull(),
   booth_number: varchar('booth_number', { length: 32 }).notNull(),
   description: longtext('description'),
@@ -328,6 +329,7 @@ export const corporateBooths = mysqlTable('corporate_booths', {
   source_url: text('source_url').notNull(),
   last_crawled_at: datetime('last_crawled_at', { mode: 'string' }).notNull(),
 }, table => [
+  index('corporate_booths_event_id_idx').on(table.event_id),
   index('corporate_booths_number_idx').on(table.booth_number),
 ])
 

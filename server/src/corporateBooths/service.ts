@@ -105,8 +105,8 @@ export class CorporateBoothCrawlerService {
     return join(this.mediaRoot, 'corporate-booths', filename)
   }
 
-  async list(): Promise<CorporateBoothRecord[]> {
-    return this.repository.list()
+  async list(eventId?: string): Promise<CorporateBoothRecord[]> {
+    return this.repository.list(eventId)
   }
 
   async findById(id: string): Promise<CorporateBoothRecord | null> {

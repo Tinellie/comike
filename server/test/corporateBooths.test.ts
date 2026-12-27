@@ -59,6 +59,7 @@ test('parseCorporateDetail parses booth name, number, description, official link
   `
   const { booth, imageUrl } = parseCorporateDetail(html, '2402342')
   assert.equal(booth.id, '2402342')
+  assert.equal(booth.event_id, '240')
   assert.equal(booth.booth_name, 'AI PikattoAnime/ピカットアニメ')
   assert.equal(booth.booth_number, '2342')
   assert.equal(booth.description, '新作描き下ろしイラストグッズ\n\nガラガラくじも販売します。')
@@ -100,7 +101,10 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
   const favs = new Map<string, { colour: string | null; memo: string }>()
   let syncCalls = 0
   const repo: CorporateBoothRepository = {
-    async list() { return [...stored.values()] },
+    async list(eventId) {
+      const all = [...stored.values()]
+      return eventId ? all.filter(r => r.event_id === eventId) : all
+    },
     async findById(id) {
       return stored.get(id) ?? [...stored.values()].find(b => b.booth_number === id) ?? null
     },
@@ -216,14 +220,17 @@ test('corporate booths API enforces auth, crawls list/details/images, and auto-u
   assert.equal(syncCalls, 1)
   assert.equal(statusJson?.storedCount, 1)
 
-  // List returns synced row
+  // List returns synced row (and filters by eventId when provided)
   const listJson = await (await fetch(`${base}/api/corporate-booths`)).json() as { booths: CorporateBoothRecord[] }
   assert.equal(listJson.booths.length, 1)
+  assert.equal(listJson.booths[0]!.event_id, '240')
   assert.equal(listJson.booths[0]!.booth_name, 'AI PikattoAnime')
   assert.equal(listJson.booths[0]!.booth_number, '2342')
   assert.equal(listJson.booths[0]!.description, 'グッズ販売')
   assert.equal(listJson.booths[0]!.official_url, 'https://www.pikatto.jp/')
   assert.equal(listJson.booths[0]!.image, '2402342.png')
+  assert.equal(((await (await fetch(`${base}/api/corporate-booths?eventId=240`)).json()) as { booths: CorporateBoothRecord[] }).booths.length, 1)
+  assert.equal(((await (await fetch(`${base}/api/corporate-booths?eventId=999`)).json()) as { booths: CorporateBoothRecord[] }).booths.length, 0)
 
   // Single booth detail endpoint
   const detailRes = await fetch(`${base}/api/corporate-booths/2402342`)

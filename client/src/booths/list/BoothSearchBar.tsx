@@ -10,8 +10,10 @@ export interface BoothSearchBarProps {
   onFavoritesOnlyChange: (checked: boolean) => void
   onColoursSaved?: (ordered: string[]) => void
   eventControl: ReactNode
+  modeControl?: ReactNode
   search: string
   onSearchChange: (value: string) => void
+  searchPlaceholder?: string
   showSearch?: boolean
 }
 
@@ -22,8 +24,10 @@ export default function BoothSearchBar({
   onFavoritesOnlyChange,
   onColoursSaved,
   eventControl,
+  modeControl,
   search,
   onSearchChange,
+  searchPlaceholder,
   showSearch = true,
 }: BoothSearchBarProps) {
   const isLoggedIn = Boolean(userId)
@@ -38,7 +42,7 @@ export default function BoothSearchBar({
         <TextField
           type="search"
           size="small"
-          placeholder={isLoggedIn ? '搜索社团、作者、ID、标签、Memo' : '搜索社团、作者、ID、标签'}
+          placeholder={searchPlaceholder ?? (isLoggedIn ? '搜索社团、作者、ID、标签、Memo' : '搜索社团、作者、ID、标签')}
           value={search}
           slotProps={{ htmlInput: { maxLength: 255, 'aria-label': '搜索社团' } }}
           sx={{
@@ -77,6 +81,7 @@ export default function BoothSearchBar({
           </>
         )}
         {isAdmin && userId && <AdminBatchMenu key={userId} />}
+        {modeControl}
       </Stack>
     </Stack>
   )

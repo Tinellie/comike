@@ -1,4 +1,4 @@
-import { and, asc, eq, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import { syncColourPriorities } from '../colours/repository.js'
 import { db } from '../db/index.js'
 import { corporateBooths, userCorporateFavorites, users } from '../db/schema.js'
@@ -11,14 +11,15 @@ import type {
 } from './types.js'
 
 export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
-  async list(): Promise<CorporateBoothRecord[]> {
+  async list(eventId?: string): Promise<CorporateBoothRecord[]> {
     if (!db) throw new Error('Database unavailable')
-    const rows = await db
-      .select()
-      .from(corporateBooths)
-      .orderBy(asc(corporateBooths.booth_number), asc(corporateBooths.id))
+    const base = db.select().from(corporateBooths)
+    const rows = eventId
+      ? await base.where(eq(corporateBooths.event_id, eventId)).orderBy(asc(corporateBooths.booth_number), asc(corporateBooths.id))
+      : await base.orderBy(asc(corporateBooths.booth_number), asc(corporateBooths.id))
     return rows.map(row => ({
       id: row.id,
+      event_id: row.event_id,
       booth_name: row.booth_name,
       booth_number: row.booth_number,
       description: row.description ?? null,
@@ -39,6 +40,7 @@ export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
     if (!row) return null
     return {
       id: row.id,
+      event_id: row.event_id,
       booth_name: row.booth_name,
       booth_number: row.booth_number,
       description: row.description ?? null,
@@ -59,6 +61,7 @@ export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
           .values(row)
           .onDuplicateKeyUpdate({
             set: {
+              event_id: sql`VALUES(${corporateBooths.event_id})`,
               booth_name: sql`VALUES(${corporateBooths.booth_name})`,
               booth_number: sql`VALUES(${corporateBooths.booth_number})`,
               description: sql`VALUES(${corporateBooths.description})`,
@@ -70,7 +73,10 @@ export class MysqlCorporateBoothRepository implements CorporateBoothRepository {
           })
       }
       const ids = rows.map(row => row.id)
-      await tx.delete(corporateBooths).where(notInArray(corporateBooths.id, ids))
+      const eventIds = [...new Set(rows.map(row => row.event_id))]
+      await tx.delete(corporateBooths).where(
+        and(inArray(corporateBooths.event_id, eventIds), notInArray(corporateBooths.id, ids)),
+      )
     })
     return rows.length
   }

@@ -108,6 +108,7 @@ export function parseCorporateDetail(
 
   const booth: CorporateBoothRecord = {
     id: expectedId,
+    event_id: expectedId.length >= 4 ? expectedId.slice(0, 3) : '',
     booth_name: boothName,
     booth_number: rawBoothNumber,
     description,
