@@ -1,6 +1,6 @@
 import type { OsmMapData } from './basemap/osm'
 import { featureLevels, tagValues } from './basemap/osm'
-import { rotatePoint, screenToWorld, worldToScreen, pointInRing } from './basemap/viewport'
+import { rotatePoint, screenToWorld, viewportBounds, worldToScreen, pointInRing } from './basemap/viewport'
 import type { Point } from './basemap/viewport'
 import type { CorporateWorldMap } from './hall/corporatePlacement'
 import { filteredLevelStyle, hallLabel, matchesLevels } from './style'
@@ -97,10 +97,21 @@ export class ComiketMapLayer {
   private selectedLevels = new Set<number>()
   private corporateMap: CorporateWorldMap | null = null
   private corporateFavorites: ReadonlyMap<string, string> = new Map()
+  private corporateBoothImages: ReadonlyMap<string, string> = new Map()
+  private corporateImagesEnabled = true
+  private readonly corporateImageCache = new Map<string, HTMLImageElement | 'loading' | 'error'>()
+  private corporateImageActive = 0
+  private disposed = false
   private hoveredCorporateId: string | null = null
   private pointer: Point | null = null
   private readonly hitIndexes = new WeakMap<MapHall, HallVisibility>()
-  private readonly onHover: (label: string, clickable: boolean, hit: MapBoothHit | null, colour?: string) => void
+  private readonly onHover: (
+    label: string,
+    clickable: boolean,
+    hit: MapBoothHit | null,
+    colour?: string,
+    corporateHit?: MapCorporateBoothHit | null,
+  ) => void
   private readonly onPlannedRoute: (stops: RouteListStop[]) => void
   private hoverLabel = ''
   private hoverFrame: number | null = null
@@ -473,7 +484,13 @@ export class ComiketMapLayer {
     routeCanvas: HTMLCanvasElement,
     boothImageCanvas: HTMLCanvasElement,
     data: OsmMapData,
-    onHover: (label: string, clickable: boolean, hit: MapBoothHit | null, colour?: string) => void = () => {},
+    onHover: (
+      label: string,
+      clickable: boolean,
+      hit: MapBoothHit | null,
+      colour?: string,
+      corporateHit?: MapCorporateBoothHit | null,
+    ) => void = () => {},
     onPlannedRoute: (stops: RouteListStop[]) => void = () => {},
   ) {
     this.map = map
@@ -559,6 +576,36 @@ export class ComiketMapLayer {
     this.requestDraw()
   }
 
+  setCorporateBoothImages(images: ReadonlyMap<string, string>, enabled: boolean) {
+    if (this.corporateBoothImages === images && this.corporateImagesEnabled === enabled) return
+    this.corporateBoothImages = images
+    this.corporateImagesEnabled = enabled
+    this.requestDraw()
+  }
+
+  private requestCorporateImage(url: string): HTMLImageElement | null {
+    const cached = this.corporateImageCache.get(url)
+    if (cached instanceof HTMLImageElement) return cached
+    if (cached === 'loading' || cached === 'error') return null
+    if (this.corporateImageActive >= 6 || this.disposed) return null
+    this.corporateImageCache.set(url, 'loading')
+    this.corporateImageActive++
+    const img = new Image()
+    img.onload = () => {
+      this.corporateImageActive--
+      if (this.disposed) return
+      this.corporateImageCache.set(url, img)
+      this.requestDraw()
+    }
+    img.onerror = () => {
+      this.corporateImageActive--
+      if (this.disposed) return
+      this.corporateImageCache.set(url, 'error')
+    }
+    img.src = url
+    return null
+  }
+
   setPointer(point: Point | null) {
     this.pointer = point
     if (this.hoverFrame !== null) return
@@ -593,6 +640,7 @@ export class ComiketMapLayer {
     let hover: typeof this.hover = null
     let colour: string | undefined
     let corpHit: string | null = null
+    let corpHitObj: MapCorporateBoothHit | null = null
     if (this.pointer && this.view && this.hallDisplay.visible && this.hallDisplay.boxes
       && this.pointer.x >= 0 && this.pointer.y >= 0
       && this.pointer.x <= this.size.width && this.pointer.y <= this.size.height) {
@@ -603,6 +651,8 @@ export class ComiketMapLayer {
           for (const booth of this.corporateMap.booths) {
             if (pointInRing(world, booth.corners)) {
               corpHit = booth.id
+              corpHitObj = { id: booth.id, label: booth.label }
+              colour = this.corporateFavorites.get(booth.id) ?? this.corporateFavorites.get(booth.label)
               label = `企業 / ${booth.label}`
               break
             }
@@ -647,7 +697,7 @@ export class ComiketMapLayer {
     if (label !== this.hoverLabel) {
       this.hoverLabel = label
     }
-    this.onHover(label, selected !== null || corpHit !== null, hover ? selected : null, colour)
+    this.onHover(label, selected !== null || corpHit !== null, hover ? selected : null, colour, corpHitObj)
     const corpChanged = corpHit !== this.hoveredCorporateId
     this.hoveredCorporateId = corpHit
     if (corpChanged || hover?.hallIndex !== this.hover?.hallIndex || hover?.bbox !== this.hover?.bbox) {
@@ -822,6 +872,48 @@ export class ComiketMapLayer {
       }
     }
 
+    const baseDeg = corporate.worldAngleRad * 180 / Math.PI
+    const flipDeg = Math.round((baseDeg + viewRotationDeg) / 180) * 180
+    const textWorldAngleRad = (baseDeg - flipDeg) * Math.PI / 180
+
+    // 1.5. Zoomed-in corporate booth header images (matching doujin 24px threshold)
+    const drawnImageIds = new Set<string>()
+    if (this.corporateImagesEnabled && this.corporateBoothImages.size > 0 && this.view) {
+      const visible = viewportBounds(this.view, this.size, 64)
+      for (const booth of corporate.booths) {
+        if (booth.minSideWorld * scale < 24) continue
+        if (booth.center.x < visible.minX || booth.center.x > visible.maxX
+          || booth.center.y < visible.minY || booth.center.y > visible.maxY) continue
+        const url = this.corporateBoothImages.get(booth.id) ?? this.corporateBoothImages.get(booth.label)
+        if (!url) continue
+        const img = this.requestCorporateImage(url)
+        if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) continue
+        const [c0, c1, c2, c3] = booth.corners
+        const widthWorld = Math.hypot(c1.x - c0.x, c1.y - c0.y)
+        const heightWorld = Math.hypot(c3.x - c0.x, c3.y - c0.y)
+        const pad = 1 / scale
+        const availW = Math.max(0, widthWorld - pad * 2)
+        const availH = Math.max(0, heightWorld - pad * 2)
+        if (availW <= 0 || availH <= 0) continue
+        const fit = Math.min(availW / img.naturalWidth, availH / img.naturalHeight)
+        const dw = img.naturalWidth * fit
+        const dh = img.naturalHeight * fit
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(c0.x - ox, c0.y - oy)
+        ctx.lineTo(c1.x - ox, c1.y - oy)
+        ctx.lineTo(c2.x - ox, c2.y - oy)
+        ctx.lineTo(c3.x - ox, c3.y - oy)
+        ctx.closePath()
+        ctx.clip()
+        ctx.translate(booth.center.x - ox, booth.center.y - oy)
+        ctx.rotate(textWorldAngleRad)
+        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh)
+        ctx.restore()
+        drawnImageIds.add(booth.id)
+      }
+    }
+
     // 2. Internal dividers in one stroke call
     if (corporate.dividers.length > 0) {
       ctx.beginPath()
@@ -866,13 +958,10 @@ export class ComiketMapLayer {
     }
 
     // 5. Booth number labels locked to hall axis, flipping 180° when upside-down
-    const baseDeg = corporate.worldAngleRad * 180 / Math.PI
-    const flipDeg = Math.round((baseDeg + viewRotationDeg) / 180) * 180
-    const textWorldAngleRad = (baseDeg - flipDeg) * Math.PI / 180
-
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     for (const booth of corporate.booths) {
+      if (drawnImageIds.has(booth.id)) continue
       const isHovered = booth.id === hovered?.id
       const sidePx = booth.minSideWorld * scale
       if (!isHovered && sidePx < 14) continue
@@ -1219,6 +1308,8 @@ export class ComiketMapLayer {
   }
 
   dispose() {
+    this.disposed = true
+    this.corporateImageCache.clear()
     this.boothImages?.dispose()
     this.clearBoothImageCanvas()
     this.genreMarker = null

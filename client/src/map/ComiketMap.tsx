@@ -15,6 +15,9 @@ import type { BoothDetail, GenreBoothLocation, MapBoothData, MapBoothLocation, M
 import { readBoothApi } from '../booths/api'
 import BoothHoverPreview from './booth/BoothHoverPreview'
 import type { BoothHoverHandle } from './booth/BoothHoverPreview'
+import CorporateBoothHoverPreview from './booth/CorporateBoothHoverPreview'
+import { fetchCorporateBooths } from '../booths/corporateApi'
+import type { CorporateBoothSummary } from '../booths/corporateApi'
 import { mapBoothKey } from './booth/boothLookup'
 import type { FavoriteHighlights } from './booth/favoriteHighlights'
 import type { PlannerSide } from './planner/navigation'
@@ -93,8 +96,10 @@ export default function ComiketMap({
   const previousLevelsRef = useRef<number[]>([1, 2])
   const [corporateMode, setCorporateMode] = useState(false)
   const [corporateManifest, setCorporateManifest] = useState<CorporateManifestInput | null>(null)
+  const [corporateBooths, setCorporateBooths] = useState<CorporateBoothSummary[] | null>(null)
   const [hoverLabel, setHoverLabel] = useState('')
   const [mapHover, setMapHover] = useState<{ hit: MapBoothHit; colour?: string } | null>(null)
+  const [corporateHover, setCorporateHover] = useState<{ hit: MapCorporateBoothHit; colour?: string } | null>(null)
   const [selectedGenres, setSelectedGenres] = useState<string[] | null>([])
   const genreEnabled = selectedGenres === null || selectedGenres.length > 0
   const [genreFocus, setGenreFocus] = useState<{
@@ -105,6 +110,7 @@ export default function ComiketMap({
   const genreFocusRequest = useRef<AbortController | null>(null)
   const genreState = useRef({ enabled: genreEnabled, selected: selectedGenres })
   const tooltipRef = useRef<BoothHoverHandle | null>(null)
+  const corporateTooltipRef = useRef<BoothHoverHandle | null>(null)
   const [pdfVisible, setPdfVisible] = useState(false)
   const [boothImagesEnabled, setBoothImagesEnabled] = useState(true)
   const [boothImagesReady, setBoothImagesReady] = useState(false)
@@ -335,6 +341,7 @@ export default function ComiketMap({
     inspectStop(null)
     rendererRef.current?.setPointer(null)
     setMapHover(null)
+    setCorporateHover(null)
     const pending = { scope: favoriteScope, left: event.clientX, top: event.clientY, loading: true }
     setColourMenu(pending)
     void loadBoothDetails(hit).then(result => {
@@ -371,6 +378,7 @@ export default function ComiketMap({
     inspectStop(null)
     rendererRef.current?.setPointer(null)
     setMapHover(null)
+    setCorporateHover(null)
     setColourMenu(null)
     setCorporateMenu({ hit, left: event.clientX, top: event.clientY })
   }
@@ -634,6 +642,48 @@ export default function ComiketMap({
     rendererRef.current?.setCorporateFavorites(corporateFavorites)
   }, [corporateFavorites])
 
+  useEffect(() => {
+    if (!corporateMode || corporateBooths) return
+    const controller = new AbortController()
+    void fetchCorporateBooths(controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted) setCorporateBooths(rows)
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) console.warn('Corporate booths list unavailable:', reason)
+      })
+    return () => controller.abort()
+  }, [corporateMode, corporateBooths])
+
+  const corporateBoothLookup = useMemo(() => {
+    const map = new Map<string, CorporateBoothSummary>()
+    for (const booth of corporateBooths ?? []) {
+      map.set(booth.id, booth)
+      map.set(booth.booth_number, booth)
+    }
+    return map
+  }, [corporateBooths])
+
+  const corporateImageUrls = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const booth of corporateBooths ?? []) {
+      if (!booth.image) continue
+      const url = `/api/corporate-booths/images/${booth.image}`
+      map.set(booth.id, url)
+      map.set(booth.booth_number, url)
+    }
+    return map
+  }, [corporateBooths])
+
+  const corporateImageUrlsState = useRef(corporateImageUrls)
+  const boothImagesEnabledState = useRef(boothImagesEnabled)
+
+  useEffect(() => {
+    corporateImageUrlsState.current = corporateImageUrls
+    boothImagesEnabledState.current = boothImagesEnabled
+    rendererRef.current?.setCorporateBoothImages(corporateImageUrls, boothImagesEnabled)
+  }, [corporateImageUrls, boothImagesEnabled])
+
   const handleCorporateModeChange = useCallback((enabled: boolean) => {
     setCorporateMode(enabled)
     if (enabled) {
@@ -666,7 +716,7 @@ export default function ComiketMap({
     if (!routeCanvas) throw new Error('路线画布尚未就绪')
     if (!boothImageCanvas) throw new Error('摊位图片画布尚未就绪')
     let dragging = false
-    const renderer = new ComiketMapLayer(map, routeCanvas, boothImageCanvas, data, (label, canClick, hit, colour) => {
+    const renderer = new ComiketMapLayer(map, routeCanvas, boothImageCanvas, data, (label, canClick, hit, colour, corpHit) => {
       setHoverLabel(label)
       if (!dragging) map.canvas.style.cursor = canClick ? 'pointer' : 'grab'
       setMapHover(previous => {
@@ -675,6 +725,13 @@ export default function ComiketMap({
           return previous.colour === colour ? previous : { hit: previous.hit, colour }
         }
         return { hit, colour }
+      })
+      setCorporateHover(previous => {
+        if (dragging || !corpHit) return null
+        if (previous && previous.hit.id === corpHit.id) {
+          return previous.colour === colour ? previous : { hit: previous.hit, colour }
+        }
+        return { hit: corpHit, colour }
       })
     }, stops => {
       routeStopsRef.current = stops
@@ -687,6 +744,7 @@ export default function ComiketMap({
     renderer.setLevels(levelsState.current)
     renderer.setCorporateMap(corporateMapState.current)
     renderer.setCorporateFavorites(corporateFavoritesState.current)
+    renderer.setCorporateBoothImages(corporateImageUrlsState.current, boothImagesEnabledState.current)
     renderer.setBoothData(boothState.current)
     renderer.setBoothImages(boothImageState.current.rows, boothImageState.current.reportError)
     renderer.setFavoriteHighlights(favoriteState.current)
@@ -707,8 +765,11 @@ export default function ComiketMap({
       },
       pointer: point => {
         dragging = point?.dragging ?? false
-        if (!point || dragging) setMapHover(null)
-        if (point) tooltipRef.current?.move(point.client.x, point.client.y)
+        if (!point || dragging) { setMapHover(null); setCorporateHover(null) }
+        if (point) {
+          tooltipRef.current?.move(point.client.x, point.client.y)
+          corporateTooltipRef.current?.move(point.client.x, point.client.y)
+        }
         renderer.setPointer(point?.screen ?? null)
       },
       click: point => {
@@ -767,6 +828,14 @@ export default function ComiketMap({
         <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.kind === 'booth' ? inspectedStop.hit
           : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
           colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
+        <CorporateBoothHoverPreview
+          ref={corporateTooltipRef}
+          hit={corporateMenu ? null : corporateHover?.hit ?? null}
+          booth={corporateHover
+            ? (corporateBoothLookup.get(corporateHover.hit.id) ?? corporateBoothLookup.get(corporateHover.hit.label) ?? null)
+            : null}
+          colour={corporateHover?.colour}
+        />
         <canvas ref={boothImageCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         <canvas ref={routeCanvasRef} aria-hidden="true"

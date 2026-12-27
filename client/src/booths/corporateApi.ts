@@ -1,3 +1,25 @@
+export interface CorporateBoothSummary {
+  id: string
+  booth_name: string
+  booth_number: string
+  image: string | null
+}
+
+let cachedCorporateBooths: CorporateBoothSummary[] | null = null
+
+export async function fetchCorporateBooths(signal?: AbortSignal): Promise<CorporateBoothSummary[]> {
+  if (cachedCorporateBooths) return cachedCorporateBooths
+  const response = await fetch('/api/corporate-booths', {
+    cache: 'no-store',
+    ...(signal ? { signal } : {}),
+  })
+  const payload = (await response.json()) as { booths?: CorporateBoothSummary[]; message?: string }
+  if (!response.ok) throw new Error(payload.message ?? `企业摊位列表加载失败（HTTP ${response.status}）`)
+  const rows = payload.booths ?? []
+  cachedCorporateBooths = rows
+  return rows
+}
+
 export interface CorporateBoothFavorite {
   boothId: string
   boothNumber: string | null
