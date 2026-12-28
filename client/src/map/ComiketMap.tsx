@@ -157,7 +157,7 @@ export default function ComiketMap({
   const routeKeyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const [inspectedStop, setInspectedStop] = useState<RouteListStop | null>(null)
   const [colourMenu, setColourMenu] = useState<{
-    scope: string; booth?: BoothDetail; left: number; top: number; saving?: boolean; error?: string
+    scope: string; hit: MapBoothHit; suffix?: RouteListBooth['suffix']; booth?: BoothDetail; left: number; top: number; saving?: boolean; error?: string
     loading?: boolean; imageCount?: number
   } | null>(null)
   const [corporateMenu, setCorporateMenu] = useState<{
@@ -281,6 +281,30 @@ export default function ComiketMap({
     }
   }
 
+  function addBoothToRoute(hit: MapBoothHit, suffix?: RouteListBooth['suffix']): string | null {
+    if (routeLoad !== 'ready') return '当前路线尚未就绪。'
+    const message = rendererRef.current ? rendererRef.current.addPlannedBooth(hit, suffix) : '地图尚未就绪。'
+    setReorderError(message)
+    if (!message) {
+      const current = routeHistory.current.entries[routeHistory.current.index]
+      if (current) recordRoute(current.side)
+    }
+    return message
+  }
+
+  function removeBoothFromRoute(index: number): string | null {
+    if (routeLoad !== 'ready') return '当前路线尚未就绪。'
+    const removedId = routeStopsRef.current[index]?.id
+    const message = rendererRef.current ? rendererRef.current.removePlannedBooth(index) : '地图尚未就绪。'
+    setReorderError(message)
+    if (!message) {
+      if (removedId && selectedRouteStop === removedId) setSelectedRouteStop(null)
+      const current = routeHistory.current.entries[routeHistory.current.index]
+      if (current) recordRoute(current.side)
+    }
+    return message
+  }
+
   function travelHistory(delta: number) {
     if (!routeEnabled || routeLoad !== 'ready') return false
     const history = routeHistory.current
@@ -342,7 +366,7 @@ export default function ComiketMap({
     rendererRef.current?.setPointer(null)
     setMapHover(null)
     setCorporateHover(null)
-    const pending = { scope: favoriteScope, left: event.clientX, top: event.clientY, loading: true }
+    const pending = { scope: favoriteScope, hit, suffix, left: event.clientX, top: event.clientY, loading: true }
     setColourMenu(pending)
     void loadBoothDetails(hit).then(result => {
       const booth = result.circles.find(circle => circle.booth_suffix === (suffix ?? hit.suffix))
@@ -499,10 +523,21 @@ export default function ComiketMap({
     const previous = favoriteState.current
     const sameScope = previousFavoriteScope.current === favoriteScope
     const hadRoute = routeStopsRef.current.length > 0
-    const preserveRoute = sameScope
-      && previous.stops.length === favoriteHighlights.stops.length
-      && previous.stops.every((stop, index) => stop.bbox === favoriteHighlights.stops[index].bbox
-        && stop.hallIndex === favoriteHighlights.stops[index].hallIndex)
+    const nextStopKeys = new Set(favoriteHighlights.stops.map(stop => {
+      const hall = halls.find(item => item.index === stop.hallIndex)
+      const island = stop.booth.islandId ? hall?.islandCodes.get(stop.booth.islandId) : null
+      if (!hall?.name || !island || !stop.booth.number) return ''
+      const half = hall.page.halfBooths?.find(item => item.bbox === stop.bbox)?.suffix
+      const suffix = half === 'a' || half === 'b' ? half : 'ab'
+      return savedStopKey({ hallGroup: hall.name, island, number: stop.booth.number, suffix })
+    }).filter(Boolean))
+    const preserveRoute = sameScope && (
+      (previous.stops.length === favoriteHighlights.stops.length
+        && previous.stops.every((stop, index) => stop.bbox === favoriteHighlights.stops[index].bbox
+          && stop.hallIndex === favoriteHighlights.stops[index].hallIndex))
+      || (hadRoute && routeStopsRef.current.every(stop =>
+        stop.kind === 'waypoint' || nextStopKeys.has(savedStopKey({ ...stop.hit, suffix: stop.suffix }))))
+    )
     favoriteState.current = favoriteHighlights
     previousFavoriteScope.current = favoriteScope
     rendererRef.current?.setFavoriteHighlights(favoriteHighlights, preserveRoute)
@@ -510,7 +545,7 @@ export default function ComiketMap({
       setRouteLoadError('收藏摊位已改变，请重新加载或规划路线。')
       setRouteLoad('error')
     }
-  }, [favoriteHighlights, favoriteScope])
+  }, [favoriteHighlights, favoriteScope, halls])
 
   const applyLoadedRoute = useEffectEvent((route: SavedRoute | null, hiddenStopKeys: readonly string[] = []) => {
     const renderer = rendererRef.current
@@ -840,12 +875,34 @@ export default function ComiketMap({
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         <canvas ref={routeCanvasRef} aria-hidden="true"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
-        {currentMenu && <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
-          config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}
-          disabled={!favoritesReady || !currentMenu.booth}
-          onSetGenreIcon={isAdmin ? imageIndex => { void chooseGenreIcon(imageIndex) } : undefined}
-          imageCount={currentMenu.imageCount}
-          onSelect={colour => { void chooseFavouriteColour(colour) }} />}
+        {currentMenu && (() => {
+          const targetSuffix = currentMenu.suffix ?? currentMenu.hit.suffix
+          const menuRouteIndex = routeStops.findIndex(stop => stop.kind === 'booth'
+            && stop.hit.hallGroup === currentMenu.hit.hallGroup
+            && stop.hit.island.normalize('NFKC') === currentMenu.hit.island.normalize('NFKC')
+            && stop.hit.number.padStart(2, '0') === currentMenu.hit.number.padStart(2, '0')
+            && (stop.suffix === 'ab' || targetSuffix === 'ab' || stop.suffix === targetSuffix))
+          const canEditRoute = routeEnabled && routeLoad === 'ready' && hasRoute && Boolean(menuFavorite)
+          const routeAction = canEditRoute ? {
+            label: menuRouteIndex >= 0 ? '从当前路线移除' : '添加到当前路线',
+            onClick: () => {
+              const message = menuRouteIndex >= 0
+                ? removeBoothFromRoute(menuRouteIndex)
+                : addBoothToRoute(currentMenu.hit, currentMenu.suffix)
+              if (!message) setColourMenu(null)
+              else setColourMenu(menu => menu ? { ...menu, error: message } : null)
+            },
+          } : undefined
+          return (
+            <FavoriteColourMenu position={currentMenu} selected={menuFavorite?.colour}
+              config={colourConfig} onClose={() => setColourMenu(null)} onRetry={retryColours}
+              disabled={!favoritesReady || !currentMenu.booth}
+              onSetGenreIcon={isAdmin ? imageIndex => { void chooseGenreIcon(imageIndex) } : undefined}
+              imageCount={currentMenu.imageCount}
+              routeAction={routeAction}
+              onSelect={colour => { void chooseFavouriteColour(colour) }} />
+          )
+        })()}
         {corporateMenu && <FavoriteColourMenu
           position={corporateMenu}
           selected={corporateFavorites.get(corporateMenu.hit.id) ?? corporateFavorites.get(corporateMenu.hit.label)}
@@ -917,6 +974,7 @@ export default function ComiketMap({
                   onSelect={stop => onBoothClick(stop.hit, stop.suffix)}
                   onReorder={editRoute}
                   onRemoveWaypoint={removeWaypoint}
+                  onRemoveBooth={index => { removeBoothFromRoute(index) }}
                 />
               )}
               routeEnabled={routeEnabled}

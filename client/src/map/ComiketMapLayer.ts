@@ -242,6 +242,97 @@ export class ComiketMapLayer {
     return null
   }
 
+  addPlannedBooth(hit: MapBoothHit, suffix?: RouteListBooth['suffix']): string | null {
+    const route = this.plannedRoute
+    const navigation = this.navigation
+    const favorites = this.favoriteHighlights
+    if (!route || !navigation || !favorites) return '当前没有可编辑的路线。'
+    const targetIsland = hit.island.normalize('NFKC')
+    const targetNumber = hit.number.padStart(2, '0')
+    const targetSuffix = suffix ?? hit.suffix
+    let matched: {
+      stop: typeof favorites.stops[number]
+      hall: MapHall
+      island: string
+      resolvedSuffix: 'a' | 'b' | 'ab'
+    } | null = null
+    for (const stop of favorites.stops) {
+      const hall = navigation.byHall.get(stop.hallIndex)?.hall
+      if (!hall || hall.name !== hit.hallGroup) continue
+      const island = stop.booth.islandId ? hall.islandCodes.get(stop.booth.islandId) : null
+      if (!island || island.normalize('NFKC') !== targetIsland) continue
+      if (!stop.booth.number || stop.booth.number.padStart(2, '0') !== targetNumber) continue
+      const half = hall.page.halfBooths?.find(item => item.bbox === stop.bbox)?.suffix
+      const resolvedSuffix: 'a' | 'b' | 'ab' = half === 'a' || half === 'b' ? half : 'ab'
+      if (resolvedSuffix === 'ab' || targetSuffix === 'ab' || resolvedSuffix === targetSuffix) {
+        matched = { stop, hall, island, resolvedSuffix }
+        break
+      }
+    }
+    if (!matched) return '该摊位未收藏或无法匹配当前地图。'
+    const { stop, hall, island, resolvedSuffix } = matched
+    const key = savedStopKey({
+      hallGroup: hall.name!,
+      island,
+      number: stop.booth.number!,
+      suffix: resolvedSuffix,
+    })
+    if (route.visited.some(item => item.kind === 'booth'
+      && savedStopKey({ ...item.hit, suffix: item.suffix }) === key)) {
+      return '该摊位已在当前路线中。'
+    }
+    const { target } = boothRoutePoint(navigation, stop.hallIndex, stop.booth, stop.bbox)
+    if (!target) return '无法将该摊位接入当前路线。'
+    const added: PlannedBooth = {
+      ...target,
+      kind: 'booth',
+      coefficient: 1,
+      hallIndex: stop.hallIndex,
+      bbox: stop.bbox,
+      suffix: resolvedSuffix,
+      id: JSON.stringify([stop.hallIndex, stop.booth.id, resolvedSuffix]),
+      colour: this.boothColours.get(stop.bbox) ?? stop.colours[0],
+      hit: {
+        hallGroup: hall.name!,
+        island,
+        number: stop.booth.number!,
+        suffix: resolvedSuffix === 'b' ? 'b' : 'a',
+      },
+    }
+    const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+    let bestIndex = route.visited.length
+    let bestDelta = Infinity
+    for (let i = 0; i <= route.visited.length; i++) {
+      const prev = i === 0 ? route.queue.start.point : route.visited[i - 1]!.point
+      const next = i === route.visited.length ? null : route.visited[i]!.point
+      const delta = next
+        ? dist(prev, added.point) + dist(added.point, next) - dist(prev, next)
+        : dist(prev, added.point)
+      if (delta < bestDelta) {
+        bestDelta = delta
+        bestIndex = i
+      }
+    }
+    const visited = [...route.visited]
+    visited.splice(bestIndex, 0, added)
+    const updated = orderedBoothRoute(navigation, route.queue.start, visited)
+    if (!updated) return '无法将该摊位接入当前路线，已保留原路线。'
+    this.drawPlannedRoute({ queue: route.queue, ...updated })
+    return null
+  }
+
+  removePlannedBooth(index: number): string | null {
+    const route = this.plannedRoute
+    if (!route || !this.navigation || route.visited[index]?.kind !== 'booth') return '路线已失效，请重新计算。'
+    const remaining = route.visited.filter((_, i) => i !== index)
+    if (!remaining.some(stop => stop.kind === 'booth')) return '路线中至少需要保留一个摊位。'
+    const updated = orderedBoothRoute(this.navigation, route.queue.start, remaining)
+    if (!updated) return '移除该摊位后路线无法连通，已保留原路线。'
+    if (this.inspectedStop === route.visited[index]) this.inspectedStop = null
+    this.drawPlannedRoute({ queue: route.queue, ...updated })
+    return null
+  }
+
   inspectPlannedStop(stop: RouteListStop | null) {
     this.inspectedStop = this.plannedRoute?.visited.find(candidate => candidate === stop) ?? null
     const point = this.inspectedStop?.origin ?? this.inspectedStop?.point

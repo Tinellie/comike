@@ -16,6 +16,7 @@ interface Props {
   onSelect: (stop: RouteListBooth) => void
   onReorder: (from: number, to: number) => void
   onRemoveWaypoint: (index: number) => void
+  onRemoveBooth?: (index: number) => void
   error: string | null
   hoveredStopId?: string
   selectedStopId?: string
@@ -65,7 +66,7 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
 }
 
 export default function RouteList({
-  stops, load, onInspect, onFocusStop, onContextMenu, onSelect, onReorder, onRemoveWaypoint, error, hoveredStopId, selectedStopId,
+  stops, load, onInspect, onFocusStop, onContextMenu, onSelect, onReorder, onRemoveWaypoint, onRemoveBooth, error, hoveredStopId, selectedStopId,
 }: Props) {
   const mobile = useMediaQuery('(max-width: 700px)')
   const [dragging, setDragging] = useState<number | null>(null)
@@ -231,13 +232,37 @@ export default function RouteList({
               }}
             />
             {stop.kind === 'booth' ? (
-              <Box component="button" type="button"
-                sx={{
-                  display: 'flex', alignItems: 'center', gap: 0.5, width: '100%', minWidth: 0, p: 0, py: 0.25,
-                  border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
-                }}>
-                <StopDetails stop={stop} load={load} />
-              </Box>
+              <>
+                <Box component="button" type="button"
+                  sx={{
+                    display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, p: 0, py: 0.25,
+                    border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
+                  }}>
+                  <StopDetails stop={stop} load={load} />
+                </Box>
+                {onRemoveBooth && (
+                  <IconButton
+                    size="small"
+                    aria-label="从当前路线移除"
+                    title="从当前路线移除"
+                    onClick={event => {
+                      event.stopPropagation()
+                      cancelInspect()
+                      onRemoveBooth(index)
+                    }}
+                    onKeyDown={event => event.stopPropagation()}
+                    sx={{
+                      flexShrink: 0,
+                      p: 0.25,
+                      fontSize: '0.95rem',
+                      opacity: 0.45,
+                      '&:hover, &:focus-visible': { opacity: 1 },
+                    }}
+                  >
+                    ×
+                  </IconButton>
+                )}
+              </>
             ) : (
               <IconButton size="small" aria-label="删除途经点" sx={{ ml: 'auto' }}
                 onClick={() => { cancelInspect(); onRemoveWaypoint(index) }}>
