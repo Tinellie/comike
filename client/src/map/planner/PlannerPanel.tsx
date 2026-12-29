@@ -62,6 +62,7 @@ interface Props {
   onSideChange: (side: PlannerSide) => void
   calculationDisabled: boolean
   hasRoute: boolean
+  onSyncRoute?: () => void
   onCalculate: () => void
   onGeneratePlan?: () => void
   generatingPlan?: boolean
@@ -90,7 +91,7 @@ export default function PlannerPanel({
   routeList, routeEnabled, routeDisabled, onRouteChange,
   routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
-  calculationDisabled, hasRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady, onMobileClose,
+  calculationDisabled, hasRoute, onSyncRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady, onMobileClose,
 }: Props) {
   const [statisticsOptions, setStatisticsOptions] = useState({ halls: true, genres: true, colours: true, allFavorites: false })
   const [statisticsControlsOpen, setStatisticsControlsOpen] = useState(false)
@@ -146,13 +147,26 @@ export default function PlannerPanel({
         <PlannerCoefficients userId={userId} colours={colours} />
         <PlannerSideToggle side={side} onChange={onSideChange} />
 
+        {hasRoute && onSyncRoute && (
+          <Button
+            size="small"
+            fullWidth
+            variant={routeLoad === 'error' ? 'contained' : 'outlined'}
+            disabled={calculationDisabled}
+            onClick={onSyncRoute}
+            sx={{ mt: 0.25 }}
+          >
+            更新路线
+          </Button>
+        )}
+
         <Button
           size="small"
           fullWidth
-          variant={hasRoute && onGeneratePlan ? 'outlined' : 'contained'}
+          variant={hasRoute && (onGeneratePlan || onSyncRoute) ? 'outlined' : 'contained'}
           disabled={calculationDisabled}
           onClick={onCalculate}
-          sx={{ mt: 0.25 }}
+          sx={{ mt: hasRoute && onSyncRoute ? 0 : 0.25 }}
         >
           生成路线
         </Button>

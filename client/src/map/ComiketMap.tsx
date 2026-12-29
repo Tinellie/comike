@@ -261,6 +261,34 @@ export default function ComiketMap({
     return true
   }
 
+  function syncRoute() {
+    const renderer = rendererRef.current
+    if (!renderer) { setRouteLoadError('地图尚未就绪'); return }
+    const coefficients = new Map(colourConfig?.colours.map(({ colour, coefficient }) => [colour, Number(drafts?.get(colour) ?? coefficient)]))
+    const fallbackRoute = routeHistory.current.entries[routeHistory.current.index]
+      ?? (fetchedRoute?.key === routeFetchKey ? fetchedRoute.route : null)
+    const side = fallbackRoute?.side ?? plannerSide
+    const result = renderer.syncFavoriteRoute(side, coefficients, fallbackRoute?.stops)
+    if (result.error) {
+      setPlannerIssue({ message: result.error, favorites: favoriteHighlights, transforms })
+      return
+    }
+    setRouteLoad('ready')
+    setRouteLoadError(null)
+    setSelectedRouteStop(null)
+    recordRoute(side)
+    recordActivity('地图设置', `更新路线 +${result.added} -${result.removed}`)
+    const parts: string[] = []
+    if (result.added) parts.push(`新增 ${result.added} 个`)
+    if (result.removed) parts.push(`移除 ${result.removed} 个`)
+    if (result.skipped) parts.push(`跳过 ${result.skipped} 个不可达摊位`)
+    setPlannerIssue({
+      message: parts.length ? `已更新路线：${parts.join('，')}。` : '当前路线已是最新，无需更新。',
+      favorites: favoriteHighlights,
+      transforms,
+    })
+  }
+
   function editRoute(from: number, to: number) {
     if (routeLoad !== 'ready' || from === to) return
     const message = rendererRef.current ? rendererRef.current.reorderPlannedRoute(from, to) : '地图尚未就绪。'
@@ -998,6 +1026,7 @@ export default function ComiketMap({
               onSideChange={side => { setPlannerSide(side); setPlannerIssue(null); recordActivity('地图设置', `路线区域 ${side}`) }}
               calculationDisabled={calculationDisabled}
               hasRoute={hasRoute}
+              onSyncRoute={syncRoute}
               onCalculate={() => {
                 if (!routeEnabled) { setRouteEnabled(true); return }
                 if (hasRoute) { setRecalculateScope(favoriteScope); return }
