@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/context'
 import { readBoothApi } from '../booths/api'
 import type { BoothOptions } from '../booths/api'
+import { pickDayByDate } from '../locations/eventDay'
 import { useShinagaki } from '../social/shinagakiContext'
 import {
   bulkUpdatePlanPurchased, bulkUpdateSharedPlanPurchased,
@@ -107,11 +108,15 @@ export function usePlanData() {
 
   const eventId = selectedEventId || plan?.eventId || daysInfo?.event?.eventId || ''
   const days = isShareMode ? (plan?.days ?? []) : (daysInfo?.days ?? plan?.days ?? [])
+  const eventStartDate = daysInfo?.event?.startDate ?? plan?.startDate ?? null
+  const dateDefaultWeekday = eventStartDate ? (pickDayByDate(days, eventStartDate)?.weekday ?? '') : ''
   const activeWeekday = weekday && days.some(d => d.weekday === weekday)
     ? weekday
-    : (plan?.defaultWeekday && days.some(d => d.weekday === plan.defaultWeekday)
-      ? plan.defaultWeekday
-      : (days[0]?.weekday ?? ''))
+    : (dateDefaultWeekday && days.some(d => d.weekday === dateDefaultWeekday)
+      ? dateDefaultWeekday
+      : (plan?.defaultWeekday && days.some(d => d.weekday === plan.defaultWeekday)
+        ? plan.defaultWeekday
+        : (days[0]?.weekday ?? '')))
   const visibleItems = plan
     ? (activeWeekday ? plan.items.filter(item => item.weekday === activeWeekday) : plan.items)
     : []

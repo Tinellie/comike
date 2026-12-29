@@ -41,6 +41,8 @@ export interface BoothEventOption {
   comiket: number
   code?: string
   shortName?: string
+  startDate?: string | null
+  endDate?: string | null
 }
 
 export interface BoothGenreOption {

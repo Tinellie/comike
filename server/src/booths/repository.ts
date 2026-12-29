@@ -138,8 +138,18 @@ export class MysqlBoothRepository {
       .where(eventId ? eq(booths.event_id, eventId) : undefined)
       .orderBy(...(eventId ? [] : [sql`${booths.comiket} desc`, booths.event_id])).limit(1)
     if (!event) return eventId ? null : { event: null, days: [], warnings: [] }
-    const { days, warning } = await this.dates(event.eventId)
-    return { event, days, warnings: warning ? [warning] : [] }
+    const [[eventRow], { days, warning }] = await Promise.all([
+      this.database.select({ start_date: events.start_date, end_date: events.end_date })
+        .from(events)
+        .where(or(eq(events.catalog_prefix, event.eventId), eq(events.id, event.eventId)))
+        .limit(1),
+      this.dates(event.eventId),
+    ])
+    return {
+      event: { ...event, startDate: eventRow?.start_date ?? null, endDate: eventRow?.end_date ?? null },
+      days,
+      warnings: warning ? [warning] : [],
+    }
   }
 
   private async locationOptions(eventId: string, groups: HallGroup[]) {
@@ -271,6 +281,8 @@ export class MysqlBoothRepository {
       code: row.id,
       shortName: row.short_name,
       comiket: row.series_code === 'c' && /^\d+$/.test(row.edition_code) ? Number(row.edition_code) : 0,
+      startDate: row.start_date ?? null,
+      endDate: row.end_date ?? null,
     }))
     const event = eventId ? eventList.find(item => item.eventId === eventId || item.code === eventId) : eventList[0]
     if (eventId && !event) return null

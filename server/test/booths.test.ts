@@ -11,6 +11,7 @@ import { count, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/mysql2'
 import { createApp } from '../src/app.js'
 import { BoothFilterError, eventDays, hallGroup, parseBoothQuery, parseHallGroups } from '../src/booths/catalog.js'
+import { pickDayByDate } from '../../client/src/locations/eventDay.ts'
 import { nameReading } from '../src/booths/reading.js'
 import { reconcileMapVacancies } from '../src/booths/reconcile.js'
 import { MysqlBoothRepository } from '../src/booths/repository.js'
@@ -61,6 +62,22 @@ test('event days infer consecutive dates across the Sunday boundary and report a
   assert.deepEqual(eventDays([]), { days: [], warning: null })
   assert.match(eventDays(['月', '水', '金', '日']).warning ?? '', /无法唯一推断/)
   assert.throws(() => eventDays(['x']), /曜日/)
+})
+
+test('pickDayByDate selects matching or nearest event day in JST', () => {
+  const days = [
+    { weekday: '火', order: 1, label: '一日目' },
+    { weekday: '水', order: 2, label: '二日目' },
+    { weekday: '木', order: 3, label: '三日目' },
+  ]
+  assert.equal(pickDayByDate([], '2026-12-29', new Date('2026-12-29T12:00:00+09:00')), null)
+  assert.equal(pickDayByDate(days, null, new Date('2026-12-30T12:00:00+09:00'))?.weekday, '火')
+  assert.equal(pickDayByDate(days, 'invalid', new Date('2026-12-30T12:00:00+09:00'))?.weekday, '火')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-28T10:00:00+09:00'))?.weekday, '火')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-29T12:00:00+09:00'))?.weekday, '火')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-29T23:30:00+08:00'))?.weekday, '水')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-31T15:00:00+09:00'))?.weekday, '木')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2027-01-02T10:00:00+09:00'))?.weekday, '木')
 })
 
 test('list queries are bounded, strict and distinguish all from no selected filters', () => {

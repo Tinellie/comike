@@ -9,6 +9,7 @@ import { readBoothApi, saveBoothFavorite } from '../booths/api'
 import type { BoothDays, BoothDetail as Detail, MapBoothData, MapFavorite, MapVacancy } from '../booths/api'
 import { MapBoothLookup } from './booth/boothLookup'
 import { favoriteHighlights, updateMapFavorite } from './booth/favoriteHighlights'
+import { pickDayByDate } from '../locations/eventDay'
 import { recordActivity } from '../activity'
 
 const noFavorites: MapFavorite[] = []
@@ -22,6 +23,11 @@ interface StaticMapCache {
 let cachedStaticMap: StaticMapCache | null = null
 let cachedDays: BoothDays | null = null
 const mapDataCache = new Map<string, MapBoothData>()
+
+function initialDayFor(source: BoothDays | null): string {
+  if (!source?.days.length) return ''
+  return pickDayByDate(source.days, source.event?.startDate)?.weekday ?? source.days[0]!.weekday
+}
 
 function parseMapInWorker(
   osmText: string,
@@ -76,7 +82,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
   const [transforms, setTransforms] = useState<HallTransforms | null>(() => cachedStaticMap?.transforms ?? null)
   const [saving, setSaving] = useState(false)
   const [options, setOptions] = useState<BoothDays | null>(() => cachedDays)
-  const [weekday, setWeekday] = useState(() => cachedDays?.days[0]?.weekday ?? '')
+  const [weekday, setWeekday] = useState(() => initialDayFor(cachedDays))
   const [circles, setCircles] = useState<Detail[]>([])
   const [selected, setSelected] = useState<Detail | null>(null)
   const [vacancy, setVacancy] = useState<MapVacancy | null>(null)
@@ -86,7 +92,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
   const [mapAttempt, setMapAttempt] = useState(0)
   const [preload, setPreload] = useState<{ eventId: string; weekday: string; data: MapBoothData } | null>(() => {
     const initialEvent = cachedDays?.event?.eventId
-    const initialDay = cachedDays?.days[0]?.weekday
+    const initialDay = initialDayFor(cachedDays)
     if (initialEvent && initialDay) {
       const hit = mapDataCache.get(`${initialEvent}:${initialDay}`)
       if (hit) return { eventId: initialEvent, weekday: initialDay, data: hit }
@@ -118,7 +124,7 @@ export function useMapData({ userId, isAdmin, refreshShinagaki }: Options) {
       if (controller.signal.aborted) return
       cachedDays = result
       setOptions(result)
-      setWeekday(previous => previous || (result.days[0]?.weekday ?? ''))
+      setWeekday(previous => previous || initialDayFor(result))
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return
       console.error('Map day options failed:', reason)

@@ -35,6 +35,7 @@ export interface PlanData {
   isOwner: boolean
   updatedAt: string
   defaultWeekday: string
+  startDate?: string | null
   days: PlanDayOption[]
   items: PlanBoothItem[]
 }

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '../db/index.js'
 import {
@@ -88,6 +88,7 @@ export interface PlanData {
   isOwner: boolean
   updatedAt: string
   defaultWeekday: string
+  startDate?: string | null
   days: PlanDayOption[]
   items: PlanBoothItem[]
 }
@@ -265,7 +266,11 @@ export class MysqlPlanRepository {
     const isOwner = viewerUserId === owner.id
     const sharePermission = shareMeta?.permission ?? null
     const dayOptions: PlanDayOption[] = days.map(d => ({ weekday: d.weekday, label: d.label, order: d.order }))
-    const defaultWeekday = pickNearestDay(dayOptions, metaMap.get(plan.event_id)?.startDate)?.weekday ?? dayOptions[0]?.weekday ?? ''
+    const rawStart = metaMap.get(plan.event_id)?.startDate
+    const startDate = rawStart instanceof Date
+      ? new Date(rawStart.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)
+      : (rawStart ? String(rawStart).slice(0, 10) : null)
+    const defaultWeekday = pickNearestDay(dayOptions, rawStart)?.weekday ?? dayOptions[0]?.weekday ?? ''
 
     return {
       id: plan.id,
@@ -279,6 +284,7 @@ export class MysqlPlanRepository {
       isOwner,
       updatedAt: plan.updated_at.toISOString(),
       defaultWeekday,
+      startDate,
       days: dayOptions,
       items,
     }
@@ -798,17 +804,22 @@ export class MysqlPlanRepository {
     if (!unique.length) return meta
 
     const eventRows = await conn.select({
+      id: events.id,
       catalog_prefix: events.catalog_prefix,
       short_name: events.short_name,
       name: events.name,
       start_date: events.start_date,
-    }).from(events).where(inArray(events.catalog_prefix, unique))
+    }).from(events).where(or(inArray(events.catalog_prefix, unique), inArray(events.id, unique)))
     for (const row of eventRows) {
+      const entry = {
+        label: row.short_name || row.name,
+        startDate: row.start_date ?? null,
+      }
       if (row.catalog_prefix && !meta.has(row.catalog_prefix)) {
-        meta.set(row.catalog_prefix, {
-          label: row.short_name || row.name,
-          startDate: row.start_date ?? null,
-        })
+        meta.set(row.catalog_prefix, entry)
+      }
+      if (!meta.has(row.id)) {
+        meta.set(row.id, entry)
       }
     }
 
