@@ -16,7 +16,7 @@ import type { Bounds } from './basemap/viewport'
 import type { HallRegistrationReport } from './hall/hallRegistration'
 import { boothHover, BoothOccupancy } from './booth/boothOccupancy'
 import type { GenreBoothLocation, MapBoothData, MapBoothImage } from '../booths/api'
-import { BoothImages } from './booth/boothImages'
+import { boothImageMinCssPx, BoothImages } from './booth/boothImages'
 import { drawGenreMarker, genreFocusTarget } from './booth/genreFocus'
 import type { GenreMarker } from './booth/genreFocus'
 import type { PreviewBooth } from '../preview/data'
@@ -518,9 +518,32 @@ export class ComiketMapLayer {
   plannedStopAnchor(): Point | null {
     const point = this.inspectedStop?.origin ?? this.inspectedStop?.point
     if (!point || !this.view) return null
-    const { left, top } = this.map.canvas.getBoundingClientRect()
-    const { x, y } = worldToScreen(point, this.view, this.size)
-    return { x: left + x, y: top + y }
+    return worldToScreen(point, this.view, this.size)
+  }
+
+  visiblePlannedBooths(maxCount = 12): Array<{ stop: RouteListBooth; anchor: Point; distToCenter: number }> {
+    if (!this.plannedRoute || !this.navigation || !this.view
+      || !this.hallDisplay.visible || !this.hallDisplay.boxes
+      || this.view.scale < 7) return []
+    const cx = this.size.width / 2
+    const cy = this.size.height / 2
+    const visible: Array<{ stop: RouteListBooth; anchor: Point; distToCenter: number }> = []
+    for (const stop of this.plannedRoute.visited) {
+      if (stop.kind !== 'booth') continue
+      const hall = this.navigation.byHall.get(stop.hallIndex)?.hall
+      if (!hall || !matchesLevels([hallMetadata(hall).level], this.selectedLevels)) continue
+      const worldPoint = stop.origin ?? stop.point
+      const screen = worldToScreen(worldPoint, this.view, this.size)
+      if (screen.x < 0 || screen.x > this.size.width
+        || screen.y < 0 || screen.y > this.size.height) continue
+      visible.push({
+        stop,
+        anchor: screen,
+        distToCenter: Math.hypot(screen.x - cx, screen.y - cy),
+      })
+    }
+    visible.sort((a, b) => a.distToCenter - b.distToCenter)
+    return visible.slice(0, maxCount)
   }
 
   planFavoriteRoute(side: PlannerSide, coefficients: ReadonlyMap<string, number>, savedStops?: readonly SavedStop[]): string | null {
@@ -1162,9 +1185,10 @@ export class ComiketMapLayer {
     // 1.5. Zoomed-in corporate booth header images (matching doujin 24px threshold)
     const drawnImageIds = new Set<string>()
     if (this.corporateImagesEnabled && this.corporateBoothImages.size > 0 && this.view) {
+      const minImagePx = boothImageMinCssPx(Math.min(this.size.width, this.size.height))
       const visible = viewportBounds(this.view, this.size, 64)
       for (const booth of corporate.booths) {
-        if (booth.minSideWorld * scale < 24) continue
+        if (booth.minSideWorld * scale < minImagePx) continue
         if (booth.center.x < visible.minX || booth.center.x > visible.maxX
           || booth.center.y < visible.minY || booth.center.y > visible.maxY) continue
         const url = this.corporateBoothImages.get(booth.id) ?? this.corporateBoothImages.get(booth.label)

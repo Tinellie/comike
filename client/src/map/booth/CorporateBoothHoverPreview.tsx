@@ -40,13 +40,22 @@ export default function CorporateBoothHoverPreview({ hit, booth, colour, ref }: 
       popperRef={popper}
       aria-label="企业摊位预览"
       modifiers={[
-        { name: 'offset', options: { offset: [0, 18] } },
-        { name: 'flip', enabled: false },
-        { name: 'preventOverflow', enabled: false },
+        { name: 'offset', options: { offset: [0, 14] } },
+        { name: 'flip', enabled: true, options: { fallbackPlacements: ['bottom'], padding: 8 } },
+        { name: 'preventOverflow', enabled: true, options: { padding: 8, altAxis: true } },
       ]}
-      sx={{ zIndex: theme => theme.zIndex.tooltip, pointerEvents: 'none' }}
+      sx={{
+        zIndex: theme => theme.zIndex.tooltip,
+        pointerEvents: 'none',
+        '&[data-popper-placement^="bottom"] .hover-bubble-arrow::after': {
+          bottom: 'auto',
+          top: -6,
+          transform: 'rotate(225deg)',
+        },
+      }}
     >
       <Paper
+        className="hover-bubble-arrow"
         elevation={0}
         sx={theme => ({
           ...mapSurfaceSx(theme),

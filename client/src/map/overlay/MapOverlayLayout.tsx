@@ -44,7 +44,7 @@ export default function MapOverlayLayout({
       top: chromeHidden ? 0 : { xs: 52, md: 56 },
       bottom: chromeHidden ? 0 : { xs: 'calc(56px + env(safe-area-inset-bottom))', md: 0 },
       transition: 'top 220ms cubic-bezier(0.4, 0, 0.2, 1), bottom 220ms cubic-bezier(0.4, 0, 0.2, 1)',
-      zIndex: 1,
+      zIndex: 2,
       pointerEvents: 'none',
     }}>
       {/* 顶部居中精简控制栏 */}

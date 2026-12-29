@@ -4,7 +4,7 @@ import { favoriteHighlights, updateMapFavorite } from '../../client/src/map/boot
 import { parseHalls } from '../../client/src/map/hall/halls.ts'
 import type { MapFavorite } from '../../client/src/booths/api.ts'
 import { genreFocusTarget } from '../../client/src/map/booth/genreFocus.ts'
-import { boothImageRotation, imageCellSize, mapBoothImageCells } from '../../client/src/map/booth/boothImages.ts'
+import { boothImageMinCssPx, boothImageRotation, imageCellSize, mapBoothImageCells } from '../../client/src/map/booth/boothImages.ts'
 import { rotatePoint } from '../../client/src/map/basemap/viewport.ts'
 import type { HallTransforms } from '../../client/src/map/hall/halls.ts'
 
@@ -163,6 +163,13 @@ test('image threshold uses CSS pixels across rotation, anisotropy and canvas tra
   assert.equal(imageCellSize(smaller, bbox, 2).eligible, false)
   assert.equal(imageCellSize({ a: 4.8, b: 0, c: 0, d: 2 }, bbox, 2).eligible, false)
   assert.equal(imageCellSize({ a: 2.4, b: 0, c: 0, d: 2.4 }, bbox, 1).eligible, true)
+  assert.equal(boothImageMinCssPx(undefined), 24)
+  assert.equal(boothImageMinCssPx(1080), 24)
+  assert.equal(boothImageMinCssPx(720), 24)
+  assert.equal(boothImageMinCssPx(540), 18)
+  assert.equal(boothImageMinCssPx(360), 12)
+  assert.equal(boothImageMinCssPx(300), 12)
+  assert.equal(imageCellSize({ a: 1.2, b: 0, c: 0, d: 1.2 }, bbox, 1, boothImageMinCssPx(360)).eligible, true)
 })
 
 test('booth images point their top edge toward the booth front and retain orientation for unknown facings', () => {

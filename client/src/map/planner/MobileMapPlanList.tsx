@@ -24,6 +24,7 @@ export interface MobileMapPlanListProps {
   onSelectBooth: (hit: MapBoothHit, suffix?: RouteListBooth['suffix']) => void
   onFocusStop?: (stop: RouteListStop) => void
   onReorderRoute?: (from: number, to: number) => void
+  onPlanChange?: (plan: PlanData) => void
   fallback?: ReactNode
 }
 
@@ -48,6 +49,7 @@ export default function MobileMapPlanList({
   onSelectBooth,
   onFocusStop,
   onReorderRoute,
+  onPlanChange,
   fallback,
 }: MobileMapPlanListProps) {
   const requestKey = `${userId}:${eventId}`
@@ -63,6 +65,7 @@ export default function MobileMapPlanList({
       .then(plan => {
         if (!controller.signal.aborted) {
           setLoaded({ key: requestKey, plan, error: null })
+          if (plan) onPlanChange?.(plan)
         }
       })
       .catch((reason: unknown) => {
@@ -87,13 +90,12 @@ export default function MobileMapPlanList({
   function patchLocalItem(boothId: string, patch: Partial<PlanBoothItem>) {
     setLoaded(previous => {
       if (!previous || previous.key !== requestKey || !previous.plan) return previous
-      return {
-        ...previous,
-        plan: {
-          ...previous.plan,
-          items: previous.plan.items.map(entry => entry.id === boothId ? { ...entry, ...patch } : entry),
-        },
+      const nextPlan: PlanData = {
+        ...previous.plan,
+        items: previous.plan.items.map(entry => entry.id === boothId ? { ...entry, ...patch } : entry),
       }
+      onPlanChange?.(nextPlan)
+      return { ...previous, plan: nextPlan }
     })
   }
 

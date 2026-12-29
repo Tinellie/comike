@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
+import { Box } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import type { OsmMapData } from './basemap/osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
@@ -15,6 +16,7 @@ import type { BoothDetail, GenreBoothLocation, MapBoothData, MapBoothLocation, M
 import { readBoothApi } from '../booths/api'
 import BoothHoverPreview from './booth/BoothHoverPreview'
 import type { BoothHoverHandle } from './booth/BoothHoverPreview'
+import CompactBoothPreview from './booth/CompactBoothPreview'
 import CorporateBoothHoverPreview from './booth/CorporateBoothHoverPreview'
 import { fetchCorporateBooths } from '../booths/corporateApi'
 import type { CorporateBoothSummary } from '../booths/corporateApi'
@@ -25,7 +27,8 @@ import RouteList from './planner/RouteList'
 import MobileMapPlanList from './planner/MobileMapPlanList'
 import { readSavedRoute, routeFromStops, saveRoute, savedStopKey } from './planner/savedRoute'
 import type { SavedRoute } from './planner/savedRoute'
-import { fetchHiddenStopKeys, generatePlanFromRoute } from '../plans/api'
+import { fetchCurrentPlan, fetchHiddenStopKeys, generatePlanFromRoute } from '../plans/api'
+import type { PlanBoothItem, PlanData } from '../plans/api'
 import { usePdfImages } from './settings/usePdfImages'
 import { useMapBoothImages } from './settings/useMapBoothImages'
 import MapTopBar from './settings/MapTopBar'
@@ -157,6 +160,36 @@ export default function ComiketMap({
   const altClickHandler = useRef<(hit: MapBoothHit | null, point: MapPointer) => void>(() => {})
   const routeKeyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const [inspectedStop, setInspectedStop] = useState<RouteListStop | null>(null)
+  const [autoVisibleStops, setAutoVisibleStops] = useState<
+    Array<{ stop: RouteListBooth; anchor: { x: number; y: number }; zIndexOffset: number }>
+  >([])
+  const autoVisibleKeyRef = useRef('')
+  const autoTooltipRefs = useRef(new Map<string, BoothHoverHandle | null>())
+  const [planState, setPlanState] = useState<{ key: string; plan: PlanData | null } | null>(null)
+  const planScopeKey = `${userId ?? ''}:${eventId ?? ''}`
+  const activePlan = planState?.key === planScopeKey ? planState.plan : null
+
+  useEffect(() => {
+    if (!userId || !eventId || !routeEnabled) return
+    const controller = new AbortController()
+    void fetchCurrentPlan(eventId, controller.signal)
+      .then(plan => {
+        if (!controller.signal.aborted) setPlanState({ key: planScopeKey, plan })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPlanState({ key: planScopeKey, plan: null })
+      })
+    return () => controller.abort()
+  }, [userId, eventId, routeEnabled, planScopeKey])
+
+  const planItemByStopKey = useMemo(() => {
+    const map = new Map<string, PlanBoothItem>()
+    for (const item of activePlan?.items ?? []) {
+      if (weekday && item.weekday !== weekday) continue
+      map.set(item.stopKey, item)
+    }
+    return map
+  }, [activePlan, weekday])
   const [colourMenu, setColourMenu] = useState<{
     scope: string; hit: MapBoothHit; suffix?: RouteListBooth['suffix']; booth?: BoothDetail; left: number; top: number; saving?: boolean; error?: string
     loading?: boolean; imageCount?: number
@@ -824,15 +857,29 @@ export default function ComiketMap({
       initialViewport: (size, rotation) => renderer.initialViewport(size, rotation),
       fitBounds: () => renderer.fitBounds(),
       prepare: frame => {
+        const pass = renderer.prepare(frame)
         const point = renderer.plannedStopAnchor()
         if (point) tooltipRef.current?.move(point.x, point.y)
-        return renderer.prepare(frame)
+        const visible = renderer.visiblePlannedBooths(12)
+        for (const item of visible) {
+          autoTooltipRefs.current.get(item.stop.id)?.move(item.anchor.x, item.anchor.y)
+        }
+        const key = visible.map(item => item.stop.id).join(',')
+        if (key !== autoVisibleKeyRef.current) {
+          autoVisibleKeyRef.current = key
+          setAutoVisibleStops(visible.map((item, idx) => ({
+            stop: item.stop,
+            anchor: item.anchor,
+            zIndexOffset: visible.length - idx,
+          })))
+        }
+        return pass
       },
       pointer: point => {
         dragging = point?.dragging ?? false
         if (!point || dragging) { setMapHover(null); setCorporateHover(null) }
         if (point) {
-          tooltipRef.current?.move(point.client.x, point.client.y)
+          tooltipRef.current?.move(point.screen.x, point.screen.y)
           corporateTooltipRef.current?.move(point.client.x, point.client.y)
         }
         renderer.setPointer(point?.screen ?? null)
@@ -869,6 +916,8 @@ export default function ComiketMap({
         routeStopsRef.current = []
         setRouteStops([])
         setInspectedStop(null)
+        autoVisibleKeyRef.current = ''
+        setAutoVisibleStops([])
         setMapHover(null)
       },
     }
@@ -890,9 +939,34 @@ export default function ComiketMap({
           if (hit) openColourMenu(event, hit)
         }}>
         {(_, { navControls, satelliteControl }) => <>
-        <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.kind === 'booth' ? inspectedStop.hit
-          : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
-          colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour} load={loadBooth} />
+        <Box sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 1 }}>
+          {!currentMenu && boothData && autoVisibleStops.map(item => {
+            const hitKey = mapBoothKey(item.stop.hit)
+            if (hoverHit && mapBoothKey(hoverHit) === hitKey) return null
+            if (inspectedStop?.kind === 'booth' && mapBoothKey(inspectedStop.hit) === hitKey) return null
+            const stopKey = savedStopKey({ ...item.stop.hit, suffix: item.stop.suffix })
+            return (
+              <CompactBoothPreview
+                key={item.stop.id}
+                ref={handle => {
+                  if (handle) autoTooltipRefs.current.set(item.stop.id, handle)
+                  else autoTooltipRefs.current.delete(item.stop.id)
+                }}
+                stop={item.stop}
+                planItem={planItemByStopKey.get(stopKey) ?? null}
+                initialPosition={item.anchor}
+                zIndexOffset={item.zIndexOffset}
+                load={loadBooth}
+                onSelect={onBoothClick}
+              />
+            )
+          })}
+          <BoothHoverPreview ref={tooltipRef} hit={currentMenu ? null : inspectedStop?.kind === 'booth' ? inspectedStop.hit
+            : inspectedStop ? null : (boothData ? hoverHit ?? null : null)}
+            colour={inspectedStop?.kind === 'booth' ? inspectedStop.colour : mapHover?.colour}
+            zIndexOffset={20}
+            load={loadBooth} />
+        </Box>
         <CorporateBoothHoverPreview
           ref={corporateTooltipRef}
           hit={corporateMenu ? null : corporateHover?.hit ?? null}
@@ -1017,6 +1091,7 @@ export default function ComiketMap({
                   onSelectBooth={onBoothClick}
                   onFocusStop={focusStop}
                   onReorderRoute={editRoute}
+                  onPlanChange={plan => setPlanState({ key: planScopeKey, plan })}
                   fallback={routeStops.length > 0 ? (
                     <RouteList
                       stops={routeStops}

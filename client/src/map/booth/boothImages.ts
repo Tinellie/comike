@@ -51,10 +51,21 @@ export function mapBoothImageCells(halls: readonly MapHall[], rows: readonly Map
   return { cells, unmatched }
 }
 
-export function imageCellSize(matrix: Pick<DOMMatrix, 'a' | 'b' | 'c' | 'd'>, bbox: MapRectangle, pixelRatio: number) {
+export function boothImageMinCssPx(viewportMinSideCss?: number): number {
+  if (viewportMinSideCss === undefined || viewportMinSideCss >= 720) return 24
+  if (viewportMinSideCss <= 360) return 12
+  return 12 + ((viewportMinSideCss - 360) / 360) * 12
+}
+
+export function imageCellSize(
+  matrix: Pick<DOMMatrix, 'a' | 'b' | 'c' | 'd'>,
+  bbox: MapRectangle,
+  pixelRatio: number,
+  minCssPx = 24,
+) {
   const sx = Math.hypot(matrix.a, matrix.b), sy = Math.hypot(matrix.c, matrix.d)
   // Canvas transform rounding must not hide cells exactly at the CSS-pixel threshold.
-  return { sx, sy, eligible: Math.min(bbox.width * sx, bbox.height * sy) / pixelRatio >= 24 - 1e-5 }
+  return { sx, sy, eligible: Math.min(bbox.width * sx, bbox.height * sy) / pixelRatio >= minCssPx - 1e-5 }
 }
 
 export function boothImageRotation(direction: Point | null | undefined) {
@@ -149,9 +160,10 @@ export class BoothImages {
       .map(point => inverse.transformPoint(point))
     const left = Math.min(...corners.map(point => point.x)), right = Math.max(...corners.map(point => point.x))
     const top = Math.min(...corners.map(point => point.y)), bottom = Math.max(...corners.map(point => point.y))
+    const minCssPx = boothImageMinCssPx(Math.min(ctx.canvas.width, ctx.canvas.height) / pixelRatio)
     for (const booth of page.booths) {
       const halves = this.cells.get(hall.index)?.get(booth.id)
-      if (!halves?.length || halves.some(half => !imageCellSize(matrix, half.bbox, pixelRatio).eligible)) {
+      if (!halves?.length || halves.some(half => !imageCellSize(matrix, half.bbox, pixelRatio, minCssPx).eligible)) {
         numbers.push(booth)
         continue
       }
