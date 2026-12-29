@@ -46,6 +46,7 @@ export interface RouteSaveError {
 
 interface Props {
   routeList?: ReactNode
+  mobileRouteList?: ReactNode
   routeEnabled: boolean
   routeDisabled: boolean
   onRouteChange: (enabled: boolean) => void
@@ -88,7 +89,7 @@ function PanelAccordion({ id, controlsId, label, mobile, headerAction, children,
 }
 
 export default function PlannerPanel({
-  routeList, routeEnabled, routeDisabled, onRouteChange,
+  routeList, mobileRouteList, routeEnabled, routeDisabled, onRouteChange,
   routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
   calculationDisabled, hasRoute, onSyncRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady, onMobileClose,
@@ -99,8 +100,9 @@ export default function PlannerPanel({
   const [routeColumnOpen, setRouteColumnOpen] = useState(true)
   const [mobileTab, setMobileTab] = useState<'list' | 'plan' | 'stats'>('list')
   const mobile = useMediaQuery('(max-width: 700px)')
+  const activeMobileList = mobileRouteList ?? routeList
   const showStatistics = favoritesReady && (statisticsControlsOpen || statisticsOptions.allFavorites || (routeEnabled && routeLoad === 'ready'))
-  const resolvedMobileTab: 'list' | 'plan' | 'stats' = mobileTab === 'list' && !routeList
+  const resolvedMobileTab: 'list' | 'plan' | 'stats' = mobileTab === 'list' && !activeMobileList
     ? 'plan'
     : mobileTab === 'stats' && !showStatistics
       ? 'plan'
@@ -218,7 +220,7 @@ export default function PlannerPanel({
               '& .MuiTab-root': { minHeight: 36, py: 0.25, textTransform: 'none', fontSize: '0.8125rem' },
             }}
           >
-            {routeList && <Tab value="list" label="路线顺序" />}
+            {activeMobileList && <Tab value="list" label="路线顺序" />}
             <Tab value="plan" label="规划" />
             {showStatistics && <Tab value="stats" label="统计" />}
           </Tabs>
@@ -229,8 +231,14 @@ export default function PlannerPanel({
           )}
         </Box>
 
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 1.25, py: 0.75 }}>
-          {resolvedMobileTab === 'list' && routeList}
+        <Box sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          px: resolvedMobileTab === 'list' && mobileRouteList ? 0 : 1.25,
+          py: resolvedMobileTab === 'list' && mobileRouteList ? 0 : 0.75,
+        }}>
+          {resolvedMobileTab === 'list' && activeMobileList}
           {resolvedMobileTab === 'plan' && plannerBody}
           {resolvedMobileTab === 'stats' && showStatistics && <>
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.25 }}>

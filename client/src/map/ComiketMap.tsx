@@ -22,6 +22,7 @@ import { mapBoothKey } from './booth/boothLookup'
 import type { FavoriteHighlights } from './booth/favoriteHighlights'
 import type { PlannerSide } from './planner/navigation'
 import RouteList from './planner/RouteList'
+import MobileMapPlanList from './planner/MobileMapPlanList'
 import { readSavedRoute, routeFromStops, saveRoute, savedStopKey } from './planner/savedRoute'
 import type { SavedRoute } from './planner/savedRoute'
 import { fetchHiddenStopKeys, generatePlanFromRoute } from '../plans/api'
@@ -1006,6 +1007,34 @@ export default function ComiketMap({
                   onRemoveBooth={index => { removeBoothFromRoute(index) }}
                 />
               )}
+              mobileRouteList={mobilePlannerOpen && userId && eventId ? (
+                <MobileMapPlanList
+                  userId={userId}
+                  username={user?.username}
+                  eventId={eventId}
+                  weekday={weekday}
+                  stops={routeStops}
+                  onSelectBooth={onBoothClick}
+                  onFocusStop={focusStop}
+                  onReorderRoute={editRoute}
+                  fallback={routeStops.length > 0 ? (
+                    <RouteList
+                      stops={routeStops}
+                      load={loadBoothDetails}
+                      error={reorderError}
+                      hoveredStopId={hoveredRouteStop?.id}
+                      selectedStopId={selectedRouteStop ?? undefined}
+                      onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
+                      onInspect={inspectStop}
+                      onFocusStop={focusStop}
+                      onSelect={stop => onBoothClick(stop.hit, stop.suffix)}
+                      onReorder={editRoute}
+                      onRemoveWaypoint={removeWaypoint}
+                      onRemoveBooth={index => { removeBoothFromRoute(index) }}
+                    />
+                  ) : undefined}
+                />
+              ) : undefined}
               routeEnabled={routeEnabled}
               routeDisabled={!userId || !eventId || !weekday}
               onRouteChange={checked => { setRouteEnabled(checked); recordActivity('地图设置', `route ${checked ? '开启' : '关闭'}`) }}
