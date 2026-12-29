@@ -48,7 +48,7 @@ export default function OsmBasemap({ data, mapStyle, attachLayer, onError, onCon
   const initialize = useEffectEvent((map: BasemapRenderer) => {
     map.setSatelliteVisible(satelliteVisible, setSatelliteError)
     map.setRotation(rotation)
-    map.fit()
+    map.fitInitial()
     map.setUserLocation(locationPoint)
   })
   const reportError = useEffectEvent((message: string) => onError?.(message))

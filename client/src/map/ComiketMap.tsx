@@ -820,6 +820,7 @@ export default function ComiketMap({
     rendererRef.current = renderer
     return {
       resize: (width, height) => renderer.resize(width, height),
+      initialViewport: (size, rotation) => renderer.initialViewport(size, rotation),
       fitBounds: () => renderer.fitBounds(),
       prepare: frame => {
         const point = renderer.plannedStopAnchor()

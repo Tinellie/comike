@@ -43,6 +43,7 @@ export interface BasemapPass {
 }
 
 export interface BasemapLayer {
+  initialViewport?(size: Size, rotation: number): Viewport
   fitBounds?(): Bounds
   prepare?(frame: BasemapFrame): BasemapPass
   resize?(width: number, height: number): void
@@ -134,9 +135,18 @@ export class BasemapRenderer {
     this.canvas.height = Math.round(height * this.dpr)
     this.layer?.resize?.(this.canvas.width, this.canvas.height)
     if (!this.viewport) {
-      this.fit()
+      this.fitInitial()
       if (this.userLocation) this.centerOn(this.userLocation)
     } else this.requestDraw()
+  }
+
+  fitInitial() {
+    if (this.layer?.initialViewport) {
+      this.viewport = this.layer.initialViewport(this.size, this.view?.rotation ?? 0)
+      this.requestDraw()
+    } else {
+      this.fit()
+    }
   }
 
   fit(bounds = this.layer?.fitBounds?.() ?? this.bounds) {

@@ -1,7 +1,7 @@
 import type { OsmMapData } from './basemap/osm'
 import { featureLevels, tagValues } from './basemap/osm'
-import { rotatePoint, screenToWorld, viewportBounds, worldToScreen, pointInRing } from './basemap/viewport'
-import type { Point } from './basemap/viewport'
+import { fitViewport, rotatePoint, screenToWorld, viewportBounds, worldToScreen, pointInRing } from './basemap/viewport'
+import type { Point, Size, Viewport } from './basemap/viewport'
 import type { CorporateWorldMap } from './hall/corporatePlacement'
 import { filteredLevelStyle, hallLabel, matchesLevels } from './style'
 import { HallMapLayer, defaultHallDisplay, hallMetadata, hallRouteColor } from './hall/HallMapLayer'
@@ -953,6 +953,41 @@ export class ComiketMapLayer {
       if (redraw) this.requestDraw()
     }
     return selected
+  }
+
+  initialViewport(size: Size, rotation: number): Viewport {
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const placement of this.transforms.placements) {
+      const hall = this.halls.find(h => h.index === placement.hallIndex)
+      if (!hall) continue
+      const [a, b, c, d, e, f] = hallMatrix(hall, placement)
+      const poly = hall.page.hallOutline?.polygon
+      const points = poly?.length
+        ? poly
+        : [
+            { x: hall.bounds.minX, y: hall.bounds.minY },
+            { x: hall.bounds.maxX, y: hall.bounds.minY },
+            { x: hall.bounds.maxX, y: hall.bounds.maxY },
+            { x: hall.bounds.minX, y: hall.bounds.maxY },
+          ]
+      for (const p of points) {
+        const world = { x: a * p.x + c * p.y + e, y: b * p.x + d * p.y + f }
+        const rot = rotatePoint(world, rotation)
+        minX = Math.min(minX, rot.x)
+        minY = Math.min(minY, rot.y)
+        maxX = Math.max(maxX, rot.x)
+        maxY = Math.max(maxY, rot.y)
+      }
+    }
+    if (!Number.isFinite(minX)) return fitViewport(this.fitBounds(), size, rotation)
+    const rotW = Math.max(1, maxX - minX)
+    const rotH = Math.max(1, maxY - minY)
+    const center = rotatePoint({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, -rotation)
+    const scale = Math.min(Math.max(1, size.width * 0.7) / rotW, Math.max(1, size.height * 0.7) / rotH)
+    return { center, rotation, scale }
   }
 
   fitBounds(): Bounds {
