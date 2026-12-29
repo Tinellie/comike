@@ -28,11 +28,12 @@ interface Props {
   disabled?: boolean
   onSetGenreIcon?: (imageIndex: 1 | 2) => void
   imageCount?: number
+  routeAction?: { label: string; onClick: () => void; disabled?: boolean }
 }
 
 export default function FavoriteColourMenu({
   position, selected, config, onClose, onRetry, onSelect,
-  disabled = false, onSetGenreIcon, imageCount = 0,
+  disabled = false, onSetGenreIcon, imageCount = 0, routeAction,
 }: Props) {
   const colours = [
     ...new Set([
@@ -59,7 +60,7 @@ export default function FavoriteColourMenu({
     >
       <Box
         role="dialog"
-        aria-label={onSetGenreIcon ? '摊位操作' : '收藏颜色'}
+        aria-label={onSetGenreIcon || routeAction ? '摊位操作' : '收藏颜色'}
         aria-busy={position.saving || position.loading}
         sx={{ p: 1.25 }}
       >
@@ -139,9 +140,18 @@ export default function FavoriteColourMenu({
           </Box>
         </Box>
 
-        {onSetGenreIcon && (
+        {(routeAction || onSetGenreIcon) && (
           <MenuList disablePadding sx={{ mt: 0.75, pt: 0.75, borderTop: '1px solid', borderColor: 'divider' }}>
-            {([1, 2] as const).map(imageIndex => (
+            {routeAction && (
+              <MenuItem
+                disabled={position.saving || position.loading || routeAction.disabled}
+                onClick={routeAction.onClick}
+                sx={{ borderRadius: 1.5, fontSize: '0.8125rem', minHeight: 32, px: 1 }}
+              >
+                {routeAction.label}
+              </MenuItem>
+            )}
+            {onSetGenreIcon && ([1, 2] as const).map(imageIndex => (
               <MenuItem
                 key={imageIndex}
                 disabled={position.saving || position.loading || imageCount < imageIndex}
