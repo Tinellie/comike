@@ -228,7 +228,13 @@ export function createApp({
   app.use('/api/colours', auth.requireUser, originCheck)
   if (colourStore) app.use('/api/colours', coloursRouter(colourStore, auth.userFor))
   app.use('/api/planner-route', auth.requireUser, originCheck)
-  if (mapRouteStore) app.use('/api/planner-route', mapRouteRouter(mapRouteStore, auth.userFor))
+  if (mapRouteStore) {
+    app.use('/api/planner-route', mapRouteRouter(
+      mapRouteStore,
+      auth.userFor,
+      planStore ? async (userId, eventId) => { await planStore.syncFromRoute(userId, eventId) } : undefined,
+    ))
+  }
   if (planStore) app.use('/api/plans', planRouter(planStore, auth, originCheck))
   app.use('/api/social/pixiv', (req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(?:booths|images)\//i.test(req.path)) next()

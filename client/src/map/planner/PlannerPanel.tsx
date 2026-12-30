@@ -65,9 +65,6 @@ interface Props {
   hasRoute: boolean
   onSyncRoute?: () => void
   onCalculate: () => void
-  onGeneratePlan?: () => void
-  generatingPlan?: boolean
-  planError?: string | null
   issue?: string
   stops: readonly RouteListStop[]
   favorites: readonly MapFavorite[]
@@ -92,7 +89,7 @@ export default function PlannerPanel({
   routeList, mobileRouteList, routeEnabled, routeDisabled, onRouteChange,
   routePulsesEnabled, onRoutePulsesChange,
   routeLoad, routeLoadError, onRetryLoad, routeSaveErrors, onRetrySave, userId, colours, side, onSideChange,
-  calculationDisabled, hasRoute, onSyncRoute, onCalculate, onGeneratePlan, generatingPlan, planError, issue, stops, favorites, favoritesReady, onMobileClose,
+  calculationDisabled, hasRoute, onSyncRoute, onCalculate, issue, stops, favorites, favoritesReady, onMobileClose,
 }: Props) {
   const [statisticsOptions, setStatisticsOptions] = useState({ halls: true, genres: true, colours: true, allFavorites: false })
   const [statisticsControlsOpen, setStatisticsControlsOpen] = useState(false)
@@ -165,7 +162,7 @@ export default function PlannerPanel({
         <Button
           size="small"
           fullWidth
-          variant={hasRoute && (onGeneratePlan || onSyncRoute) ? 'outlined' : 'contained'}
+          variant={hasRoute && onSyncRoute ? 'outlined' : 'contained'}
           disabled={calculationDisabled}
           onClick={onCalculate}
           sx={{ mt: hasRoute && onSyncRoute ? 0 : 0.25 }}
@@ -173,23 +170,6 @@ export default function PlannerPanel({
           生成路线
         </Button>
 
-        {hasRoute && onGeneratePlan && (
-          <Button
-            size="small"
-            fullWidth
-            variant="contained"
-            disabled={generatingPlan}
-            onClick={onGeneratePlan}
-          >
-            {generatingPlan ? '生成中…' : '生成计划'}
-          </Button>
-        )}
-
-        {planError && (
-          <Box component="div" role="status" sx={{ px: 0.5, fontSize: '0.75rem', color: 'error.main' }}>
-            {planError}
-          </Box>
-        )}
         {issue !== undefined && (
           <Box component="div" role="status" sx={{ px: 0.5, fontSize: '0.75rem', color: 'warning.dark' }}>
             {issue}
@@ -336,8 +316,8 @@ export default function PlannerPanel({
       {routeList && (
         <Box sx={{
           display: 'flex', alignItems: 'flex-start',
-          width: routeColumnOpen ? 240 : 'auto',
-          flex: routeColumnOpen ? '0 1 240px' : '0 0 auto', minWidth: 0,
+          width: routeColumnOpen ? 276 : 'auto',
+          flex: routeColumnOpen ? '0 1 276px' : '0 0 auto', minWidth: 0,
           '@media (max-width: 700px)': { width: '100%', flex: '0 0 auto' },
         }}>
           {!routeColumnOpen && (

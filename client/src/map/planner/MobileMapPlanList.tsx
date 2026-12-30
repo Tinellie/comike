@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, LinearProgress, Typography } from '@mui/material'
 import {
   bulkUpdatePlanPurchased,
   fetchCurrentPlan,
-  generatePlanFromRoute,
   reorderPlanItems,
   updatePlanItem,
 } from '../../plans/api'
@@ -25,6 +24,7 @@ export interface MobileMapPlanListProps {
   onFocusStop?: (stop: RouteListStop) => void
   onReorderRoute?: (from: number, to: number) => void
   onPlanChange?: (plan: PlanData) => void
+  planRevision?: number
   fallback?: ReactNode
 }
 
@@ -50,14 +50,19 @@ export default function MobileMapPlanList({
   onFocusStop,
   onReorderRoute,
   onPlanChange,
+  planRevision = 0,
   fallback,
 }: MobileMapPlanListProps) {
   const requestKey = `${userId}:${eventId}`
   const [loaded, setLoaded] = useState<{ key: string; plan: PlanData | null; error: string | null } | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [generating, setGenerating] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [editor, setEditor] = useState<{ item: PlanBoothItem; anchor: HTMLElement } | null>(null)
+  const onPlanChangeRef = useRef(onPlanChange)
+
+  useEffect(() => {
+    onPlanChangeRef.current = onPlanChange
+  }, [onPlanChange])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -65,7 +70,7 @@ export default function MobileMapPlanList({
       .then(plan => {
         if (!controller.signal.aborted) {
           setLoaded({ key: requestKey, plan, error: null })
-          if (plan) onPlanChange?.(plan)
+          if (plan) onPlanChangeRef.current?.(plan)
         }
       })
       .catch((reason: unknown) => {
@@ -78,7 +83,7 @@ export default function MobileMapPlanList({
         }
       })
     return () => controller.abort()
-  }, [eventId, requestKey, attempt])
+  }, [eventId, requestKey, attempt, planRevision])
 
   const current = loaded?.key === requestKey ? loaded : null
   const plan = current?.plan ?? null
@@ -223,19 +228,6 @@ export default function MobileMapPlanList({
     }, suffix)
   }
 
-  async function handleGeneratePlan() {
-    setGenerating(true)
-    setActionError(null)
-    try {
-      const created = await generatePlanFromRoute(eventId)
-      setLoaded({ key: requestKey, plan: created, error: null })
-    } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : '生成 Plan 失败')
-    } finally {
-      setGenerating(false)
-    }
-  }
-
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       {loading && <LinearProgress aria-label="加载 Plan 列表" />}
@@ -271,18 +263,11 @@ export default function MobileMapPlanList({
 
       {!loading && (!plan || visibleItems.length === 0) && (
         <Box sx={{ px: 1.25, py: 0.5 }}>
-          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: fallback ? 0.75 : 0 }}>
+          {fallback ?? (
             <Typography variant="caption" color="text.secondary">
-              {plan ? '当天暂无 Plan 摊位' : '尚未生成 Plan'}
+              {plan ? '当天暂无 Plan 摊位' : '暂无路线计划'}
             </Typography>
-            {stops.length > 0 && (
-              <Button size="small" variant="outlined" disabled={generating} onClick={() => { void handleGeneratePlan() }}
-                sx={{ py: 0.125, fontSize: '0.75rem' }}>
-                {generating ? '生成中…' : '从路线生成 Plan'}
-              </Button>
-            )}
-          </Stack>
-          {fallback}
+          )}
         </Box>
       )}
 

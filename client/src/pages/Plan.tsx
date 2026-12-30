@@ -39,11 +39,9 @@ export default function Plan() {
         eventId={data.eventId}
         weekday={data.weekday}
         hasPlan={Boolean(data.plan)}
-        syncing={data.syncing}
         copied={data.copied}
         onEventChange={data.changeEvent}
         onWeekdayChange={data.changeWeekday}
-        onSync={() => { void data.syncFromRoute() }}
         onShare={() => {
           if (data.isShareMode || !data.plan?.isOwner) {
             void data.copyShareLink()
@@ -77,14 +75,7 @@ export default function Plan() {
         <Stack spacing={1.5} sx={{ alignItems: 'center', py: 6 }}>
           <Typography color="text.secondary">该活动尚未生成 Plan</Typography>
           {!data.isShareMode && !data.isUserMode && (
-            <Stack direction="row" spacing={1}>
-              <Button variant="contained" size="small" component={Link} to="/map">前往 Map 规划路线</Button>
-              {data.eventId && (
-                <Button size="small" disabled={data.syncing} onClick={() => { void data.syncFromRoute() }}>
-                  从已有路线生成
-                </Button>
-              )}
-            </Stack>
+            <Button variant="contained" size="small" component={Link} to="/map">前往 Map 规划路线</Button>
           )}
         </Stack>
       )}

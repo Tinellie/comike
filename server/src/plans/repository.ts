@@ -452,12 +452,21 @@ export class MysqlPlanRepository {
   }
 
   async generateFromRoute(userId: string, eventId: string): Promise<PlanData> {
-    const plan = await this.buildFromRoute(userId, eventId, false)
+    const plan = await this.buildFromRoute(userId, eventId, false, false)
     if (!plan) throw new PlanError(500, '生成 Plan 失败')
     return plan
   }
 
-  private async buildFromRoute(userId: string, eventId: string, onlyIfMissing: boolean): Promise<PlanData | null> {
+  async syncFromRoute(userId: string, eventId: string): Promise<PlanData | null> {
+    return this.buildFromRoute(userId, eventId, false, true)
+  }
+
+  private async buildFromRoute(
+    userId: string,
+    eventId: string,
+    onlyIfMissing: boolean,
+    silentEmpty = false,
+  ): Promise<PlanData | null> {
     const groups = await this.loadGroups()
     return this.database.transaction(async tx => {
       const [owner] = await tx.select({ id: users.id, internal_id: users.internal_id, username: users.username })
@@ -482,7 +491,7 @@ export class MysqlPlanRepository {
       const validRoutes = routeRows.filter(r => r.route?.stops?.length)
 
       if (!validRoutes.length) {
-        if (onlyIfMissing) {
+        if (onlyIfMissing || silentEmpty) {
           return existingPlan ? this.hydratePlan(existingPlan, owner, userId, tx) : null
         }
         throw new PlanError(400, '尚未规划该活动的路线，请先在地图中规划路线')
@@ -522,10 +531,13 @@ export class MysqlPlanRepository {
 
       const orderedBooths: { boothId: string; weekday: string }[] = []
       const seenBoothIds = new Set<string>()
+      const routeBoothsByWeekday = new Map<string, string[]>()
       for (const routeRow of validRoutes) {
         const byStopKey = byDayStopKey.get(routeRow.weekday)
         const byBaseKey = byDayBaseKey.get(routeRow.weekday)
         if (!byStopKey || !byBaseKey) continue
+        const dayBoothIds: string[] = []
+        const seenDayBoothIds = new Set<string>()
         for (const stop of routeRow.route.stops) {
           if ('type' in stop) continue
           const key = stopKeyOf(stop.hallGroup, stop.island, stop.number, stop.suffix)
@@ -536,11 +548,18 @@ export class MysqlPlanRepository {
           }
           if (!matched?.length) continue
           for (const boothId of matched) {
+            if (!seenDayBoothIds.has(boothId)) {
+              seenDayBoothIds.add(boothId)
+              dayBoothIds.push(boothId)
+            }
             if (!seenBoothIds.has(boothId)) {
               seenBoothIds.add(boothId)
               orderedBooths.push({ boothId, weekday: routeRow.weekday })
             }
           }
+        }
+        if (dayBoothIds.length) {
+          routeBoothsByWeekday.set(routeRow.weekday, dayBoothIds)
         }
       }
 
@@ -576,17 +595,50 @@ export class MysqlPlanRepository {
         return this.hydratePlan({ ...existingPlan, updated_at: now }, owner, userId, tx)
       }
 
-      if (!orderedBooths.length) {
-        if (onlyIfMissing) return null
-        throw new PlanError(400, '当前路线中没有可匹配的摊位')
-      }
-
       const now = new Date()
       let plan = existingPlan
       const preserved = new Map<string, typeof userPlanItems.$inferSelect>()
+      const oldItemsByWeekday = new Map<string, (typeof userPlanItems.$inferSelect)[]>()
       if (plan) {
-        const oldItems = await tx.select().from(userPlanItems).where(eq(userPlanItems.plan_id, plan.id))
-        for (const item of oldItems) preserved.set(item.booth_id, item)
+        const oldRows = await tx.select({
+          item: userPlanItems,
+          weekday: booths.weekday,
+        }).from(userPlanItems)
+          .innerJoin(booths, eq(booths.id, userPlanItems.booth_id))
+          .where(eq(userPlanItems.plan_id, plan.id))
+          .orderBy(asc(userPlanItems.sort_order), asc(userPlanItems.booth_id))
+        for (const row of oldRows) {
+          preserved.set(row.item.booth_id, row.item)
+          const list = oldItemsByWeekday.get(row.weekday) ?? []
+          list.push(row.item)
+          oldItemsByWeekday.set(row.weekday, list)
+        }
+      }
+
+      const allMergedDays = [...new Set([...routeBoothsByWeekday.keys(), ...oldItemsByWeekday.keys()])]
+        .sort((a, b) => (dayOrderMap.get(a) ?? 99) - (dayOrderMap.get(b) ?? 99))
+      const mergedBoothIds: string[] = []
+      const seenMergedBoothIds = new Set<string>()
+      for (const day of allMergedDays) {
+        const dayIds = routeBoothsByWeekday.has(day)
+          ? routeBoothsByWeekday.get(day)!
+          : (oldItemsByWeekday.get(day) ?? []).map(item => item.booth_id)
+        for (const boothId of dayIds) {
+          if (!seenMergedBoothIds.has(boothId)) {
+            seenMergedBoothIds.add(boothId)
+            mergedBoothIds.push(boothId)
+          }
+        }
+      }
+
+      if (!mergedBoothIds.length) {
+        if (onlyIfMissing || silentEmpty) {
+          return existingPlan ? this.hydratePlan(existingPlan, owner, userId, tx) : null
+        }
+        throw new PlanError(400, '当前路线中没有可匹配的摊位')
+      }
+
+      if (plan) {
         await tx.update(userPlans).set({ updated_at: now }).where(eq(userPlans.id, plan.id))
         await tx.delete(userPlanItems).where(eq(userPlanItems.plan_id, plan.id))
         plan = { ...plan, updated_at: now }
@@ -602,11 +654,11 @@ export class MysqlPlanRepository {
         await tx.insert(userPlans).values(plan)
       }
 
-      await tx.insert(userPlanItems).values(orderedBooths.map((entry, index) => {
-        const old = preserved.get(entry.boothId)
+      await tx.insert(userPlanItems).values(mergedBoothIds.map((boothId, index) => {
+        const old = preserved.get(boothId)
         return {
           plan_id: plan.id,
-          booth_id: entry.boothId,
+          booth_id: boothId,
           sort_order: index,
           enabled: old ? old.enabled : true,
           purchased: old ? old.purchased : false,
@@ -714,19 +766,28 @@ export class MysqlPlanRepository {
           const dayIds = idsByWeekday.get(routeRow.weekday)
           if (!dayIds?.length) continue
           const rankByStopKey = new Map<string, number>()
+          const rankByBaseKey = new Map<string, number>()
           dayIds.forEach((id, idx) => {
             const b = boothMap.get(id)
             if (!b) return
-            const key = stopKeyOf(hallGroup(groups, b.hall, b.island_code), b.island_code, b.booth_number, b.booth_suffix)
+            const group = hallGroup(groups, b.hall, b.island_code)
+            const key = stopKeyOf(group, b.island_code, b.booth_number, b.booth_suffix)
             if (!rankByStopKey.has(key)) rankByStopKey.set(key, idx)
+            const baseKey = JSON.stringify([group, b.island_code.normalize('NFKC'), b.booth_number.padStart(2, '0')])
+            if (!rankByBaseKey.has(baseKey)) rankByBaseKey.set(baseKey, idx)
           })
 
           const boothStops = routeRow.route.stops.filter((s): s is Exclude<SavedRoute['stops'][number], { type: 'waypoint' }> => !('type' in s))
-          const sortedBoothStops = [...boothStops].sort((a, b) => {
-            const ra = rankByStopKey.get(stopKeyOf(a.hallGroup, a.island, a.number, a.suffix)) ?? Number.MAX_SAFE_INTEGER
-            const rb = rankByStopKey.get(stopKeyOf(b.hallGroup, b.island, b.number, b.suffix)) ?? Number.MAX_SAFE_INTEGER
-            return ra - rb
-          })
+          const rankOf = (stop: Exclude<SavedRoute['stops'][number], { type: 'waypoint' }>) => {
+            const exact = rankByStopKey.get(stopKeyOf(stop.hallGroup, stop.island, stop.number, stop.suffix))
+            if (exact !== undefined) return exact
+            if (stop.suffix === 'ab') {
+              const base = rankByBaseKey.get(JSON.stringify([stop.hallGroup, stop.island.normalize('NFKC'), stop.number.padStart(2, '0')]))
+              if (base !== undefined) return base
+            }
+            return Number.MAX_SAFE_INTEGER
+          }
+          const sortedBoothStops = [...boothStops].sort((a, b) => rankOf(a) - rankOf(b))
           let cursor = 0
           const nextStops: SavedRoute['stops'] = routeRow.route.stops.map(stop =>
             'type' in stop && stop.type === 'waypoint' ? stop : sortedBoothStops[cursor++]!,
@@ -1076,6 +1137,7 @@ export type PlanStore = Pick<
   | 'getByShareToken'
   | 'listHiddenStopKeys'
   | 'generateFromRoute'
+  | 'syncFromRoute'
   | 'updateItem'
   | 'updateSharedItem'
   | 'bulkSetPurchased'

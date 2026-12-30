@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Alert, Box, IconButton, LinearProgress, Typography, useMediaQuery } from '@mui/material'
+import { alpha, Alert, Box, IconButton, LinearProgress, Typography, useMediaQuery } from '@mui/material'
 import { locationLabel } from '../../booths/api'
+import { hallColor } from '../../locations/hallColors'
 import LocationText from '../../locations/LocationText'
 import type { BoothDetail, MapBoothLocation } from '../../booths/api'
+import type { PlanBoothItem, PlanItemPatch } from '../../plans/api'
+import InlineBudgetCell from '../../plans/InlineBudgetCell'
+import PurchaseMarkers from '../../plans/PurchaseMarkers'
 import type { MapBoothHit, RouteListBooth, RouteListStop } from '../ComiketMapLayer'
 import { mapAlertSx } from '../ui/tokens'
+import { savedStopKey } from './savedRoute'
 
 interface Props {
   stops: RouteListStop[]
@@ -17,14 +22,42 @@ interface Props {
   onReorder: (from: number, to: number) => void
   onRemoveWaypoint: (index: number) => void
   onRemoveBooth?: (index: number) => void
+  planItemByStopKey?: ReadonlyMap<string, PlanBoothItem>
+  canEditPlan?: boolean
+  onUpdatePlanItem?: (item: PlanBoothItem, patch: PlanItemPatch) => void
+  onOpenPlanEditor?: (item: PlanBoothItem, anchor: HTMLElement) => void
   error: string | null
   hoveredStopId?: string
   selectedStopId?: string
 }
 
-function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBooth }) {
+function findPlanItem(stop: RouteListBooth, map?: ReadonlyMap<string, PlanBoothItem>): PlanBoothItem | null {
+  if (!map) return null
+  const exact = map.get(savedStopKey({ ...stop.hit, suffix: stop.suffix }))
+  if (exact) return exact
+  if (stop.suffix === 'ab') {
+    const a = map.get(savedStopKey({ ...stop.hit, suffix: 'a' }))
+    if (a) return a
+    const b = map.get(savedStopKey({ ...stop.hit, suffix: 'b' }))
+    if (b) return b
+  }
+  return null
+}
+
+function StopDetails({
+  stop,
+  load,
+  planItem,
+  canEditPlan = false,
+  onUpdatePlanItem,
+  onOpenPlanEditor,
+}: Pick<Props, 'load' | 'canEditPlan' | 'onUpdatePlanItem' | 'onOpenPlanEditor'> & {
+  stop: RouteListBooth
+  planItem: PlanBoothItem | null
+}) {
   const [detail, setDetail] = useState<{ circle?: BoothDetail; failed?: boolean } | null>(null)
   useEffect(() => {
+    if (planItem) return
     let active = true
     void load(stop.hit).then(({ circles }) => {
       if (active) setDetail({ circle: circles.find(circle => circle.booth_suffix === stop.suffix) ?? circles[0] })
@@ -34,14 +67,18 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
       setDetail({ failed: true })
     })
     return () => { active = false }
-  }, [stop, load])
-  const circle = detail?.circle
+  }, [stop, load, planItem])
+  const circle = planItem ?? detail?.circle
   const { hallGroup, island, number } = stop.hit
   const location = circle ?? { hall: `${hallGroup} `, island_code: island, booth_number: number, booth_suffix: stop.suffix }
   const label = locationLabel(location)
+  const locationColor = hallColor(location.hall) ?? undefined
+  const isPurchased = Boolean(planItem?.enabled && planItem.purchased)
+  const isSkipped = Boolean(planItem && !planItem.enabled)
+  const editable = Boolean(planItem && canEditPlan && onUpdatePlanItem)
   return <>
     <Box sx={{
-      width: 44, height: 62, flexShrink: 0, borderRadius: 0.75, overflow: 'hidden', bgcolor: 'action.hover',
+      width: 42, height: 58, flexShrink: 0, borderRadius: 0.75, overflow: 'hidden', bgcolor: 'action.hover',
       '@media (max-width: 430px)': { width: 36, height: 50 },
     }}>
       {circle?.imageUrls[0] && (
@@ -50,23 +87,86 @@ function StopDetails({ stop, load }: Pick<Props, 'load'> & { stop: RouteListBoot
           sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       )}
     </Box>
-    <Box sx={{ minWidth: 0, flex: 1 }}>
-      <Typography component="div" noWrap variant="body2" title={circle?.circle_name} sx={{ fontWeight: 700, fontSize: '0.8125rem' }}>
+    <Box sx={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 0.2 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.375, minWidth: 0 }}>
+        <Typography noWrap variant="caption" component="div" title={label}
+          sx={{ fontWeight: 600, fontSize: '0.72rem', lineHeight: 1.2, color: locationColor ?? 'text.secondary', overflowX: 'clip', overflowY: 'visible' }}>
+          <LocationText location={location} />
+        </Typography>
+        {planItem && (
+          <Box
+            onClick={event => event.stopPropagation()}
+            onKeyDown={event => event.stopPropagation()}
+            sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 0.125, flexShrink: 0 }}
+          >
+            <InlineBudgetCell
+              budget={planItem.budget}
+              canEdit={editable}
+              align="right"
+              onSave={budget => onUpdatePlanItem?.(planItem, { budget })}
+            />
+            {editable && onOpenPlanEditor && (
+              <IconButton
+                size="small"
+                aria-label={`编辑 ${planItem.circle_name}`}
+                onClick={event => { event.stopPropagation(); onOpenPlanEditor(planItem, event.currentTarget) }}
+                sx={{ p: 0.125, lineHeight: 1 }}
+              >
+                ⋯
+              </IconButton>
+            )}
+          </Box>
+        )}
+      </Box>
+      <Typography component="div" noWrap variant="body2" title={circle?.circle_name}
+        sx={{ fontWeight: 700, fontSize: '0.8125rem', lineHeight: 1.25 }}>
         {circle?.circle_name ?? (detail?.failed ? '加载失败' : detail ? '无社团记录' : <LinearProgress aria-label="加载社团" />)}
+        {circle?.author_name && (
+          <Typography component="span" variant="caption" color="text.secondary"
+            sx={{ fontWeight: 400, ml: 0.5, fontSize: '0.7rem' }}>
+            {circle.author_name}
+          </Typography>
+        )}
       </Typography>
-      <Typography noWrap variant="caption" component="div" color="text.secondary" title={circle?.author_name ?? undefined}>
-        {circle?.author_name || '—'}
-      </Typography>
-      <Typography noWrap variant="caption" component="div" color="text.secondary" title={label}
-        sx={{ overflowX: 'clip', overflowY: 'visible' }}>
-        <LocationText location={location} />
-      </Typography>
+      {planItem ? (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+          <PurchaseMarkers
+            item={planItem}
+            interactive={editable}
+            onToggle={field => onUpdatePlanItem?.(planItem, { [field]: !planItem[field] })}
+          />
+          {(isPurchased || isSkipped) && (
+            <Box
+              component="span"
+              sx={{
+                ml: 'auto',
+                px: 0.4,
+                py: 0.1,
+                borderRadius: 0.5,
+                fontSize: '0.625rem',
+                fontWeight: 700,
+                lineHeight: 1.2,
+                flexShrink: 0,
+                bgcolor: isPurchased ? 'success.main' : 'action.selected',
+                color: isPurchased ? 'success.contrastText' : 'text.secondary',
+              }}
+            >
+              {isPurchased ? '已购' : '跳过'}
+            </Box>
+          )}
+        </Box>
+      ) : (
+        <Typography noWrap variant="caption" component="div" color="text.secondary" title={circle?.author_name ?? undefined}>
+          {circle?.author_name || '—'}
+        </Typography>
+      )}
     </Box>
   </>
 }
 
 export default function RouteList({
-  stops, load, onInspect, onFocusStop, onContextMenu, onSelect, onReorder, onRemoveWaypoint, onRemoveBooth, error, hoveredStopId, selectedStopId,
+  stops, load, onInspect, onFocusStop, onContextMenu, onSelect, onReorder, onRemoveWaypoint, onRemoveBooth,
+  planItemByStopKey, canEditPlan, onUpdatePlanItem, onOpenPlanEditor, error, hoveredStopId, selectedStopId,
 }: Props) {
   const mobile = useMediaQuery('(max-width: 700px)')
   const [dragging, setDragging] = useState<number | null>(null)
@@ -128,7 +228,11 @@ export default function RouteList({
     }}>
       {error && <Alert severity="warning" sx={mapAlertSx}>{error}</Alert>}
       <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-        {stops.map((stop, index) => (
+        {stops.map((stop, index) => {
+          const planItem = stop.kind === 'booth' ? findPlanItem(stop, planItemByStopKey) : null
+          const isPurchased = Boolean(planItem?.enabled && planItem.purchased)
+          const isSkipped = Boolean(planItem && !planItem.enabled)
+          return (
           <Box
             component="li"
             key={stop.id}
@@ -205,12 +309,15 @@ export default function RouteList({
               event.preventDefault()
               if (to >= 0 && to < stops.length) onReorder(index, to)
             }}
-            sx={{
+            sx={theme => ({
               position: 'relative', display: 'flex', alignItems: 'center', gap: 0.5, cursor: 'grab',
               pr: 0.25, py: 0,
               borderRadius: 1,
-              opacity: dragging === index ? 0.45 : 1,
+              opacity: dragging === index ? 0.45 : (isPurchased || isSkipped ? 0.55 : 1),
               transition: 'background-color 120ms ease, opacity 120ms ease',
+              ...(isPurchased && {
+                bgcolor: alpha(planItem?.purchasedByMe ? theme.palette.success.main : theme.palette.info.main, 0.16),
+              }),
               '&:hover, &:focus-visible, &:has(:focus-visible)': { bgcolor: 'action.hover' },
               ...((hoveredStopId === stop.id || selectedStopId === stop.id) && { bgcolor: 'action.selected' }),
               ...(over === index && dragging !== null && dragging !== index && {
@@ -220,7 +327,7 @@ export default function RouteList({
                   ...(dragging < index ? { bottom: -1 } : { top: -1 }),
                 },
               }),
-            }}
+            })}
           >
             <Box
               aria-hidden="true"
@@ -233,12 +340,19 @@ export default function RouteList({
             />
             {stop.kind === 'booth' ? (
               <>
-                <Box component="button" type="button"
+                <Box
                   sx={{
-                    display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, p: 0, py: 0.25,
-                    border: 0, bgcolor: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, p: 0, py: 0.3,
+                    textAlign: 'left', cursor: 'pointer',
                   }}>
-                  <StopDetails stop={stop} load={load} />
+                  <StopDetails
+                    stop={stop}
+                    load={load}
+                    planItem={planItem}
+                    canEditPlan={canEditPlan}
+                    onUpdatePlanItem={onUpdatePlanItem}
+                    onOpenPlanEditor={onOpenPlanEditor}
+                  />
                 </Box>
                 {onRemoveBooth && (
                   <IconButton
@@ -270,7 +384,8 @@ export default function RouteList({
               </IconButton>
             )}
           </Box>
-        ))}
+          )
+        })}
       </Box>
     </Box>
   )

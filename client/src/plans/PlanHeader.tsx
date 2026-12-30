@@ -27,11 +27,9 @@ export interface PlanHeaderProps {
   eventId: string
   weekday: string
   hasPlan: boolean
-  syncing: boolean
   copied: boolean
   onEventChange: (eventId: string) => void
   onWeekdayChange: (weekday: string) => void
-  onSync: () => void
   onShare: () => void
 }
 
@@ -45,14 +43,13 @@ export default function PlanHeader({
   eventId,
   weekday,
   hasPlan,
-  syncing,
   copied,
   onEventChange,
   onWeekdayChange,
-  onSync,
   onShare,
 }: PlanHeaderProps) {
-  const canSync = !isShareMode && !isUserMode && isLoggedIn && Boolean(eventId)
+  void isUserMode
+  void isLoggedIn
   const dayOptions = days
 
   return (
@@ -125,35 +122,22 @@ export default function PlanHeader({
         </Box>
       )}
 
-      {(canSync || hasPlan) && (
+      {hasPlan && (
         <Stack direction="row" spacing={1} sx={{ ml: { xs: 0, sm: 'auto' }, alignItems: 'center' }}>
-          {canSync && (
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={syncing}
-              onClick={onSync}
-              sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
-            >
-              {syncing ? '同步中…' : hasPlan ? '从路线更新' : '从路线生成'}
-            </Button>
-          )}
-          {hasPlan && (
-            <Button
-              size="small"
-              color={copied ? 'success' : 'inherit'}
-              startIcon={copied ? <CheckIcon /> : <ShareIcon />}
-              onClick={onShare}
-              sx={{
-                textTransform: 'none',
-                whiteSpace: 'nowrap',
-                bgcolor: 'action.hover',
-                '&:hover': { bgcolor: 'action.selected' },
-              }}
-            >
-              {copied ? '已复制' : (isShareMode ? '复制链接' : '分享')}
-            </Button>
-          )}
+          <Button
+            size="small"
+            color={copied ? 'success' : 'inherit'}
+            startIcon={copied ? <CheckIcon /> : <ShareIcon />}
+            onClick={onShare}
+            sx={{
+              textTransform: 'none',
+              whiteSpace: 'nowrap',
+              bgcolor: 'action.hover',
+              '&:hover': { bgcolor: 'action.selected' },
+            }}
+          >
+            {copied ? '已复制' : (isShareMode ? '复制链接' : '分享')}
+          </Button>
         </Stack>
       )}
     </Stack>

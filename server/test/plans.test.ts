@@ -129,6 +129,10 @@ class MemoryPlanStore implements PlanStore {
     return this.plan
   }
 
+  async syncFromRoute(_userId: string, _eventId: string): Promise<PlanData | null> {
+    return this.plan
+  }
+
   async updateItem(userId: string, planId: string, boothId: string, patch: PlanItemPatch): Promise<boolean> {
     if (userId !== 'owner' || !this.plan || this.plan.id !== planId) return false
     const target = this.plan.items.find(i => i.id === boothId)

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Box } from '@mui/material'
-import { useNavigate } from 'react-router-dom'
 import type { OsmMapData } from './basemap/osm'
 import { ComiketMapLayer } from './ComiketMapLayer'
 import type { MapBoothHit, MapCorporateBoothHit, RouteListBooth, RouteListStop } from './ComiketMapLayer'
@@ -27,8 +26,9 @@ import RouteList from './planner/RouteList'
 import MobileMapPlanList from './planner/MobileMapPlanList'
 import { readSavedRoute, routeFromStops, saveRoute, savedStopKey } from './planner/savedRoute'
 import type { SavedRoute } from './planner/savedRoute'
-import { fetchCurrentPlan, fetchHiddenStopKeys, generatePlanFromRoute } from '../plans/api'
-import type { PlanBoothItem, PlanData } from '../plans/api'
+import { fetchCurrentPlan, fetchHiddenStopKeys, updatePlanItem } from '../plans/api'
+import type { PlanBoothItem, PlanData, PlanItemPatch } from '../plans/api'
+import PlanItemEditor from '../plans/PlanItemEditor'
 import { usePdfImages } from './settings/usePdfImages'
 import { useMapBoothImages } from './settings/useMapBoothImages'
 import MapTopBar from './settings/MapTopBar'
@@ -166,6 +166,8 @@ export default function ComiketMap({
   const autoVisibleKeyRef = useRef('')
   const autoTooltipRefs = useRef(new Map<string, BoothHoverHandle | null>())
   const [planState, setPlanState] = useState<{ key: string; plan: PlanData | null } | null>(null)
+  const [planRevision, setPlanRevision] = useState(0)
+  const [planEditor, setPlanEditor] = useState<{ item: PlanBoothItem; anchor: HTMLElement } | null>(null)
   const planScopeKey = `${userId ?? ''}:${eventId ?? ''}`
   const activePlan = planState?.key === planScopeKey ? planState.plan : null
 
@@ -205,9 +207,6 @@ export default function ComiketMap({
     ?? routeStops.find(stop => stop.kind === 'booth' && stop.suffix === 'ab'
       && mapBoothKey({ ...stop.hit, suffix: hoverHit.suffix }) === mapBoothKey(hoverHit)))
   const [reorderError, setReorderError] = useState<string | null>(null)
-  const [generatingPlan, setGeneratingPlan] = useState(false)
-  const [planError, setPlanError] = useState<string | null>(null)
-  const navigate = useNavigate()
   const plannerColours = usePlannerColours(userId)
   const { colourConfig, drafts, retry: retryColours } = plannerColours
   const calculationDisabled = !userId || !eventId || !weekday || !favoritesReady
@@ -261,6 +260,15 @@ export default function ComiketMap({
         next.delete(scope)
         return next
       })
+      const targetKey = `${owner}:${event}`
+      void fetchCurrentPlan(event).then(plan => {
+        setPlanState(prev => (prev?.key === targetKey || targetKey === planScopeKey)
+          ? { key: targetKey, plan }
+          : prev)
+        setPlanRevision(value => value + 1)
+      }).catch(() => {
+        // Non-fatal: keep existing local plan state if refresh fails transiently.
+      })
       onSuccess?.()
     }, (reason: unknown) => {
       console.error('Map route saving failed:', reason)
@@ -268,6 +276,33 @@ export default function ComiketMap({
       routeSaves.current.delete(scope)
       setRouteSaveErrors(previous => new Map(previous).set(scope, { scope, userId: owner, eventId: event, weekday: day, route,
         message: reason instanceof Error ? reason.message : '路线保存失败' }))
+    })
+  }
+
+  function patchLocalPlanItem(boothId: string, patch: Partial<PlanBoothItem>) {
+    setPlanState(previous => {
+      if (!previous || previous.key !== planScopeKey || !previous.plan) return previous
+      return {
+        ...previous,
+        plan: {
+          ...previous.plan,
+          items: previous.plan.items.map(entry => entry.id === boothId ? { ...entry, ...patch } : entry),
+        },
+      }
+    })
+  }
+
+  function handleUpdatePlanItem(item: PlanBoothItem, patch: PlanItemPatch) {
+    if (!activePlan) return
+    const rollback: Partial<PlanBoothItem> = {}
+    for (const key of Object.keys(patch) as (keyof PlanItemPatch)[]) {
+      rollback[key] = item[key] as never
+    }
+    setReorderError(null)
+    patchLocalPlanItem(item.id, patch)
+    void updatePlanItem(activePlan.id, item.id, patch).catch((reason: unknown) => {
+      patchLocalPlanItem(item.id, rollback)
+      setReorderError(reason instanceof Error ? reason.message : '更新购买项失败')
     })
   }
 
@@ -1072,6 +1107,10 @@ export default function ComiketMap({
                   error={reorderError}
                   hoveredStopId={hoveredRouteStop?.id}
                   selectedStopId={selectedRouteStop ?? undefined}
+                  planItemByStopKey={planItemByStopKey}
+                  canEditPlan={Boolean(activePlan?.canEditItems)}
+                  onUpdatePlanItem={handleUpdatePlanItem}
+                  onOpenPlanEditor={(item, anchor) => setPlanEditor({ item, anchor })}
                   onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
                   onInspect={inspectStop}
                   onFocusStop={focusStop}
@@ -1088,6 +1127,7 @@ export default function ComiketMap({
                   eventId={eventId}
                   weekday={weekday}
                   stops={routeStops}
+                  planRevision={planRevision}
                   onSelectBooth={onBoothClick}
                   onFocusStop={focusStop}
                   onReorderRoute={editRoute}
@@ -1099,6 +1139,10 @@ export default function ComiketMap({
                       error={reorderError}
                       hoveredStopId={hoveredRouteStop?.id}
                       selectedStopId={selectedRouteStop ?? undefined}
+                      planItemByStopKey={planItemByStopKey}
+                      canEditPlan={Boolean(activePlan?.canEditItems)}
+                      onUpdatePlanItem={handleUpdatePlanItem}
+                      onOpenPlanEditor={(item, anchor) => setPlanEditor({ item, anchor })}
                       onContextMenu={(event, stop) => openColourMenu(event, stop.hit, stop.suffix)}
                       onInspect={inspectStop}
                       onFocusStop={focusStop}
@@ -1137,25 +1181,6 @@ export default function ComiketMap({
                 if (hasRoute) { setRecalculateScope(favoriteScope); return }
                 if (calculateRoute()) { setRouteLoad('ready'); setRouteLoadError(null) }
               }}
-              generatingPlan={generatingPlan}
-              planError={planError}
-              onGeneratePlan={() => {
-                if (!eventId || !weekday) return
-                setGeneratingPlan(true)
-                setPlanError(null)
-                void (async () => {
-                  try {
-                    const pending = routeSaves.current.get(favoriteScope)
-                    if (pending) await pending
-                    await generatePlanFromRoute(eventId)
-                    void navigate(`/plan?${new URLSearchParams({ eventId, weekday })}`)
-                  } catch (reason) {
-                    setPlanError(reason instanceof Error ? reason.message : '生成 Plan 失败')
-                  } finally {
-                    setGeneratingPlan(false)
-                  }
-                })()
-              }}
               issue={plannerIssue?.favorites === favoriteHighlights && plannerIssue.transforms === transforms
                 ? plannerIssue.message : undefined}
               onMobileClose={() => setMobilePlannerOpen(false)}
@@ -1168,6 +1193,20 @@ export default function ComiketMap({
             setRecalculateScope(null)
             if (calculateRoute()) { setRouteLoad('ready'); setRouteLoadError(null) }
           }} />
+        {planEditor && activePlan && activePlan.canEditItems && (
+          <PlanItemEditor
+            key={`${activePlan.id}:${planEditor.item.id}`}
+            planId={activePlan.id}
+            canEditMemo={activePlan.isOwner}
+            item={planEditor.item}
+            anchor={planEditor.anchor}
+            onChange={patch => {
+              patchLocalPlanItem(planEditor.item.id, patch)
+              setPlanEditor(previous => previous ? { ...previous, item: { ...previous.item, ...patch } } : null)
+            }}
+            onClose={() => setPlanEditor(null)}
+          />
+        )}
         </>}
       </OsmBasemap>
   )

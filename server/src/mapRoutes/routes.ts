@@ -38,7 +38,11 @@ function validRoute(value: unknown): value is SavedRoute {
   })
 }
 
-export function mapRouteRouter(store: MapRouteStore, userFor: (req: Request) => AuthUser) {
+export function mapRouteRouter(
+  store: MapRouteStore,
+  userFor: (req: Request) => AuthUser,
+  onRouteSaved?: (userId: string, eventId: string, weekday: string) => Promise<void>,
+) {
   const router = Router()
   router.use((req, res, next) => {
     res.set('Cache-Control', 'private, no-store').vary('Cookie')
@@ -68,7 +72,13 @@ export function mapRouteRouter(store: MapRouteStore, userFor: (req: Request) => 
       return
     }
     const params = new URL(req.originalUrl, 'http://localhost').searchParams
-    await store.save(userFor(req).id, params.get('eventId')!, params.get('weekday')!, body)
+    const userId = userFor(req).id
+    const eventId = params.get('eventId')!
+    const weekday = params.get('weekday')!
+    await store.save(userId, eventId, weekday, body)
+    if (onRouteSaved) {
+      await onRouteSaved(userId, eventId, weekday)
+    }
     res.status(204).end()
   })
   const errors: ErrorRequestHandler = (error: unknown, _req, res, next) => {
