@@ -134,18 +134,26 @@ export class MysqlBoothRepository {
   }
 
   async days(eventId?: string) {
-    const [event] = await this.database.select({
+    const latest = this.database.select({
       eventId: booths.event_id,
       comiket: booths.comiket,
+    }).from(booths)
+      .where(eventId ? eq(booths.event_id, eventId) : undefined)
+      .orderBy(...(eventId ? [] : [sql`${booths.comiket} desc`, booths.event_id]))
+      .limit(1)
+      .as('latest')
+
+    const [event] = await this.database.select({
+      eventId: latest.eventId,
+      comiket: latest.comiket,
       startDate: events.start_date,
       endDate: events.end_date,
-    }).from(booths)
+    }).from(latest)
       .leftJoin(events, or(
-        sql`binary ${events.catalog_prefix} = binary ${booths.event_id}`,
-        sql`binary ${events.id} = binary ${booths.event_id}`,
+        sql`binary ${events.catalog_prefix} = binary ${latest.eventId}`,
+        sql`binary ${events.id} = binary ${latest.eventId}`,
       ))
-      .where(eventId ? eq(booths.event_id, eventId) : undefined)
-      .orderBy(...(eventId ? [] : [sql`${booths.comiket} desc`, booths.event_id])).limit(1)
+      .limit(1)
     if (!event) return eventId ? null : { event: null, days: [], warnings: [] }
     const { days, warning } = await this.dates(event.eventId)
     return {
