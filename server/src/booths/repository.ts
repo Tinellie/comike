@@ -134,19 +134,27 @@ export class MysqlBoothRepository {
   }
 
   async days(eventId?: string) {
-    const [event] = await this.database.select({ eventId: booths.event_id, comiket: booths.comiket }).from(booths)
+    const [event] = await this.database.select({
+      eventId: booths.event_id,
+      comiket: booths.comiket,
+      startDate: events.start_date,
+      endDate: events.end_date,
+    }).from(booths)
+      .leftJoin(events, or(
+        sql`binary ${events.catalog_prefix} = binary ${booths.event_id}`,
+        sql`binary ${events.id} = binary ${booths.event_id}`,
+      ))
       .where(eventId ? eq(booths.event_id, eventId) : undefined)
       .orderBy(...(eventId ? [] : [sql`${booths.comiket} desc`, booths.event_id])).limit(1)
     if (!event) return eventId ? null : { event: null, days: [], warnings: [] }
-    const [[eventRow], { days, warning }] = await Promise.all([
-      this.database.select({ start_date: events.start_date, end_date: events.end_date })
-        .from(events)
-        .where(or(eq(events.catalog_prefix, event.eventId), eq(events.id, event.eventId)))
-        .limit(1),
-      this.dates(event.eventId),
-    ])
+    const { days, warning } = await this.dates(event.eventId)
     return {
-      event: { ...event, startDate: eventRow?.start_date ?? null, endDate: eventRow?.end_date ?? null },
+      event: {
+        eventId: event.eventId,
+        comiket: event.comiket,
+        startDate: event.startDate ?? null,
+        endDate: event.endDate ?? null,
+      },
       days,
       warnings: warning ? [warning] : [],
     }
