@@ -1,5 +1,6 @@
 const MS_PER_DAY = 86_400_000
 const JST_OFFSET_MS = 9 * 3_600_000
+const DAY_END_HOUR_JST = 19
 
 function parseStartDayNumber(value: string | null | undefined): number | null {
   if (!value) return null
@@ -10,7 +11,8 @@ function parseStartDayNumber(value: string | null | undefined): number | null {
 
 function jstDayNumber(now: Date): number {
   const jst = new Date(now.getTime() + JST_OFFSET_MS)
-  return Math.floor(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) / MS_PER_DAY)
+  const day = Math.floor(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) / MS_PER_DAY)
+  return jst.getUTCHours() >= DAY_END_HOUR_JST ? day + 1 : day
 }
 
 export function pickDayByDate<T extends { weekday: string; order: number }>(

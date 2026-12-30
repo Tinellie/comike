@@ -148,9 +148,12 @@ function parseUtcDayNumber(value: string | Date | null | undefined): number | nu
   return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / MS_PER_DAY)
 }
 
+const DAY_END_HOUR_JST = 19
+
 function todayJstDayNumber(): number {
   const jst = new Date(Date.now() + 9 * 3_600_000)
-  return Math.floor(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) / MS_PER_DAY)
+  const day = Math.floor(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) / MS_PER_DAY)
+  return jst.getUTCHours() >= DAY_END_HOUR_JST ? day + 1 : day
 }
 
 function pickNearestDay(days: PlanDayOption[], startDate: string | Date | null | undefined): PlanDayOption | null {

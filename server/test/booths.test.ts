@@ -75,8 +75,13 @@ test('pickDayByDate selects matching or nearest event day in JST', () => {
   assert.equal(pickDayByDate(days, 'invalid', new Date('2026-12-30T12:00:00+09:00'))?.weekday, '火')
   assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-28T10:00:00+09:00'))?.weekday, '火')
   assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-29T12:00:00+09:00'))?.weekday, '火')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-29T18:59:59+09:00'))?.weekday, '火')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-29T19:00:00+09:00'))?.weekday, '水')
   assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-29T23:30:00+08:00'))?.weekday, '水')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-30T18:59:59+09:00'))?.weekday, '水')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-30T19:00:00+09:00'))?.weekday, '木')
   assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-31T15:00:00+09:00'))?.weekday, '木')
+  assert.equal(pickDayByDate(days, '2026-12-29', new Date('2026-12-31T20:00:00+09:00'))?.weekday, '木')
   assert.equal(pickDayByDate(days, '2026-12-29', new Date('2027-01-02T10:00:00+09:00'))?.weekday, '木')
 })
 
